@@ -2015,7 +2015,7 @@ function NotepadModal({
   const draggedIndexRef = useRef<number | null>(null);
 
   // Mobile Android-style slide-over drawer state
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(true);
 
   // Write / Read mode state
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -2582,12 +2582,15 @@ function NotepadModal({
           {renderSidebarContent(false)}
         </div>
 
-        {/* Mobile Android-Style Slide-Over Navigation Drawer */}
+        {/* Mobile Slide-Over Navigation Drawer (matches modal height) */}
         {isMobileDrawerOpen && (
-          <div className="md:hidden fixed inset-0 z-50 flex">
-            <div className="fixed inset-0 bg-black/40" onClick={() => setIsMobileDrawerOpen(false)} />
+          <div className="md:hidden absolute inset-0 z-40 flex">
             <div
-              className={`relative z-10 w-72 max-w-[82vw] h-full flex flex-col border-r shadow-2xl animate-in slide-in-from-left duration-200 ${
+              className="absolute inset-0 bg-black/50 backdrop-blur-[1px]"
+              onClick={() => setIsMobileDrawerOpen(false)}
+            />
+            <div
+              className={`relative z-10 w-72 max-w-[82%] h-full flex flex-col border-r shadow-2xl animate-in slide-in-from-left duration-200 ${
                 isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#090e17] border-slate-800'
               }`}
             >
