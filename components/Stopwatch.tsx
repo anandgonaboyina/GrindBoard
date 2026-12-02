@@ -230,12 +230,12 @@ export default function Stopwatch() {
   const handleStop = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!store.stopwatchAddToStats && elapsedSecs >= 300) {
-      setConfirmModal({ isOpen: true, title: 'Discard Session?', message: 'You have chosen not to add this session to your stats. The recorded time will be discarded permanently.', isDestructive: true, onConfirm: () => { finalizeStop(false); setConfirmModal(prev => ({ ...prev, isOpen: false })); } });
+      setConfirmModal({ isOpen: true, title: 'Count Rest / Break Time Session?', message: 'You have chosen Count Rest / Break Time this session. The recorded time will be discarded permanently.', isDestructive: true, onConfirm: () => { finalizeStop(false); setConfirmModal(prev => ({ ...prev, isOpen: false })); } });
     } else finalizeStop(store.stopwatchAddToStats);
   };
 
   const finalizeStop = (saveToStats: boolean) => {
-    const currentSt = useDashboardStore.getState(); 
+    const currentSt = useDashboardStore.getState();
     
     const liveElapsedSecs = currentSt.stopwatchStartTime 
       ? Math.max(0, Math.floor((Date.now() - currentSt.stopwatchStartTime) / 1000)) 
