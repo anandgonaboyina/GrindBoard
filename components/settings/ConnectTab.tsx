@@ -100,7 +100,7 @@ export default function ConnectTab() {
   }
 
   return (
-    <div className="flex flex-col w-full h-full max-h-[80vh] min-w-0 relative max-w-lg mx-auto pt-2 px-2">
+    <div className="flex flex-col w-full h-full max-h-[80vh] min-w-0 relative  mx-auto pt-2 px-2">
 {/* Pinned sticky Navbar */}
       <div className="sticky top-0 z-30 flex justify-between items-center bg-black/50 backdrop-blur-2xl border border-white/10 rounded-full p-1 mb-2 shadow-xl shadow-black/40 w-full shrink-0 ring-1 ring-white/5 relative">
         

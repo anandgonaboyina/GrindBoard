@@ -17,12 +17,12 @@ const formatTabName = (name: string | undefined | null, idx: number): string => 
 
 function EmptyCreatedGroupsState({ onOpenCreate }: { onOpenCreate: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-gradient-to-b from-sky-950/30 via-black/40 to-black/60 border border-sky-500/25 text-center shadow-lg relative my-1.5 group w-full box-border">
+    <div className="flex flex-col items-center justify-center p-3.5 sm:p-5 rounded-2xl bg-gradient-to-b from-sky-950/35 via-slate-900/55 to-slate-950/75 border border-sky-500/25 text-center shadow-lg relative my-1.5 group w-full max-w-full min-w-0 overflow-x-clip box-border">
       <div className="absolute -top-6 left-1/2 -translate-x-1/2 w-28 h-28 bg-sky-500/10 rounded-full blur-2xl pointer-events-none group-hover:bg-sky-500/20 transition-all duration-500"></div>
 
-      <div className="relative mb-1.5 flex items-center justify-center shrink-0">
-        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center shadow-[0_0_12px_rgba(56,189,248,0.25)] animate-pulse">
-          <Users className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-sky-300 animate-bounce" style={{ animationDuration: '2.8s' }} />
+      <div className="relative mb-2 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center shadow-[0_0_14px_rgba(56,189,248,0.25)] animate-pulse">
+          <Users className="w-4.5 h-4.5 text-sky-300 animate-bounce" style={{ animationDuration: '2.8s' }} />
         </div>
         <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-blue-500/20 border border-blue-400/40 flex items-center justify-center">
           <Sparkles className="w-2.5 h-2.5 text-blue-300 animate-spin" style={{ animationDuration: '3.5s' }} />
@@ -32,13 +32,13 @@ function EmptyCreatedGroupsState({ onOpenCreate }: { onOpenCreate: () => void })
       <h4 className="text-xs sm:text-sm font-bold text-white tracking-wide mb-1 px-1 text-center w-full leading-tight">
         Build Your Focus Circle!
       </h4>
-      <p className="text-[10px] sm:text-xs text-white/60 w-full max-w-[280px] sm:max-w-xs leading-relaxed mb-2.5 px-2 break-words text-center">
+      <p className="text-[10.5px] sm:text-xs text-slate-300/75 w-full max-w-[280px] sm:max-w-sm leading-relaxed mb-3 px-2 break-words text-center">
         You haven't created any groups yet. Create a group to share tasks and sync focus progress with friends!
       </p>
 
       <button
         onClick={onOpenCreate}
-        className="px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-lg text-[10px] sm:text-xs font-bold transition-all shadow-md flex items-center gap-1.5 active:scale-95 cursor-pointer border border-sky-400/30 shrink-0"
+        className="px-3.5 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-lg text-[10.5px] sm:text-xs font-bold transition-all shadow-md flex items-center gap-1.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 cursor-pointer border border-sky-400/30 shrink-0"
       >
         <Plus size={13} className="animate-pulse shrink-0" /> <span>Create Your First Group</span>
       </button>
@@ -48,12 +48,12 @@ function EmptyCreatedGroupsState({ onOpenCreate }: { onOpenCreate: () => void })
 
 function EmptyJoinedGroupsState({ onSwitchToSearch }: { onSwitchToSearch: () => void }) {
   return (
-    <div className="flex flex-col items-center justify-center p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-gradient-to-b from-purple-950/30 via-black/40 to-black/60 border border-purple-500/25 text-center shadow-lg relative my-1.5 group w-full box-border">
+    <div className="flex flex-col items-center justify-center p-3.5 sm:p-5 rounded-2xl bg-gradient-to-b from-purple-950/35 via-slate-900/55 to-slate-950/75 border border-purple-500/25 text-center shadow-lg relative my-1.5 group w-full max-w-full min-w-0 overflow-x-clip box-border">
       <div className="absolute -top-6 left-1/2 -translate-x-1/2 w-28 h-28 bg-purple-500/10 rounded-full blur-2xl pointer-events-none group-hover:bg-purple-500/20 transition-all duration-500"></div>
 
-      <div className="relative mb-1.5 flex items-center justify-center shrink-0">
-        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-500/15 border border-purple-400/35 flex items-center justify-center shadow-[0_0_12px_rgba(168,85,247,0.25)] animate-pulse">
-          <Search className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-purple-300 animate-bounce" style={{ animationDuration: '3s' }} />
+      <div className="relative mb-2 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-purple-500/15 border border-purple-400/35 flex items-center justify-center shadow-[0_0_14px_rgba(168,85,247,0.25)] animate-pulse">
+          <Search className="w-4.5 h-4.5 text-purple-300 animate-bounce" style={{ animationDuration: '3s' }} />
         </div>
         <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center">
           <Sparkles className="w-2.5 h-2.5 text-indigo-300 animate-spin" style={{ animationDuration: '4s' }} />
@@ -63,13 +63,13 @@ function EmptyJoinedGroupsState({ onSwitchToSearch }: { onSwitchToSearch: () => 
       <h4 className="text-xs sm:text-sm font-bold text-white tracking-wide mb-1 px-1 text-center w-full leading-tight">
         Explore Joined Groups
       </h4>
-      <p className="text-[10px] sm:text-xs text-white/60 w-full max-w-[280px] sm:max-w-xs leading-relaxed mb-2.5 px-2 break-words text-center">
+      <p className="text-[10.5px] sm:text-xs text-slate-300/75 w-full max-w-[280px] sm:max-w-sm leading-relaxed mb-3 px-2 break-words text-center">
         You haven't joined any groups yet. Search the directory to discover public groups or join friends!
       </p>
 
       <button
         onClick={onSwitchToSearch}
-        className="px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-lg text-[10px] sm:text-xs font-bold transition-all shadow-md flex items-center gap-1.5 active:scale-95 cursor-pointer border border-purple-400/30 shrink-0"
+        className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-lg text-[10.5px] sm:text-xs font-bold transition-all shadow-md flex items-center gap-1.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 cursor-pointer border border-purple-400/30 shrink-0"
       >
         <Search size={13} className="animate-pulse shrink-0" /> <span>Find Groups to Join</span>
       </button>
@@ -79,12 +79,12 @@ function EmptyJoinedGroupsState({ onSwitchToSearch }: { onSwitchToSearch: () => 
 
 function EmptyGroupSearchState({ query }: { query: string }) {
   return (
-    <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-black/40 border border-white/10 text-center my-2">
+    <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-slate-900/55 border border-white/10 text-center my-2 w-full max-w-full min-w-0">
       <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center mb-2 shadow-inner">
-        <Search className="w-5 h-5 text-white/40 animate-pulse" />
+        <Search className="w-5 h-5 text-white/45 animate-pulse" />
       </div>
-      <h5 className="text-xs font-bold text-white/80">No Groups Found</h5>
-      <p className="text-[10px] text-white/50 max-w-xs mt-0.5 leading-relaxed">
+      <h5 className="text-xs font-bold text-white/85">No Groups Found</h5>
+      <p className="text-[10.5px] text-slate-400 max-w-xs mt-0.5 leading-relaxed break-words">
         {query ? `No public or requested groups match "${query}". Try a different search term!` : 'No groups found in directory right now.'}
       </p>
     </div>
@@ -93,35 +93,35 @@ function EmptyGroupSearchState({ query }: { query: string }) {
 
 function GroupsLoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-3 w-full py-2 animate-in fade-in duration-300">
-      <div className="flex items-center justify-between p-3 rounded-xl bg-gradient-to-r from-sky-950/40 via-blue-900/30 to-indigo-950/40 border border-sky-500/30 shadow-md relative overflow-hidden">
-        <div className="flex items-center gap-3">
-          <div className="relative flex items-center justify-center">
+    <div className="flex flex-col gap-3 w-full max-w-full min-w-0 py-2 animate-in fade-in duration-300">
+      <div className="flex items-center justify-between p-3 rounded-xl bg-gradient-to-r from-sky-950/40 via-blue-900/30 to-indigo-950/40 border border-sky-500/30 shadow-md relative overflow-hidden min-w-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="relative flex items-center justify-center shrink-0">
             <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center animate-pulse">
               <Users className="w-4.5 h-4.5 text-sky-400 animate-bounce" />
             </div>
             <div className="absolute -inset-1 rounded-xl border border-sky-400/40 border-t-sky-300 animate-spin" style={{ animationDuration: '3s' }}></div>
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-sky-200 tracking-wide">Fetching Groups</span>
-              <Sparkles className="w-3 h-3 text-sky-300 animate-spin" style={{ animationDuration: '4s' }} />
+              <span className="text-xs font-bold text-sky-200 tracking-wide truncate">Fetching Groups</span>
+              <Sparkles className="w-3 h-3 text-sky-300 animate-spin shrink-0" style={{ animationDuration: '4s' }} />
             </div>
-            <div className="h-2 w-32 bg-white/10 rounded animate-pulse"></div>
+            <div className="h-2 w-32 max-w-full bg-white/10 rounded animate-pulse"></div>
           </div>
         </div>
-        <Clock className="w-4 h-4 text-sky-300/70 animate-spin" style={{ animationDuration: '5s' }} />
+        <Clock className="w-4 h-4 text-sky-300/70 animate-spin shrink-0" style={{ animationDuration: '5s' }} />
       </div>
 
-      <div className="flex flex-col gap-2 mt-1">
+      <div className="flex flex-col gap-2 mt-1 w-full min-w-0">
         <div className="h-2.5 w-24 bg-white/10 rounded animate-pulse mb-0.5"></div>
         {[1, 2].map((i) => (
-          <div key={i} className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 animate-pulse">
-            <div className="flex flex-col gap-1.5">
-              <div className="h-3 w-32 bg-white/20 rounded"></div>
-              <div className="h-2 w-44 bg-white/10 rounded"></div>
+          <div key={i} className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/10 animate-pulse w-full min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+              <div className="h-3 w-32 max-w-full bg-white/20 rounded"></div>
+              <div className="h-2 w-44 max-w-full bg-white/10 rounded"></div>
             </div>
-            <ArrowRight size={14} className="text-white/20" />
+            <ArrowRight size={14} className="text-white/20 shrink-0" />
           </div>
         ))}
       </div>
@@ -131,19 +131,19 @@ function GroupsLoadingSkeleton() {
 
 function GroupSearchLoadingSkeleton() {
   return (
-    <div className="flex flex-col gap-2.5 w-full py-2 animate-in fade-in duration-300">
-      <div className="flex items-center justify-center gap-2 py-3 text-sky-300 text-xs font-bold animate-pulse bg-sky-950/20 rounded-xl border border-sky-500/20">
-        <Search className="w-4 h-4 text-sky-400 animate-spin" style={{ animationDuration: '2s' }} />
-        <span>Searching Groups Directory...</span>
-        <Sparkles className="w-3.5 h-3.5 text-sky-300 animate-pulse" />
+    <div className="flex flex-col gap-2.5 w-full max-w-full min-w-0 py-2 animate-in fade-in duration-300">
+      <div className="flex items-center justify-center gap-2 py-3 text-sky-300 text-xs font-bold animate-pulse bg-sky-950/20 rounded-xl border border-sky-500/20 w-full min-w-0">
+        <Search className="w-4 h-4 text-sky-400 animate-spin shrink-0" style={{ animationDuration: '2s' }} />
+        <span className="truncate">Searching Groups Directory...</span>
+        <Sparkles className="w-3.5 h-3.5 text-sky-300 animate-pulse shrink-0" />
       </div>
       {[1, 2].map((i) => (
-        <div key={i} className="p-2.5 rounded-xl bg-black/40 border border-white/10 animate-pulse flex items-center justify-between">
-          <div className="flex flex-col gap-1.5">
-            <div className="h-3 w-28 bg-white/20 rounded"></div>
-            <div className="h-2 w-40 bg-white/10 rounded"></div>
+        <div key={i} className="p-2.5 rounded-xl bg-black/40 border border-white/10 animate-pulse flex items-center justify-between gap-2 w-full min-w-0">
+          <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+            <div className="h-3 w-28 max-w-full bg-white/20 rounded"></div>
+            <div className="h-2 w-40 max-w-full bg-white/10 rounded"></div>
           </div>
-          <div className="h-5 w-14 bg-blue-500/20 rounded-md"></div>
+          <div className="h-5 w-14 bg-blue-500/20 rounded-md shrink-0"></div>
         </div>
       ))}
     </div>
@@ -911,9 +911,9 @@ export default React.memo(function ConnectGroupsTab() {
     const meMember = members.find((m: any) => isMeMember(m));
 
     return (
-      <div className="flex flex-col w-full animate-in fade-in slide-in-from-right-2 gap-2 sm:gap-3">
+      <div className="flex flex-col w-full max-w-full min-w-0 overflow-x-clip animate-in fade-in slide-in-from-right-2 gap-2.5 sm:gap-3">
         {typeof navigator !== 'undefined' && !navigator.onLine && (
-          <div className="w-full px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[10px] sm:text-xs font-medium flex items-center justify-between gap-2 shadow-sm shrink-0 animate-in fade-in backdrop-blur-md">
+          <div className="w-full max-w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[10px] sm:text-xs font-medium flex items-center justify-between gap-2 shadow-sm shrink-0 animate-in fade-in backdrop-blur-md">
             <div className="flex items-center gap-1.5 min-w-0">
               <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">Offline Mode: Showing cached data.</span>
@@ -922,24 +922,24 @@ export default React.memo(function ConnectGroupsTab() {
           </div>
         )}
 
-        <div className="sticky top-12 sm:top-14 z-20 py-0.5 flex items-center justify-between w-full pointer-events-none shrink-0">
+        <div className="sticky top-2 z-20 py-0.5 flex items-center justify-between w-full max-w-full min-w-0 pointer-events-none shrink-0">
           <button
             onClick={() => setViewingGroup(null)}
-            className="pointer-events-auto px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white/90 hover:text-white shadow-lg border border-white/10 hover:border-blue-500/50 backdrop-blur-xl flex items-center gap-1.5 text-[10px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer group"
+            className="pointer-events-auto px-3 py-1.5 rounded-full bg-slate-900/85 hover:bg-slate-800 text-white/95 hover:text-white shadow-lg border border-white/15 hover:border-blue-400/50 backdrop-blur-xl flex items-center gap-1.5 text-[10.5px] sm:text-xs font-bold transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer group"
             title="Back to groups list"
           >
-            <ArrowLeft size={14} className="text-blue-400 group-hover:-translate-x-0.5 transition-transform" />
+            <ArrowLeft size={14} className="text-blue-400 group-hover:-translate-x-0.5 transition-transform shrink-0" />
             <span>Groups</span>
           </button>
         </div>
 
-        <div className="relative overflow-hidden bg-slate-900/40 p-2 sm:p-3 rounded-2xl border border-white/10 shadow-xl backdrop-blur-2xl">
+        <div className="relative overflow-x-clip bg-slate-900/65 p-2.5 sm:p-3.5 rounded-2xl border border-white/10 shadow-xl backdrop-blur-2xl w-full max-w-full min-w-0 box-border">
           <div className="absolute -top-10 -right-10 w-32 h-32 bg-blue-500/10 rounded-full blur-[40px] pointer-events-none z-0" />
 
-          <div className="relative z-10 flex flex-col gap-2 w-full">
-            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+          <div className="relative z-10 flex flex-col gap-2.5 w-full max-w-full min-w-0">
+            <div className="flex items-center justify-between gap-2 w-full max-w-full min-w-0 flex-wrap">
               <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                <h3 className="font-bold text-white text-sm sm:text-base tracking-tight truncate max-w-[180px] xs:max-w-[220px] sm:max-w-xs md:max-w-sm">
+                <h3 className="font-bold text-white text-sm sm:text-base tracking-tight truncate max-w-[180px] xs:max-w-[220px] sm:max-w-xs md:max-w-md">
                   {viewingGroup.title}
                 </h3>
 
@@ -949,7 +949,7 @@ export default React.memo(function ConnectGroupsTab() {
                     onClick={() => {
                       if (isAdmin) handleToggleGroupPrivacy(viewingGroup._id, viewingGroup.isPrivate);
                     }}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider transition-colors ${isAdmin ? 'cursor-pointer hover:opacity-80' : 'cursor-default'} ${viewingGroup.isPrivate ? 'bg-red-500/10 text-red-300 border border-red-500/20' : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'}`}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider transition-colors ${isAdmin ? 'cursor-pointer hover:opacity-85' : 'cursor-default'} ${viewingGroup.isPrivate ? 'bg-red-500/15 text-red-300 border border-red-500/25' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'}`}
                   >
                     {viewingGroup.isPrivate ? <><ShieldAlert size={10} /> Private</> : <><Check size={10} /> Public</>}
                   </button>
@@ -962,7 +962,7 @@ export default React.memo(function ConnectGroupsTab() {
                         handleToggleGroupRequests(viewingGroup._id, currentStatus);
                       }
                     }}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider transition-colors ${isAdmin ? 'cursor-pointer hover:opacity-80' : 'cursor-default'} ${(viewingGroup.allowJoinRequests !== undefined ? viewingGroup.allowJoinRequests : true) ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20' : 'bg-orange-500/10 text-orange-300 border border-orange-500/20'}`}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider transition-colors ${isAdmin ? 'cursor-pointer hover:opacity-85' : 'cursor-default'} ${(viewingGroup.allowJoinRequests !== undefined ? viewingGroup.allowJoinRequests : true) ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25' : 'bg-orange-500/15 text-orange-300 border border-orange-500/25'}`}
                   >
                     {viewingGroup.isPrivate ? (
                       (viewingGroup.allowJoinRequests !== false) ? <><Check size={10} /> Requests Allowed</> : <><ShieldAlert size={10} /> Requests Blocked</>
@@ -971,7 +971,7 @@ export default React.memo(function ConnectGroupsTab() {
                     )}
                   </button>
 
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-300 border border-blue-500/20 flex items-center gap-1">
+                  <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-blue-500/15 text-blue-300 border border-blue-500/25 flex items-center gap-1">
                     <Users size={10} /> {viewingGroup.members?.length || 0}
                   </span>
                 </div>
@@ -979,14 +979,14 @@ export default React.memo(function ConnectGroupsTab() {
 
               {!isMember && (
                 (viewingGroup.isPrivate && viewingGroup.allowJoinRequests === false) ? (
-                  <span className="px-3 py-1 bg-red-500/10 text-red-400 text-[10px] font-bold rounded-md border border-red-500/20 whitespace-nowrap shrink-0">
+                  <span className="px-3 py-1 bg-red-500/15 text-red-300 text-[10px] font-bold rounded-lg border border-red-500/25 whitespace-nowrap shrink-0">
                     Blocked
                   </span>
                 ) : (
                   <button
                     onClick={() => handleJoinRequest(viewingGroup._id)}
                     disabled={sentRequests.some(r => String(r.groupId) === String(viewingGroup._id))}
-                    className="px-4 py-1 bg-blue-500 hover:bg-blue-600 text-white text-[10px] font-bold rounded-md transition-colors disabled:opacity-50 whitespace-nowrap shadow-sm shrink-0"
+                    className="px-4 py-1 bg-blue-500 hover:bg-blue-600 text-white text-[10px] font-bold rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shadow-sm shrink-0 cursor-pointer"
                   >
                     {sentRequests.some(r => String(r.groupId) === String(viewingGroup._id)) ? 'Pending' : viewingGroup.isPrivate ? 'Request' : 'Join'}
                   </button>
@@ -994,8 +994,8 @@ export default React.memo(function ConnectGroupsTab() {
               )}
             </div>
 
-            <div className="flex items-center justify-between flex-wrap gap-1.5 pt-1 border-t border-white/5 w-full">
-              <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center justify-between flex-wrap gap-1.5 pt-1.5 border-t border-white/10 w-full max-w-full min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 {isMember && (
                   <button
                     type="button"
@@ -1007,7 +1007,7 @@ export default React.memo(function ConnectGroupsTab() {
                         setCopyNoticeModal(true);
                       }
                     }}
-                    className={`px-2.5 py-1 text-[10px] font-bold rounded-md transition-all cursor-pointer border shrink-0 flex items-center gap-1 ${isCopyMode
+                    className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition-all cursor-pointer border shrink-0 flex items-center gap-1 ${isCopyMode
                       ? 'bg-amber-500 text-black border-amber-400 font-black shadow-[0_0_10px_rgba(245,158,11,0.5)] animate-pulse'
                       : 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border-sky-500/30'
                       }`}
@@ -1021,13 +1021,13 @@ export default React.memo(function ConnectGroupsTab() {
                 <button
                   type="button"
                   onClick={() => setShowWelcomeModal(true)}
-                  className="px-2.5 py-1 flex items-center gap-1 rounded-md bg-white/5 hover:bg-purple-500/20 text-purple-300 hover:text-white transition-colors cursor-pointer text-[10px] font-bold uppercase tracking-wider border border-purple-500/30 shrink-0"
+                  className="px-2.5 py-1 flex items-center gap-1 rounded-lg bg-white/5 hover:bg-purple-500/20 text-purple-300 hover:text-white transition-colors cursor-pointer text-[10px] font-bold uppercase tracking-wider border border-purple-500/30 shrink-0"
                 >
                   <Sparkles size={12} className="text-purple-400" /> Guide
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 {isAdmin && (
                   <button
                     onClick={() => {
@@ -1038,7 +1038,7 @@ export default React.memo(function ConnectGroupsTab() {
                       setEditGroupAllowRequests(viewingGroup.allowJoinRequests !== undefined ? viewingGroup.allowJoinRequests : true);
                       setEditingGroupId(viewingGroup._id);
                     }}
-                    className="px-2.5 py-1 flex items-center gap-1 rounded-md bg-white/5 hover:bg-blue-500/20 text-blue-300 hover:text-white transition-colors cursor-pointer text-[10px] font-bold uppercase tracking-wider border border-blue-500/30 shrink-0"
+                    className="px-2.5 py-1 flex items-center gap-1 rounded-lg bg-white/5 hover:bg-blue-500/20 text-blue-300 hover:text-white transition-colors cursor-pointer text-[10px] font-bold uppercase tracking-wider border border-blue-500/30 shrink-0"
                   >
                     <Settings size={12} /> Edit
                   </button>
@@ -1048,7 +1048,7 @@ export default React.memo(function ConnectGroupsTab() {
                   <button
                     type="button"
                     onClick={() => handleExitGroup(viewingGroup._id, viewingGroup.title, isAdmin)}
-                    className="px-2.5 py-1 text-[10px] font-bold bg-white/5 hover:bg-rose-500/20 text-rose-300 hover:text-white rounded-md transition-colors cursor-pointer border border-rose-500/30 shrink-0"
+                    className="px-2.5 py-1 text-[10px] font-bold bg-white/5 hover:bg-rose-500/20 text-rose-300 hover:text-white rounded-lg transition-colors cursor-pointer border border-rose-500/30 shrink-0"
                   >
                     Exit
                   </button>
@@ -1058,7 +1058,7 @@ export default React.memo(function ConnectGroupsTab() {
                   <button
                     type="button"
                     onClick={() => handleDeleteGroup(viewingGroup._id, viewingGroup.title)}
-                    className="px-2.5 py-1 text-[10px] font-bold bg-white/5 hover:bg-red-500/20 text-red-400 hover:text-white rounded-md transition-colors cursor-pointer border border-red-500/30 shrink-0"
+                    className="px-2.5 py-1 text-[10px] font-bold bg-white/5 hover:bg-red-500/20 text-red-400 hover:text-white rounded-lg transition-colors cursor-pointer border border-red-500/30 shrink-0"
                   >
                     Delete
                   </button>
@@ -1066,45 +1066,45 @@ export default React.memo(function ConnectGroupsTab() {
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 mt-0.5 bg-black/20 p-2 sm:p-2.5 rounded-xl border border-white/5 shadow-inner w-full">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 mt-0.5 bg-black/30 p-2 sm:p-2.5 rounded-xl border border-white/10 shadow-inner w-full max-w-full min-w-0">
               <div className="relative group/avatar shrink-0 hidden sm:block">
                 {viewingGroup.avatarUrl ? (
                   <img
                     src={viewingGroup.avatarUrl}
                     alt={viewingGroup.title}
-                    className="w-12 h-12 rounded-xl object-cover border border-white/10 shadow-sm bg-black/40"
+                    className="w-12 h-12 rounded-xl object-cover border border-white/15 shadow-sm bg-black/40"
                     onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
                   />
                 ) : (
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600/30 to-purple-600/30 border border-white/10 flex items-center justify-center text-white/80 font-black text-xl shadow-sm uppercase">
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600/30 to-purple-600/30 border border-white/15 flex items-center justify-center text-white/85 font-black text-xl shadow-sm uppercase">
                     {viewingGroup.title?.[0] || 'G'}
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 w-full flex-1 font-mono">
-                <div className="flex items-center justify-between px-2 py-1 sm:py-1.5 bg-sky-500/10 rounded-md border border-sky-500/10 text-[9px] sm:text-[10px]">
-                  <span className="text-sky-300/80 font-sans font-bold flex items-center gap-1">🎯 Target</span>
-                  <span className="font-bold text-sky-300">{globalFormatTime(viewingGroupStats.totalDuration)}</span>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 w-full max-w-full min-w-0 flex-1 font-mono">
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-sky-500/10 rounded-lg border border-sky-500/20 text-[9.5px] sm:text-[10.5px] min-w-0">
+                  <span className="text-sky-300/85 font-sans font-bold flex items-center gap-1 truncate">🎯 Target</span>
+                  <span className="font-bold text-sky-200 ml-1 shrink-0">{globalFormatTime(viewingGroupStats.totalDuration)}</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 sm:py-1.5 bg-amber-500/10 rounded-md border border-amber-500/10 text-[9px] sm:text-[10px]">
-                  <span className="text-amber-300/80 font-sans font-bold flex items-center gap-1">🏆 High Time</span>
-                  <span className="font-bold text-amber-300">{globalFormatTime(viewingGroupStats.highestDone)}</span>
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-amber-500/10 rounded-lg border border-amber-500/20 text-[9.5px] sm:text-[10.5px] min-w-0">
+                  <span className="text-amber-300/85 font-sans font-bold flex items-center gap-1 truncate">🏆 High Time</span>
+                  <span className="font-bold text-amber-200 ml-1 shrink-0">{globalFormatTime(viewingGroupStats.highestDone)}</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 sm:py-1.5 bg-emerald-500/10 rounded-md border border-emerald-500/10 text-[9px] sm:text-[10px]">
-                  <span className="text-emerald-300/80 font-sans font-bold flex items-center gap-1">✅ Done</span>
-                  <span className="font-bold text-emerald-300">{globalFormatTime(viewingGroupStats.myDone)}</span>
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-emerald-500/10 rounded-lg border border-emerald-500/20 text-[9.5px] sm:text-[10.5px] min-w-0">
+                  <span className="text-emerald-300/85 font-sans font-bold flex items-center gap-1 truncate">✅ Done</span>
+                  <span className="font-bold text-emerald-200 ml-1 shrink-0">{globalFormatTime(viewingGroupStats.myDone)}</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 sm:py-1.5 bg-indigo-500/10 rounded-md border border-indigo-500/10 text-[9px] sm:text-[10px]">
-                  <span className="text-indigo-300/80 font-sans font-bold flex items-center gap-1">⏳ Left</span>
-                  <span className="font-bold text-indigo-300">{globalFormatTime(viewingGroupStats.myTimeLeft)}</span>
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-indigo-500/10 rounded-lg border border-indigo-500/20 text-[9.5px] sm:text-[10.5px] min-w-0">
+                  <span className="text-indigo-300/85 font-sans font-bold flex items-center gap-1 truncate">⏳ Left</span>
+                  <span className="font-bold text-indigo-200 ml-1 shrink-0">{globalFormatTime(viewingGroupStats.myTimeLeft)}</span>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[9px] sm:text-[10px] px-2.5 py-1.5 bg-white/5 rounded-lg border border-white/10 font-mono w-full shadow-sm">
-              <span className="text-white/60 font-sans font-medium flex items-center gap-1.5 truncate">
-                📌 <strong className="text-blue-300 truncate max-w-[80px] xs:max-w-[120px] sm:max-w-none">{activeTabStats.tabName}</strong> Specific:
+            <div className="flex items-center justify-between gap-2 text-[9.5px] sm:text-[10.5px] px-2.5 py-1.5 bg-white/[0.04] rounded-lg border border-white/10 font-mono w-full max-w-full min-w-0 shadow-sm">
+              <span className="text-slate-300/80 font-sans font-medium flex items-center gap-1.5 truncate min-w-0">
+                📌 <strong className="text-blue-300 truncate">{activeTabStats.tabName}</strong> <span className="hidden xs:inline">Specific:</span>
               </span>
               <div className="flex items-center gap-3 shrink-0">
                 <span>Done: <strong className="text-emerald-300">{globalFormatTime(activeTabStats.done)}</strong></span>
@@ -1113,18 +1113,18 @@ export default React.memo(function ConnectGroupsTab() {
             </div>
 
             {viewingGroup.pendingDeletion && (
-              <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px] flex items-center justify-between gap-2 shadow-sm my-0.5">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px] flex items-center justify-between gap-2 shadow-sm my-0.5 w-full max-w-full min-w-0">
                 <div className="flex flex-col min-w-0">
                   <span className="font-bold flex items-center gap-1.5 text-amber-300">
-                    <Clock size={12} className="animate-spin" style={{ animationDuration: '6s' }} /> Admin Left Group
+                    <Clock size={12} className="animate-spin shrink-0" style={{ animationDuration: '6s' }} /> Admin Left Group
                   </span>
-                  <span className="text-[9px] text-white/60 truncate">
+                  <span className="text-[9px] text-white/65 truncate">
                     Group scheduled for deletion in 3 days unless claimed!
                   </span>
                 </div>
                 <button
                   onClick={() => handleClaimLeadership(viewingGroup._id)}
-                  className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black text-[10px] font-bold rounded-md transition-colors cursor-pointer shrink-0 border border-amber-500/30"
+                  className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black text-[10px] font-bold rounded-lg transition-colors cursor-pointer shrink-0 border border-amber-500/30"
                 >
                   Claim Leadership
                 </button>
@@ -1132,41 +1132,41 @@ export default React.memo(function ConnectGroupsTab() {
             )}
 
             {editingGroupId === viewingGroup._id ? (
-              <form onSubmit={handleUpdateGroupInfo} className="flex flex-col gap-2 bg-black/30 p-2.5 rounded-xl border border-white/10 mt-1 w-full shadow-inner">
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[9px] text-white/50 font-bold uppercase tracking-wider">Group Title</label>
+              <form onSubmit={handleUpdateGroupInfo} className="flex flex-col gap-2 bg-black/35 p-2.5 rounded-xl border border-white/10 mt-1 w-full max-w-full min-w-0 shadow-inner">
+                <div className="flex flex-col gap-1 w-full min-w-0">
+                  <label className="text-[9px] text-white/55 font-bold uppercase tracking-wider">Group Title</label>
                   <input
                     autoFocus
                     value={editGroupTitle}
                     onChange={e => setEditGroupTitle(e.target.value)}
-                    className="bg-black/50 border border-white/10 rounded-md px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-blue-500/50 w-full"
+                    className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:border-blue-500/60 w-full min-w-0"
                   />
                 </div>
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[9px] text-white/50 font-bold uppercase tracking-wider">Group Description</label>
+                <div className="flex flex-col gap-1 w-full min-w-0">
+                  <label className="text-[9px] text-white/55 font-bold uppercase tracking-wider">Group Description</label>
                   <textarea
                     rows={2}
                     value={editGroupDesc}
                     onChange={e => setEditGroupDesc(e.target.value)}
                     placeholder="Enter group description..."
-                    className="bg-black/50 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white outline-none focus:border-blue-500/50 w-full resize-none custom-scrollbar"
+                    className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-blue-500/60 w-full min-w-0 resize-none custom-scrollbar"
                   />
                 </div>
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[9px] text-white/50 font-bold uppercase tracking-wider">Group Profile Photo URL</label>
+                <div className="flex flex-col gap-1 w-full min-w-0">
+                  <label className="text-[9px] text-white/55 font-bold uppercase tracking-wider">Group Profile Photo URL</label>
                   <input
                     type="url"
                     value={editGroupAvatarUrl}
                     onChange={e => setEditGroupAvatarUrl(e.target.value)}
                     placeholder="https://example.com/avatar.png"
-                    className="bg-black/50 border border-white/10 rounded-md px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-blue-500/50 w-full placeholder:text-white/30"
+                    className="bg-black/50 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white outline-none focus:border-blue-500/60 w-full min-w-0 placeholder:text-white/30"
                   />
                 </div>
-                <div className="flex flex-col gap-2 p-2.5 bg-black/40 border border-white/5 rounded-lg mt-1 w-full">
+                <div className="flex flex-col gap-2 p-2.5 bg-black/40 border border-white/10 rounded-lg mt-1 w-full max-w-full min-w-0">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex flex-col min-w-0">
                       <span className="text-[10px] font-bold text-white/90">Group Visibility</span>
-                      <span className="text-[8.5px] text-white/50">
+                      <span className="text-[8.5px] text-white/55">
                         {editGroupIsPrivate ? 'Private (Hidden from discovery)' : 'Public (Discoverable by everyone)'}
                       </span>
                     </div>
@@ -1179,7 +1179,7 @@ export default React.memo(function ConnectGroupsTab() {
                     </button>
                   </div>
 
-                  <div className="h-px bg-white/5 w-full" />
+                  <div className="h-px bg-white/10 w-full" />
 
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex flex-col min-w-0 flex-1">
@@ -1189,15 +1189,15 @@ export default React.memo(function ConnectGroupsTab() {
                       <span className="text-[8.5px] leading-tight mt-0.5">
                         {editGroupAllowRequests ? (
                           editGroupIsPrivate ? (
-                            <span className="text-amber-300/80 font-medium">📩 Users can send join requests</span>
+                            <span className="text-amber-300/85 font-medium">📩 Users can send join requests</span>
                           ) : (
-                            <span className="text-amber-300/80 font-medium">🔒 Approval Required to join</span>
+                            <span className="text-amber-300/85 font-medium">🔒 Approval Required to join</span>
                           )
                         ) : (
                           editGroupIsPrivate ? (
-                            <span className="text-rose-300/80 font-medium">🚫 Invite Only: Requests blocked</span>
+                            <span className="text-rose-300/85 font-medium">🚫 Invite Only: Requests blocked</span>
                           ) : (
-                            <span className="text-emerald-300/80 font-bold">⚡ Anyone can join instantly</span>
+                            <span className="text-emerald-300 font-bold">⚡ Anyone can join instantly</span>
                           )
                         )}
                       </span>
@@ -1212,8 +1212,8 @@ export default React.memo(function ConnectGroupsTab() {
                   </div>
                 </div>
                 <div className="flex gap-2 mt-1.5 justify-end">
-                  <button type="button" onClick={() => setEditingGroupId(null)} className="px-4 py-1.5 bg-white/5 hover:bg-white/10 text-white/70 hover:text-white border border-white/10 text-[10px] sm:text-xs rounded-md font-bold transition-colors">Cancel</button>
-                  <button type="submit" className="px-5 py-1.5 bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-white border border-blue-500/30 text-[10px] sm:text-xs rounded-md font-bold transition-colors">Save</button>
+                  <button type="button" onClick={() => setEditingGroupId(null)} className="px-4 py-1.5 bg-white/5 hover:bg-white/10 text-white/75 hover:text-white border border-white/10 text-[10px] sm:text-xs rounded-lg font-bold transition-colors cursor-pointer">Cancel</button>
+                  <button type="submit" className="px-5 py-1.5 bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-white border border-blue-500/30 text-[10px] sm:text-xs rounded-lg font-bold transition-colors cursor-pointer">Save</button>
                 </div>
               </form>
             ) : viewingGroup.description && (
@@ -1228,10 +1228,10 @@ export default React.memo(function ConnectGroupsTab() {
                     setEditingGroupId(viewingGroup._id);
                   }
                 }}
-                className={`w-full bg-black/20 border border-white/5 rounded-lg px-2.5 py-1.5 mt-0.5 ${isAdmin ? 'cursor-text hover:bg-black/30 transition-colors' : ''}`}
+                className={`w-full max-w-full min-w-0 bg-black/25 border border-white/10 rounded-lg px-2.5 py-1.5 mt-0.5 ${isAdmin ? 'cursor-text hover:bg-black/35 transition-colors' : ''}`}
                 title={isAdmin ? "Double click to edit" : ""}
               >
-                <p className="text-[10px] sm:text-xs text-white/70 leading-relaxed break-words">
+                <p className="text-[10.5px] sm:text-xs text-slate-300/80 leading-relaxed break-words">
                   {viewingGroup.description}
                 </p>
               </div>
@@ -1240,22 +1240,22 @@ export default React.memo(function ConnectGroupsTab() {
         </div>
 
         {requests.filter(r => String(r.groupId) === String(viewingGroup._id)).length > 0 && members.find((m: any) => m.isMe)?.role === 'admin' && (
-          <div className="px-2 py-2.5 border border-blue-500/20 bg-blue-500/10 rounded-xl backdrop-blur-md">
-            <h4 className="text-[10px] font-bold uppercase tracking-wider text-blue-300/80 mb-2 px-1 flex items-center gap-1.5">
+          <div className="px-2.5 py-2.5 border border-blue-500/25 bg-blue-500/10 rounded-xl backdrop-blur-md w-full max-w-full min-w-0">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-blue-300/90 mb-2 px-1 flex items-center gap-1.5">
               <Users size={12} /> Pending Join Requests
             </h4>
             <div className="flex flex-col gap-1.5">
               {requests.filter(r => String(r.groupId) === String(viewingGroup._id)).map(req => (
-                <div key={req._id} className="bg-black/30 border border-white/5 p-2 rounded-lg flex items-center justify-between shadow-inner">
-                  <div className="flex flex-col">
-                    <span className="text-[11px] sm:text-xs font-bold text-white/90">{req.username}</span>
-                    <span className="text-[9px] text-white/40">wants to join this group</span>
+                <div key={req._id} className="bg-black/35 border border-white/10 p-2 rounded-lg flex items-center justify-between gap-2 shadow-inner min-w-0">
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[11px] sm:text-xs font-bold text-white/95 truncate">{req.username}</span>
+                    <span className="text-[9px] text-white/50 truncate">wants to join this group</span>
                   </div>
-                  <div className="flex gap-1.5">
-                    <button onClick={() => handleProcessRequest(req._id, 'accepted')} className="p-1.5 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500 hover:text-white border border-emerald-500/20 rounded-md transition-colors cursor-pointer" type="button" title="Accept">
+                  <div className="flex gap-1.5 shrink-0">
+                    <button onClick={() => handleProcessRequest(req._id, 'accepted')} className="p-1.5 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500 hover:text-white border border-emerald-500/25 rounded-md transition-colors cursor-pointer" type="button" title="Accept">
                       <Check size={14} />
                     </button>
-                    <button onClick={() => handleProcessRequest(req._id, 'rejected')} className="p-1.5 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/20 rounded-md transition-colors cursor-pointer" type="button" title="Reject">
+                    <button onClick={() => handleProcessRequest(req._id, 'rejected')} className="p-1.5 bg-red-500/15 text-red-400 hover:bg-red-500 hover:text-white border border-red-500/25 rounded-md transition-colors cursor-pointer" type="button" title="Reject">
                       <X size={14} />
                     </button>
                   </div>
@@ -1266,40 +1266,40 @@ export default React.memo(function ConnectGroupsTab() {
         )}
 
         {(!members.find((m: any) => m.isMe) && !groups.some(g => String(g._id) === String(viewingGroup._id))) && viewingGroup.isPrivate ? (
-          <div className="flex flex-col items-center justify-center p-6 sm:p-10 bg-slate-900/40 backdrop-blur-xl border border-white/10 shadow-2xl rounded-2xl mx-1 animate-in fade-in zoom-in-95 mt-2">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 bg-black/40 rounded-full flex items-center justify-center mb-4 border border-white/5 shadow-inner">
-              <ShieldAlert size={32} className="text-white/30 sm:w-10 sm:h-10" />
+          <div className="flex flex-col items-center justify-center p-6 sm:p-10 bg-slate-900/50 backdrop-blur-xl border border-white/10 shadow-2xl rounded-2xl w-full max-w-full min-w-0 animate-in fade-in zoom-in-95 mt-1">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 bg-black/40 rounded-full flex items-center justify-center mb-4 border border-white/10 shadow-inner">
+              <ShieldAlert size={32} className="text-white/35 sm:w-10 sm:h-10" />
             </div>
-            <h4 className="text-base sm:text-lg font-black text-white/90 mb-2 tracking-wide">Private Group</h4>
-            <p className="text-[10px] sm:text-xs text-white/50 text-center max-w-[280px] sm:max-w-md leading-relaxed">
+            <h4 className="text-base sm:text-lg font-black text-white/95 mb-2 tracking-wide">Private Group</h4>
+            <p className="text-[10.5px] sm:text-xs text-white/55 text-center max-w-[280px] sm:max-w-md leading-relaxed">
               The tasks and progress of this group are hidden from non-members.
               {(viewingGroup.allowJoinRequests !== false)
-                ? <span className="block mt-2 text-blue-300/80 font-medium">You can request to join to gain access.</span>
-                : <span className="block mt-2 text-red-300/80 font-medium">The Admin has blocked join requests.</span>}
+                ? <span className="block mt-2 text-blue-300/85 font-medium">You can request to join to gain access.</span>
+                : <span className="block mt-2 text-red-300/85 font-medium">The Admin has blocked join requests.</span>}
             </p>
           </div>
         ) : (
           <>
-            <div className="flex flex-col gap-2.5 w-full bg-slate-900/40 p-2 sm:p-2.5 rounded-2xl border border-white/10 backdrop-blur-xl shadow-lg mt-1">
-              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 w-full">
-                <div className="flex bg-black/40 rounded-lg overflow-hidden border border-white/5 p-0.5 w-full lg:w-auto shrink-0 shadow-inner">
+            <div className="flex flex-col gap-2.5 w-full max-w-full min-w-0 bg-slate-900/60 p-2.5 sm:p-3 rounded-2xl border border-white/10 backdrop-blur-xl shadow-lg mt-0.5 box-border overflow-x-clip">
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2 w-full max-w-full min-w-0">
+                <div className="flex bg-black/45 rounded-xl overflow-hidden border border-white/10 p-0.5 w-full lg:w-auto shrink-0 shadow-inner">
                   <button
                     type="button"
                     onClick={() => setViewingDay('yesterday')}
-                    className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 sm:py-2 text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all rounded-md flex items-center justify-center gap-1.5 ${viewingDay === 'yesterday' ? 'bg-purple-500/80 text-white shadow-sm' : 'text-white/40 hover:text-white/80 hover:bg-white/5'}`}
+                    className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${viewingDay === 'yesterday' ? 'bg-purple-500/85 text-white shadow-sm' : 'text-white/50 hover:text-white/85 hover:bg-white/5'}`}
                   >
-                    <Calendar size={12} className="sm:w-3.5 sm:h-3.5" /> Yesterday
+                    <Calendar size={12} className="sm:w-3.5 sm:h-3.5 shrink-0" /> Yesterday
                   </button>
                   <button
                     type="button"
                     onClick={() => setViewingDay('today')}
-                    className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 sm:py-2 text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all rounded-md flex items-center justify-center gap-1.5 ${viewingDay === 'today' ? 'bg-blue-500/80 text-white shadow-sm' : 'text-white/40 hover:text-white/80 hover:bg-white/5'}`}
+                    className={`flex-1 lg:flex-none px-3 sm:px-4 py-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider transition-all rounded-lg flex items-center justify-center gap-1.5 cursor-pointer ${viewingDay === 'today' ? 'bg-blue-500/85 text-white shadow-sm' : 'text-white/50 hover:text-white/85 hover:bg-white/5'}`}
                   >
                     Today
                   </button>
                 </div>
 
-                <div className="flex bg-black/40 rounded-lg overflow-hidden border border-white/5 w-full lg:flex-1 max-w-full p-0.5 gap-0.5 shadow-inner">
+                <div className="flex bg-black/45 rounded-xl overflow-hidden border border-white/10 w-full lg:flex-1 max-w-full min-w-0 p-0.5 gap-1 shadow-inner">
                   {(() => {
                     const myMemberInfo = viewingGroup.members?.find((m: any) => m.isMe || m.username === myUsername);
                     const myUserId = myMemberInfo?.userId || '';
@@ -1310,9 +1310,9 @@ export default React.memo(function ConnectGroupsTab() {
                       return (
                         <div
                           key={idx}
-                          className={`flex-1 flex items-center justify-center rounded-md text-[9.5px] sm:text-[11px] font-bold uppercase tracking-wide transition-all ${activeGroupTab === idx
-                            ? 'bg-blue-500/20 text-blue-300 border border-blue-400/30 shadow-sm'
-                            : 'text-white/40 hover:text-white/80 border border-transparent hover:bg-white/5'
+                          className={`flex-1 min-w-0 flex items-center justify-center rounded-lg text-[9.5px] sm:text-[11px] font-bold uppercase tracking-wide transition-all ${activeGroupTab === idx
+                            ? 'bg-blue-500/20 text-blue-300 border border-blue-400/35 shadow-sm'
+                            : 'text-white/45 hover:text-white/85 border border-transparent hover:bg-white/5'
                             }`}
                         >
                           {isEditingThisTab ? (
@@ -1336,7 +1336,7 @@ export default React.memo(function ConnectGroupsTab() {
                                 handleUpdateGroupTabNames(viewingGroup._id, currentNames);
                                 setEditingTabIdx(null);
                               }}
-                              className="w-full h-full min-h-[28px] sm:min-h-[32px] bg-black/80 border border-blue-400/50 rounded-md px-1.5 text-white outline-none text-center font-bold"
+                              className="w-full min-w-0 h-full min-h-[28px] sm:min-h-[32px] bg-black/80 border border-blue-400/50 rounded-md px-1.5 text-white outline-none text-center font-bold"
                             />
                           ) : (
                             <div
@@ -1348,12 +1348,12 @@ export default React.memo(function ConnectGroupsTab() {
                                   setEditingTabName(tabName);
                                 }
                               }}
-                              className="w-full h-full min-h-[28px] sm:min-h-[32px] px-1 sm:px-2 flex items-center justify-center gap-1 cursor-pointer truncate active:scale-95 transition-transform select-none"
+                              className="w-full min-w-0 h-full min-h-[28px] sm:min-h-[32px] px-1.5 sm:px-2 flex items-center justify-center gap-1 cursor-pointer truncate active:scale-95 transition-transform select-none"
                               title={viewingGroup.adminId === myUserId ? "Double click to rename tab" : "Group Tab"}
                             >
                               <span className="truncate">{tabName}</span>
                               {activeGroupTab === idx && viewingGroup.adminId === myUserId && (
-                                <span className="text-[8px] sm:text-[9px] text-blue-300/40 font-mono hidden sm:inline" title="Double click to edit">✏️</span>
+                                <span className="text-[8px] sm:text-[9px] text-blue-300/50 font-mono hidden sm:inline shrink-0" title="Double click to edit">✏️</span>
                               )}
                             </div>
                           )}
@@ -1364,20 +1364,20 @@ export default React.memo(function ConnectGroupsTab() {
                 </div>
               </div>
 
-              <div className="relative w-full group">
-                <Search size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30 group-focus-within:text-blue-400 transition-colors pointer-events-none sm:w-3.5 sm:h-3.5" />
+              <div className="relative w-full max-w-full min-w-0 group">
+                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/35 group-focus-within:text-blue-400 transition-colors pointer-events-none sm:w-3.5 sm:h-3.5" />
                 <input
                   type="text"
                   placeholder="Search member..."
                   value={memberSearchQuery}
                   onChange={(e) => setMemberSearchQuery(e.target.value)}
-                  className="w-full bg-black/30 border border-white/10 rounded-lg sm:rounded-xl pl-8 sm:pl-9 pr-8 py-2 sm:py-2.5 text-[10px] sm:text-xs text-white placeholder:text-white/30 outline-none focus:border-blue-500/50 focus:bg-black/50 transition-all font-medium shadow-inner"
+                  className="w-full max-w-full min-w-0 bg-black/35 border border-white/10 rounded-xl pl-8 sm:pl-9 pr-8 py-2 text-[10.5px] sm:text-xs text-white placeholder:text-white/35 outline-none focus:border-blue-500/60 focus:bg-black/50 transition-all font-medium shadow-inner"
                 />
                 {memberSearchQuery && (
                   <button
                     type="button"
                     onClick={() => setMemberSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white hover:bg-white/10 rounded transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/45 hover:text-white hover:bg-white/10 rounded transition-colors cursor-pointer"
                   >
                     <X size={12} className="sm:w-3.5 sm:h-3.5" />
                   </button>
@@ -1386,7 +1386,7 @@ export default React.memo(function ConnectGroupsTab() {
             </div>
 
             {isCopyMode && (
-              <div className="w-full p-2.5 my-1.5 rounded-xl bg-gradient-to-r from-sky-950/80 via-blue-950/80 to-purple-950/80 border-2 border-sky-400 text-white flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(56,189,248,0.25)] animate-pulse">
+              <div className="w-full max-w-full min-w-0 p-2.5 my-1 rounded-xl bg-gradient-to-r from-sky-950/80 via-blue-950/80 to-purple-950/80 border-2 border-sky-400 text-white flex items-center justify-between gap-3 shadow-[0_0_15px_rgba(56,189,248,0.25)] animate-pulse">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400 flex items-center justify-center shrink-0">
                     <Copy className="w-3.5 h-3.5 text-sky-300 animate-bounce" />
@@ -1405,11 +1405,11 @@ export default React.memo(function ConnectGroupsTab() {
               </div>
             )}
 
-            <div className="pb-6">
+            <div className="pb-6 w-full max-w-full min-w-0 overflow-x-clip">
               {(() => {
                 if (sortedMembers.length === 0) {
                   return (
-                    <div className="w-full text-center py-6 text-[11px] text-white/50 bg-black/20 rounded-xl border border-white/5">
+                    <div className="w-full max-w-full min-w-0 text-center py-6 text-[11px] text-white/55 bg-black/25 rounded-xl border border-white/10">
                       No members matching &quot;{memberSearchQuery}&quot;
                     </div>
                   );
@@ -1437,47 +1437,36 @@ export default React.memo(function ConnectGroupsTab() {
                           setExpandedMemberIds(prev => ({ ...prev, [member.userId]: !prev[member.userId] }));
                         }
                       }}
-                      className={`relative bg-black/40 border p-2.5 rounded-xl flex flex-col gap-1 shadow-sm transition-all w-full h-fit cursor-pointer ${canSelectInCopyMode
-                        ? 'ring-2 ring-sky-400 border-sky-400 cursor-pointer bg-sky-950/40 hover:bg-sky-900/60 shadow-[0_0_20px_rgba(56,189,248,0.35)] scale-[1.01]'
+                      className={`relative bg-black/45 border p-3 rounded-xl flex flex-col gap-1.5 shadow-sm transition-all w-full max-w-full min-w-0 overflow-x-clip h-fit cursor-pointer ${canSelectInCopyMode
+                        ? 'ring-2 ring-sky-400 border-sky-400 cursor-pointer bg-sky-950/40 hover:bg-sky-900/60 shadow-[0_0_20px_rgba(56,189,248,0.35)] scale-[1.005]'
                         : isGroupAdmin
-                          ? 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 via-black/40 to-black/40 shadow-[0_0_12px_rgba(245,158,11,0.12)]'
+                          ? 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 via-black/45 to-black/45 shadow-[0_0_12px_rgba(245,158,11,0.12)] hover:border-amber-400/60'
                           : isCoAdmin
-                            ? 'border-sky-500/40 bg-gradient-to-b from-sky-500/10 via-black/40 to-black/40 shadow-[0_0_10px_rgba(56,189,248,0.1)]'
-                            : 'border-white/10'
+                            ? 'border-sky-500/40 bg-gradient-to-b from-sky-500/10 via-black/45 to-black/45 shadow-[0_0_10px_rgba(56,189,248,0.1)] hover:border-sky-400/60'
+                            : 'border-white/10 hover:border-white/20'
                         }`}
                     >
                       {isGroupAdmin ? (
-                        <span className="absolute -top-2.5 left-2 px-1.5 py-0.5 bg-black/90 rounded-md text-[8px] font-black tracking-widest text-amber-400 uppercase z-20 shadow-sm border border-amber-500/40 backdrop-blur-md flex items-center gap-1">
-                          <ShieldAlert size={8.5} /> {isMe ? 'ADMIN (YOU)' : 'ADMIN'}
+                        <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-amber-400 border border-amber-500/40 flex items-center gap-1 w-fit uppercase">
+                          <ShieldAlert size={9} /> {isMe ? 'ADMIN (YOU)' : 'ADMIN'}
                         </span>
                       ) : isCoAdmin ? (
-                        <span className="absolute -top-2.5 left-2 px-1.5 py-0.5 bg-black/90 rounded-md text-[8px] font-black tracking-widest text-sky-400 uppercase z-20 shadow-sm border border-sky-500/40 backdrop-blur-md flex items-center gap-1">
-                          <ShieldAlert size={8.5} /> {isMe ? 'CO-ADMIN (YOU)' : 'CO-ADMIN'}
+                        <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-sky-400 border border-sky-500/40 flex items-center gap-1 w-fit uppercase">
+                          <ShieldAlert size={9} /> {isMe ? 'CO-ADMIN (YOU)' : 'CO-ADMIN'}
                         </span>
                       ) : isMe ? (
-                        <span className="absolute -top-2.5 left-2 px-1.5 py-0.5 bg-black/90 rounded-md text-[8px] font-black tracking-widest text-blue-400 uppercase z-20 shadow-sm border border-blue-500/50 backdrop-blur-md">
+                        <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-blue-400 border border-blue-500/40 w-fit uppercase">
                           YOU
                         </span>
                       ) : (
-                        <span className="absolute -top-2.5 left-2 px-1.5 py-0.5 bg-black/90 rounded-md text-[8px] font-black tracking-widest text-white/60 uppercase z-20 shadow-sm border border-white/10 backdrop-blur-md">
+                        <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-white/60 border border-white/10 w-fit uppercase">
                           MEMBER
                         </span>
                       )}
 
-                      <span className={`absolute -top-2.5 right-2 px-2 py-0.5 bg-black/90 rounded-md text-[11px] font-black tracking-wider uppercase z-20 shadow-md border backdrop-blur-md ${rankIdx === 0
-                        ? 'text-amber-300 border-amber-500/60 shadow-amber-500/20'
-                        : rankIdx === 1
-                          ? 'text-slate-200 border-slate-300/60'
-                          : rankIdx === 2
-                            ? 'text-amber-400 border-amber-700/60'
-                            : 'text-white/70 border-white/20'
-                        }`}>
-                        #{rankIdx + 1}
-                      </span>
-
-                      <div className="flex flex-col gap-2 border-b border-white/5 pb-2">
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="flex flex-col gap-2 border-b border-white/10 pb-2.5 w-full max-w-full min-w-0">
+                        <div className="flex items-center justify-between gap-2 w-full max-w-full min-w-0 flex-wrap">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             {(() => {
                               const memberAvatar = member.avatarUrl || member.profilePicture || (isMe ? (typeof window !== 'undefined' ? localStorage.getItem('dashboard_profile_picture') || '' : '') : '');
                               return (
@@ -1505,21 +1494,31 @@ export default React.memo(function ConnectGroupsTab() {
                             })()}
 
                             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                              <span className="text-sm sm:text-base font-bold text-white/90 truncate max-w-[120px] sm:max-w-[160px]">
+                              <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black tracking-wider uppercase shrink-0 border ${rankIdx === 0
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                : rankIdx === 1
+                                  ? 'bg-slate-400/15 text-slate-200 border-slate-400/40'
+                                  : rankIdx === 2
+                                    ? 'bg-orange-500/15 text-orange-300 border-orange-500/40'
+                                    : 'bg-white/5 text-white/70 border-white/15'
+                                }`}>
+                                #{rankIdx + 1}
+                              </span>
+                              <span className="text-sm sm:text-base font-bold text-white/95 truncate">
                                 {member.username}
                               </span>
                               {isMe && (
-                                <span className="text-[9px] bg-blue-500/30 text-blue-300 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
+                                <span className="text-[9px] bg-blue-500/25 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
                                   You
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                             {viewerIsAdmin && !isMe && (
-                              <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                                <label className="text-[9px] text-amber-300/90 font-bold flex items-center gap-1 cursor-pointer bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-1.5 py-1 rounded transition-colors" title="Grant Co-Admin Rights">
+                              <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                                <label className="text-[9px] text-amber-300/95 font-bold flex items-center gap-1 cursor-pointer bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-2 py-1 rounded-md transition-colors" title="Grant Co-Admin Rights">
                                   <ShieldAlert size={10} className={isCoAdmin ? "text-amber-400" : "text-white/40"} />
                                   <span>Co-Admin</span>
                                   <input
@@ -1535,7 +1534,7 @@ export default React.memo(function ConnectGroupsTab() {
                                     e.stopPropagation();
                                     handleRemoveMember(viewingGroup._id, member.userId, member.username);
                                   }}
-                                  className="px-1.5 py-1 text-[9px] font-bold bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white rounded border border-red-500/30 flex items-center gap-0.5 transition-colors cursor-pointer"
+                                  className="px-2 py-1 text-[9px] font-bold bg-red-500/15 hover:bg-red-500 text-red-300 hover:text-white rounded-md border border-red-500/30 flex items-center gap-0.5 transition-colors cursor-pointer"
                                   title="Remove member from group"
                                 >
                                   <X size={10} />
@@ -1546,26 +1545,26 @@ export default React.memo(function ConnectGroupsTab() {
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between text-xs font-mono bg-black/40 px-3 py-2 rounded-lg border border-white/10 shadow-inner mt-1">
-                          <div className="flex items-center gap-1.5">
-                            <CheckCircle2 size={16} className="text-emerald-400" />
-                            <span className="text-white/60">Done: <strong className="text-emerald-300 text-sm">{globalFormatTime(totalMemberDone)}</strong></span>
+                        <div className="flex items-center justify-between gap-2 text-xs font-mono bg-black/40 px-3 py-2 rounded-lg border border-white/10 shadow-inner w-full max-w-full min-w-0 flex-wrap">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                            <span className="text-white/65 truncate">Done: <strong className="text-emerald-300 text-xs sm:text-sm">{globalFormatTime(totalMemberDone)}</strong></span>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <Clock size={16} className="text-indigo-400" />
-                            <span className="text-white/60">Left: <strong className="text-indigo-300 text-sm">{globalFormatTime(totalMemberLeft)}</strong></span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Clock size={15} className="text-indigo-400 shrink-0" />
+                            <span className="text-white/65 truncate">Left: <strong className="text-indigo-300 text-xs sm:text-sm">{globalFormatTime(totalMemberLeft)}</strong></span>
                           </div>
                         </div>
 
                         {canSelectInCopyMode && (
-                          <div className="mt-2 pt-2 border-t border-sky-500/30 flex justify-end">
+                          <div className="mt-1 pt-2 border-t border-sky-500/30 flex justify-end">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setCopyConfirmModal({ isOpen: true, targetMember: member });
                               }}
-                              className="w-full py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-black font-black text-[10px] rounded-md shadow-md flex items-center justify-center gap-1.5 transition-transform active:scale-95 cursor-pointer uppercase tracking-wider"
+                              className="w-full py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-black font-black text-[10px] rounded-lg shadow-md flex items-center justify-center gap-1.5 transition-transform active:scale-95 cursor-pointer uppercase tracking-wider"
                             >
                               <Copy size={13} /> Copy {member.username}'s Tasks
                             </button>
@@ -1574,10 +1573,10 @@ export default React.memo(function ConnectGroupsTab() {
                       </div>
 
                       <div 
-                        className="mt-0.5 relative min-h-[40px] cursor-default"
+                        className="mt-0.5 relative min-h-[40px] w-full max-w-full min-w-0 overflow-x-clip cursor-default"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className={!isMember ? "filter blur-sm select-none pointer-events-none opacity-20" : ""}>
+                        <div className={!isMember ? "filter blur-sm select-none pointer-events-none opacity-20" : "w-full max-w-full min-w-0 overflow-x-clip"}>
                           <GroupTaskManager
                             groupId={viewingGroup._id}
                             targetUserId={member.userId}
@@ -1590,20 +1589,20 @@ export default React.memo(function ConnectGroupsTab() {
                         </div>
 
                         {!isMember && (
-                          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-2 bg-black/65 backdrop-blur-[2px] rounded-lg border border-white/10 text-center shadow-lg my-auto">
+                          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-2 bg-black/70 backdrop-blur-[2px] rounded-lg border border-white/10 text-center shadow-lg my-auto">
                             <Lock size={14} className="text-sky-400 mb-0.5 animate-pulse" />
-                            <span className="text-[9.5px] font-bold text-white/90 mb-0.5">Tasks Locked</span>
-                            <span className="text-[8px] text-white/60 mb-1.5 max-w-[140px]">Join group to view live member tasks & progress</span>
+                            <span className="text-[9.5px] font-bold text-white/95 mb-0.5">Tasks Locked</span>
+                            <span className="text-[8px] text-white/65 mb-1.5 max-w-[160px]">Join group to view live member tasks & progress</span>
                             {!sentRequests.some(r => String(r.groupId) === String(viewingGroup._id)) ? (
                               <button
                                 type="button"
                                 onClick={() => handleJoinRequest(viewingGroup._id)}
-                                className="px-2 py-0.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-[9px] font-bold rounded shadow-md transition-all active:scale-95 cursor-pointer"
+                                className="px-2.5 py-1 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-[9px] font-bold rounded-md shadow-md transition-all active:scale-95 cursor-pointer"
                               >
                                 {viewingGroup.isPrivate ? 'Request to Join' : 'Join Group'}
                               </button>
                             ) : (
-                              <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 text-[8.5px] font-bold rounded border border-amber-500/30">
+                              <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 text-[8.5px] font-bold rounded border border-amber-500/30">
                                 Request Pending
                               </span>
                             )}
@@ -1612,26 +1611,26 @@ export default React.memo(function ConnectGroupsTab() {
                       </div>
                       
                       {!canSelectInCopyMode && (
-                          <div className="w-full flex justify-center -mb-1.5 pt-1 border-t border-white/5 mt-0.5">
-                              <button
-                                  type="button"
-                                  onClick={(e) => {
-                                      e.stopPropagation();
-                                      setExpandedMemberIds(prev => ({ ...prev, [member.userId]: !prev[member.userId] }));
-                                  }}
-                                  className="p-1 px-4 text-white/30 hover:text-white bg-transparent hover:bg-white/5 rounded-full transition-colors flex items-center justify-center cursor-pointer"
-                                  title={expandedMemberIds[member.userId] ? "Collapse tasks" : "Expand tasks"}
-                              >
-                                  {expandedMemberIds[member.userId] ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                              </button>
-                          </div>
+                        <div className="w-full flex justify-center pt-1 border-t border-white/10 mt-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedMemberIds(prev => ({ ...prev, [member.userId]: !prev[member.userId] }));
+                            }}
+                            className="p-1 px-4 text-white/40 hover:text-white bg-transparent hover:bg-white/5 rounded-full transition-colors flex items-center justify-center cursor-pointer"
+                            title={expandedMemberIds[member.userId] ? "Collapse tasks" : "Expand tasks"}
+                          >
+                            {expandedMemberIds[member.userId] ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
                 };
 
                 return (
-                  <div className="flex flex-col gap-2.5 w-full">
+                  <div className="flex flex-col gap-3 w-full max-w-full min-w-0 overflow-x-clip">
                     {sortedMembers.map((member, rankIdx) => renderMemberCard(member, rankIdx))}
                   </div>
                 );
@@ -1658,10 +1657,10 @@ export default React.memo(function ConnectGroupsTab() {
                 <Copy size={24} className="animate-bounce" />
               </div>
               <h3 className="text-base font-black text-white tracking-wide">Copy Member Tasks</h3>
-              <p className="text-xs text-white/70 leading-relaxed">
+              <p className="text-xs text-white/75 leading-relaxed">
                 Copy Mode is now enabled! Click on any member's card below to copy all of their tasks across all 3 tabs (<strong className="text-sky-300">Core Tasks, Daily Routine, Milestones</strong>) directly into your group task list.
               </p>
-              <div className="p-2 bg-sky-500/10 border border-sky-500/20 rounded-xl text-[10px] text-sky-200 font-medium">
+              <div className="p-2.5 bg-sky-500/10 border border-sky-500/20 rounded-xl text-[10px] text-sky-200 font-medium">
                 💡 This will overwrite your group tasks with theirs so you can work on the exact same goals together!
               </div>
               <div className="flex gap-2 mt-1">
@@ -1694,10 +1693,10 @@ export default React.memo(function ConnectGroupsTab() {
                 <CopyCheck size={24} />
               </div>
               <h3 className="text-base font-black text-white tracking-wide">Confirm Copying Tasks</h3>
-              <p className="text-xs text-white/70 leading-relaxed">
+              <p className="text-xs text-white/75 leading-relaxed">
                 Are you sure you want to copy all tasks from <strong className="text-sky-300 font-bold">{copyConfirmModal.targetMember.username}</strong> to your task list in <strong className="text-white font-bold">{viewingGroup?.title}</strong>?
               </p>
-              <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-[10px] text-amber-200 text-left font-medium flex items-start gap-1.5">
+              <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-[10px] text-amber-200 text-left font-medium flex items-start gap-1.5">
                 <ShieldAlert size={14} className="text-amber-400 shrink-0 mt-0.5" />
                 <span>This action will overwrite your current tasks in this group with {copyConfirmModal.targetMember.username}'s tasks across all tabs.</span>
               </div>
@@ -1746,60 +1745,60 @@ export default React.memo(function ConnectGroupsTab() {
                 </div>
                 <button
                   onClick={dismissWelcomeModal}
-                  className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-white/60 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                  className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/15 text-white/60 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
                 >
                   <X size={14} />
                 </button>
               </div>
 
               <div className="p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-                <p className="text-[10px] sm:text-[11px] text-white/70 leading-relaxed">
+                <p className="text-[10px] sm:text-[11px] text-white/75 leading-relaxed">
                   Here is what you can do in <strong className="text-white">{viewingGroup.title}</strong> to track your focus & rank up on the leaderboard:
                 </p>
 
-                <div className="p-2 sm:p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
-                  <div className="w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0 mt-0.5">
-                    <Plus size={13} className="sm:w-3.5 sm:h-3.5" />
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0 mt-0.5">
+                    <Plus size={14} />
                   </div>
                   <div className="flex flex-col min-w-0">
                     <span className="text-[11px] sm:text-xs font-bold text-emerald-300">1. Add & Edit Your Tasks</span>
-                    <span className="text-[9.5px] sm:text-[10px] text-white/60 leading-tight sm:leading-normal mt-0.5">
+                    <span className="text-[9.5px] sm:text-[10px] text-white/65 leading-normal mt-0.5">
                       Use the input box at the bottom of your member card to add tasks with custom target durations (minutes). Double-click task titles or duration tags anytime to edit them.
                     </span>
                   </div>
                 </div>
 
-                <div className="p-2 sm:p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
-                  <div className="w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0 mt-0.5">
-                    <Clock size={13} className="sm:w-3.5 sm:h-3.5" />
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300 shrink-0 mt-0.5">
+                    <Clock size={14} />
                   </div>
                   <div className="flex flex-col min-w-0">
                     <span className="text-[11px] sm:text-xs font-bold text-sky-300">2. Run Timers & Track Time</span>
-                    <span className="text-[9.5px] sm:text-[10px] text-white/60 leading-tight sm:leading-normal mt-0.5">
+                    <span className="text-[9.5px] sm:text-[10px] text-white/65 leading-normal mt-0.5">
                       Click the Play ▶ button on your tasks to start live timing. As you work, your logged time automatically updates your stats!
                     </span>
                   </div>
                 </div>
 
-                <div className="p-2 sm:p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
-                  <div className="w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-lg bg-purple-500/15 border border-purple-400/30 flex items-center justify-center text-purple-300 shrink-0 mt-0.5">
-                    <Trash2 size={13} className="sm:w-3.5 sm:h-3.5" />
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-purple-500/15 border border-purple-400/30 flex items-center justify-center text-purple-300 shrink-0 mt-0.5">
+                    <Trash2 size={14} />
                   </div>
                   <div className="flex flex-col min-w-0">
                     <span className="text-[11px] sm:text-xs font-bold text-purple-300">3. Complete, Restart & Delete</span>
-                    <span className="text-[9.5px] sm:text-[10px] text-white/60 leading-tight sm:leading-normal mt-0.5">
+                    <span className="text-[9.5px] sm:text-[10px] text-white/65 leading-normal mt-0.5">
                       Check off tasks as done, click restart ↺ to clear elapsed time, or click the trash 🗑 icon to delete a task.
                     </span>
                   </div>
                 </div>
 
-                <div className="p-2 sm:p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
-                  <div className="w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
-                    <Flame size={13} className="sm:w-3.5 sm:h-3.5" />
+                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-start gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+                    <Flame size={14} />
                   </div>
                   <div className="flex flex-col min-w-0">
                     <span className="text-[11px] sm:text-xs font-bold text-amber-300">4. Leaderboard Ranking</span>
-                    <span className="text-[9.5px] sm:text-[10px] text-white/60 leading-tight sm:leading-normal mt-0.5">
+                    <span className="text-[9.5px] sm:text-[10px] text-white/65 leading-normal mt-0.5">
                       Your member card rank badge (#1, #2, #3...) updates live based on your total completed focus time in this group!
                     </span>
                   </div>
@@ -1823,27 +1822,27 @@ export default React.memo(function ConnectGroupsTab() {
   }
 
   return (
-    <div className="flex flex-col w-full animate-in fade-in slide-in-from-bottom-2">
-      <div className="flex justify-between items-center bg-white/5 rounded-xl p-1 mb-3 border border-white/10">
+    <div className="flex flex-col w-full max-w-full min-w-0 overflow-x-clip animate-in fade-in slide-in-from-bottom-2">
+      <div className="flex justify-between items-center bg-slate-900/60 rounded-xl p-1 mb-3 border border-white/10 w-full max-w-full min-w-0">
         <button
           onClick={() => setActiveSubTab('groups')}
-          className={`flex-1 py-1 text-[10px] font-bold rounded-lg transition-colors ${activeSubTab === 'groups' ? 'bg-blue-500 text-white' : 'text-white/50 hover:text-white/90'}`}
+          className={`flex-1 min-w-0 py-1.5 px-2 text-[10.5px] font-bold rounded-lg transition-colors cursor-pointer truncate ${activeSubTab === 'groups' ? 'bg-blue-500 text-white shadow-sm' : 'text-white/60 hover:text-white'}`}
         >
-          My & Joined Groups
+          My &amp; Joined Groups
         </button>
         <button
           onClick={() => setActiveSubTab('search')}
-          className={`flex-1 py-1 text-[10px] font-bold rounded-lg transition-colors ${activeSubTab === 'search' ? 'bg-blue-500 text-white' : 'text-white/50 hover:text-white/90'}`}
+          className={`flex-1 min-w-0 py-1.5 px-2 text-[10.5px] font-bold rounded-lg transition-colors cursor-pointer truncate ${activeSubTab === 'search' ? 'bg-blue-500 text-white shadow-sm' : 'text-white/60 hover:text-white'}`}
         >
           Search
         </button>
       </div>
 
-      <div className="flex flex-col gap-2 pb-6">
+      <div className="flex flex-col gap-2.5 pb-6 w-full max-w-full min-w-0 overflow-x-clip">
         {activeSubTab === 'groups' && (
           <>
             {requests.length > 0 && (
-              <div className="mb-4 bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl">
+              <div className="mb-3 bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl w-full max-w-full min-w-0">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-emerald-400" />
@@ -1852,10 +1851,10 @@ export default React.memo(function ConnectGroupsTab() {
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {requests.map(req => (
-                    <div key={req._id} className="bg-black/40 border border-white/10 p-2 rounded-lg flex items-center justify-between gap-2">
+                    <div key={req._id} className="bg-black/40 border border-white/10 p-2 rounded-lg flex items-center justify-between gap-2 min-w-0">
                       <div className="flex flex-col min-w-0">
                         <span className="text-[11px] font-bold text-white truncate">{req.username}</span>
-                        <span className="text-[9px] text-white/50 truncate">wants to join <span className="text-emerald-300 font-medium">"{req.groupTitle}"</span></span>
+                        <span className="text-[9px] text-white/55 truncate">wants to join <span className="text-emerald-300 font-medium">"{req.groupTitle}"</span></span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -1886,46 +1885,46 @@ export default React.memo(function ConnectGroupsTab() {
             )}
 
             {sentRequests.length > 0 && (
-              <div className="mb-4">
-                <h4 className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-2 px-1">Pending Sent Requests</h4>
+              <div className="mb-3 w-full max-w-full min-w-0">
+                <h4 className="text-[10px] font-bold uppercase tracking-wider text-white/50 mb-2 px-1">Pending Sent Requests</h4>
                 <div className="flex flex-col gap-1.5">
                   {sentRequests.map(req => (
-                    <div key={req._id} className="bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-xl flex items-center justify-between">
-                      <div className="flex flex-col">
-                        <span className="text-[11px] font-bold text-white/90">{req.groupTitle}</span>
-                        <span className="text-[9px] text-white/50">Request sent on {new Date(req.createdAt).toLocaleDateString()}</span>
+                    <div key={req._id} className="bg-yellow-500/10 border border-yellow-500/20 p-2.5 rounded-xl flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[11px] font-bold text-white/95 truncate">{req.groupTitle}</span>
+                        <span className="text-[9px] text-white/55 truncate">Request sent on {new Date(req.createdAt).toLocaleDateString()}</span>
                       </div>
-                      <span className="text-[9px] font-bold text-yellow-400 bg-yellow-400/10 px-2 py-1 rounded-md">Pending</span>
+                      <span className="text-[9px] font-bold text-yellow-300 bg-yellow-400/10 px-2 py-1 rounded-md shrink-0">Pending</span>
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between mb-1 px-1 mt-2">
-              <div className="flex items-center gap-2">
-                <h4 className="text-[10px] font-bold uppercase tracking-wider text-white/40">Your Groups</h4>
-                <button onClick={() => setIsInfoOpen(true)} className="p-1 text-white/40 hover:text-white bg-white/5 hover:bg-white/10 rounded-full transition-colors">
-                  <Info size={10} />
+            <div className="flex items-center justify-between mb-1 px-1 mt-1 w-full max-w-full min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h4 className="text-[10.5px] font-bold uppercase tracking-wider text-slate-300/80 truncate">Your Groups</h4>
+                <button onClick={() => setIsInfoOpen(true)} className="p-1 text-white/50 hover:text-white bg-white/5 hover:bg-white/10 rounded-full transition-colors cursor-pointer shrink-0">
+                  <Info size={11} />
                 </button>
               </div>
               <button
                 onClick={() => setIsCreateFormOpen(!isCreateFormOpen)}
-                className="text-[9px] bg-white/10 hover:bg-white/20 text-white px-2 py-0.5 rounded transition-colors flex items-center gap-1 font-bold"
+                className="text-[10px] bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 font-bold cursor-pointer shrink-0"
               >
-                {isCreateFormOpen ? <><X size={10} /> Cancel</> : <><Plus size={10} /> Create</>}
+                {isCreateFormOpen ? <><X size={11} /> Cancel</> : <><Plus size={11} /> Create</>}
               </button>
             </div>
 
             {isCreateFormOpen && (
-              <div className="bg-white/5 border border-white/10 p-3 rounded-xl mb-3 shadow-sm">
+              <div className="bg-slate-900/70 border border-white/10 p-3 rounded-xl mb-2 shadow-sm w-full max-w-full min-w-0">
                 <div className="flex flex-col gap-2">
                   <input
                     type="text"
                     placeholder="Group Title"
                     value={newGroupTitle}
                     onChange={e => setNewGroupTitle(e.target.value)}
-                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white"
+                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white w-full min-w-0"
                     required
                   />
                   <input
@@ -1933,20 +1932,20 @@ export default React.memo(function ConnectGroupsTab() {
                     placeholder="Short Description"
                     value={newGroupDesc}
                     onChange={e => setNewGroupDesc(e.target.value)}
-                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white"
+                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white w-full min-w-0"
                   />
                   <input
                     type="url"
                     placeholder="Group Profile Photo URL (Optional)"
                     value={newGroupAvatarUrl}
                     onChange={e => setNewGroupAvatarUrl(e.target.value)}
-                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white placeholder:text-white/30 font-mono"
+                    className="bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-blue-500 text-white placeholder:text-white/30 font-mono w-full min-w-0"
                   />
-                  <div className="flex flex-col gap-2 p-2 bg-black/40 border border-white/10 rounded-lg my-1 w-full">
+                  <div className="flex flex-col gap-2 p-2.5 bg-black/40 border border-white/10 rounded-lg my-1 w-full max-w-full min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-col min-w-0">
                         <span className="text-[10px] font-bold text-white/90">Group Visibility</span>
-                        <span className="text-[8.5px] text-white/50">
+                        <span className="text-[8.5px] text-white/55">
                           {newGroupIsPrivate ? 'Private (Hidden from discovery)' : 'Public (Discoverable by everyone)'}
                         </span>
                       </div>
@@ -1993,25 +1992,25 @@ export default React.memo(function ConnectGroupsTab() {
                   </div>
 
                   {newGroupTasks.length > 0 && (
-                    <div className="flex flex-col gap-1.5 mt-2 bg-black/20 p-2 rounded-lg border border-white/5">
+                    <div className="flex flex-col gap-1.5 mt-1 bg-black/25 p-2 rounded-lg border border-white/10">
                       {newGroupTasks.map((t, idx) => (
-                        <div key={t.id} className="flex items-center justify-between bg-white/5 p-1.5 rounded border border-white/10">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[9px] font-black text-sky-300">{idx + 1}</span>
-                            <span className="text-[10px] text-white/90">{t.title}</span>
+                        <div key={t.id} className="flex items-center justify-between bg-white/5 p-1.5 rounded border border-white/10 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[9px] font-black text-sky-300 shrink-0">{idx + 1}</span>
+                            <span className="text-[10px] text-white/90 truncate">{t.title}</span>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 shrink-0">
                             {t.duration > 0 && <span className="text-[8px] bg-sky-500/20 text-sky-300 px-1 py-0.5 rounded">{t.duration}m</span>}
-                            <button type="button" onClick={() => setNewGroupTasks(newGroupTasks.filter(x => x.id !== t.id))} className="text-white/30 hover:text-red-400 p-0.5"><Trash2 size={10} /></button>
+                            <button type="button" onClick={() => setNewGroupTasks(newGroupTasks.filter(x => x.id !== t.id))} className="text-white/35 hover:text-red-400 p-0.5 cursor-pointer"><Trash2 size={10} /></button>
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  <div className="p-2 border border-white/20 bg-black/20 flex gap-2 items-end mt-1 rounded-lg">
-                    <div className="relative flex-1 group/task">
-                      <span className="absolute -top-[9px] left-1 px-1 bg-[#1a1a1a] rounded text-[6.5px] font-bold tracking-widest text-white/40 uppercase pointer-events-none z-10 transition-colors group-hover/task:text-blue-300">
+                  <div className="p-2 border border-white/15 bg-black/25 flex gap-2 items-end mt-1 rounded-lg w-full max-w-full min-w-0">
+                    <div className="relative flex-1 min-w-0 group/task">
+                      <span className="absolute -top-[9px] left-1 px-1 bg-slate-900 rounded text-[6.5px] font-bold tracking-widest text-white/45 uppercase pointer-events-none z-10 transition-colors group-hover/task:text-blue-300">
                         Task Name
                       </span>
                       <textarea
@@ -2024,11 +2023,11 @@ export default React.memo(function ConnectGroupsTab() {
                           }
                         }}
                         rows={1}
-                        className="w-full bg-white/5 border border-white/20 rounded-md px-2 py-1.5 text-[11px] outline-none focus:bg-white/10 focus:border-blue-500/50 transition-all placeholder:text-white/30 shadow-inner resize-none overflow-hidden min-h-[28px] max-h-[80px]"
+                        className="w-full min-w-0 bg-white/5 border border-white/20 rounded-md px-2 py-1.5 text-[11px] outline-none focus:bg-white/10 focus:border-blue-500/50 transition-all placeholder:text-white/30 shadow-inner resize-none overflow-hidden min-h-[28px] max-h-[80px]"
                       />
                     </div>
                     <div className="relative -top-[5px] flex-col items-center shrink-0 group/duration">
-                      <span className="absolute -top-[9px] left-1 px-1 bg-[#1a1a1a] rounded text-[6.5px] font-bold tracking-widest text-white/40 uppercase pointer-events-none z-10 transition-colors group-hover/duration:text-blue-300 whitespace-nowrap">
+                      <span className="absolute -top-[9px] left-1 px-1 bg-slate-900 rounded text-[6.5px] font-bold tracking-widest text-white/45 uppercase pointer-events-none z-10 transition-colors group-hover/duration:text-blue-300 whitespace-nowrap">
                         duration(min)
                       </span>
                       <input
@@ -2044,12 +2043,12 @@ export default React.memo(function ConnectGroupsTab() {
                         className="w-[50px] bg-white/5 border border-white/20 rounded-md px-1.5 py-1.5 text-[11px] font-semibold text-center outline-none focus:bg-white/10 focus:border-blue-500/50 transition-all placeholder:text-white/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none shadow-inner"
                       />
                     </div>
-                    <button type="button" onClick={handleAddGroupTask} className="h-[28px] w-[28px] bg-white/10 hover:bg-white/20 hover:text-sky-300 rounded-md transition-all shrink-0 active:scale-95 shadow-sm border border-white/20 flex items-center justify-center mb-px">
+                    <button type="button" onClick={handleAddGroupTask} className="h-[28px] w-[28px] bg-white/10 hover:bg-white/20 hover:text-sky-300 rounded-md transition-all shrink-0 active:scale-95 shadow-sm border border-white/20 flex items-center justify-center mb-px cursor-pointer">
                       <Plus className="w-4 h-4" />
                     </button>
                   </div>
 
-                  <button disabled={isCreating} onClick={handleCreateGroup as any} type="button" className="bg-blue-500 hover:bg-blue-600 text-white py-1.5 rounded-lg text-[11px] font-bold transition-colors mt-2">
+                  <button disabled={isCreating} onClick={handleCreateGroup as any} type="button" className="bg-blue-500 hover:bg-blue-600 text-white py-1.5 rounded-lg text-[11px] font-bold transition-colors mt-1.5 cursor-pointer">
                     {isCreating ? 'Creating...' : 'Create Group'}
                   </button>
                 </div>
@@ -2069,9 +2068,9 @@ export default React.memo(function ConnectGroupsTab() {
                       <div
                         key={group._id}
                         onClick={() => setViewingGroup(group)}
-                        className="relative overflow-hidden bg-slate-900/90 border border-white/15 p-3 rounded-2xl cursor-pointer hover:border-blue-500/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card"
+                        className="relative w-full overflow-x-clip bg-slate-900/90 border border-white/15 p-3 rounded-2xl cursor-pointer hover:border-blue-400/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card  min-w-0 box-border"
                       >
-                        <div className="relative z-10 flex items-center justify-between gap-2.5 w-full">
+                        <div className="relative z-10 flex items-center justify-between gap-2.5 md:max-w-xl lg:max-w-3xl min-w-0">
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-white/20 bg-black/80 flex items-center justify-center shadow-md relative aspect-square">
                               {group.avatarUrl ? (
@@ -2094,7 +2093,7 @@ export default React.memo(function ConnectGroupsTab() {
                               </span>
                             </div>
                             <div className="flex flex-col min-w-0 flex-1">
-                              <span className="text-sm font-bold text-white flex items-center gap-1.5 truncate group-hover/card:text-blue-300 transition-colors">
+                              <span className="text-sm font-bold text-white flex items-center gap-1.5 min-w-0 group-hover/card:text-blue-300 transition-colors">
                                 <span className="truncate">{group.title}</span>
                                 {group.isPrivate ? (
                                   <span className="text-[8px] bg-red-500/20 text-red-300 border border-red-500/30 px-1.5 py-0.5 rounded uppercase font-bold shrink-0">Private</span>
@@ -2102,27 +2101,27 @@ export default React.memo(function ConnectGroupsTab() {
                                   <span className="text-[8px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded uppercase font-bold shrink-0">Public</span>
                                 )}
                               </span>
-                              {group.description && <span className="text-[10px] text-white/50 truncate mt-0.5">{group.description}</span>}
+                              {group.description && <span className="text-[10px] text-white/55 truncate mt-0.5">{group.description}</span>}
                             </div>
                           </div>
-                          <ArrowRight size={16} className="text-white/40 group-hover/card:text-blue-400 group-hover/card:translate-x-1 transition-all shrink-0" />
+                          <ArrowRight size={16} className="text-white/45 group-hover/card:text-blue-400 group-hover/card:translate-x-1 transition-all shrink-0" />
                         </div>
 
-                        <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full pt-0.5">
-                          <div className="bg-black/60 border border-white/10 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-white/50 font-medium">Members</span>
-                            <span className="text-white font-bold">{group.members?.length || 0}</span>
+                        <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-1.5 w-full max-w-full min-w-0 pt-0.5">
+                          <div className="bg-black/60 border border-white/10 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-white/55 font-medium truncate">Members</span>
+                            <span className="text-white font-bold ml-1 shrink-0">{group.members?.length || 0}</span>
                           </div>
-                          <div className="bg-sky-950/80 border border-sky-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-sky-300/70 font-medium truncate">Target Time</span>
+                          <div className="bg-sky-950/80 border border-sky-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-sky-300/75 font-medium truncate">Target</span>
                             <span className="text-sky-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.totalDuration)}</span>
                           </div>
-                          <div className="bg-emerald-950/80 border border-emerald-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-emerald-300/70 font-medium">Done</span>
+                          <div className="bg-emerald-950/80 border border-emerald-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-emerald-300/75 font-medium truncate">Done</span>
                             <span className="text-emerald-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.myDone)}</span>
                           </div>
-                          <div className="bg-indigo-950/80 border border-indigo-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-indigo-300/70 font-medium">Left</span>
+                          <div className="bg-indigo-950/80 border border-indigo-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-indigo-300/75 font-medium truncate">Left</span>
                             <span className="text-indigo-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.myTimeLeft)}</span>
                           </div>
                         </div>
@@ -2131,9 +2130,9 @@ export default React.memo(function ConnectGroupsTab() {
                   })
                 )}
 
-                <div className="w-full h-px bg-white/10 my-3"></div>
+                <div className="w-full h-px bg-white/10 my-2.5"></div>
 
-                <h4 className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1 px-1">Groups you joined</h4>
+                <h4 className="text-[10.5px] font-bold uppercase tracking-wider text-slate-300/80 mb-1 px-1">Groups you joined</h4>
                 {joinedGroupsList.length === 0 ? (
                   <EmptyJoinedGroupsState onSwitchToSearch={() => setActiveSubTab('search')} />
                 ) : (
@@ -2143,9 +2142,9 @@ export default React.memo(function ConnectGroupsTab() {
                       <div
                         key={group._id}
                         onClick={() => setViewingGroup(group)}
-                        className="relative overflow-hidden bg-slate-900/90 border border-white/15 p-3 rounded-2xl cursor-pointer hover:border-blue-500/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card"
+                        className="relative overflow-x-clip bg-slate-900/90 border border-white/15 p-3 rounded-2xl cursor-pointer hover:border-blue-400/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card w-full max-w-full min-w-0 box-border"
                       >
-                        <div className="relative z-10 flex items-center justify-between gap-2.5 w-full">
+                        <div className="relative z-10 flex items-center justify-between gap-2.5 w-full max-w-full min-w-0">
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-white/20 bg-black/80 flex items-center justify-center shadow-md relative aspect-square">
                               {group.avatarUrl ? (
@@ -2168,7 +2167,7 @@ export default React.memo(function ConnectGroupsTab() {
                               </span>
                             </div>
                             <div className="flex flex-col min-w-0 flex-1">
-                              <span className="text-sm font-bold text-white flex items-center gap-1.5 truncate group-hover/card:text-blue-300 transition-colors">
+                              <span className="text-sm font-bold text-white flex items-center gap-1.5 min-w-0 group-hover/card:text-blue-300 transition-colors">
                                 <span className="truncate">{group.title}</span>
                                 {group.isPrivate ? (
                                   <span className="text-[8px] bg-red-500/20 text-red-300 border border-red-500/30 px-1.5 py-0.5 rounded uppercase font-bold shrink-0">Private</span>
@@ -2176,27 +2175,27 @@ export default React.memo(function ConnectGroupsTab() {
                                   <span className="text-[8px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.5 rounded uppercase font-bold shrink-0">Public</span>
                                 )}
                               </span>
-                              {group.description && <span className="text-[10px] text-white/50 truncate mt-0.5">{group.description}</span>}
+                              {group.description && <span className="text-[10px] text-white/55 truncate mt-0.5">{group.description}</span>}
                             </div>
                           </div>
-                          <ArrowRight size={16} className="text-white/40 group-hover/card:text-blue-400 group-hover/card:translate-x-1 transition-all shrink-0" />
+                          <ArrowRight size={16} className="text-white/45 group-hover/card:text-blue-400 group-hover/card:translate-x-1 transition-all shrink-0" />
                         </div>
 
-                        <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full pt-0.5">
-                          <div className="bg-black/60 border border-white/10 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-white/50 font-medium">Members</span>
-                            <span className="text-white font-bold">{group.members?.length || 0}</span>
+                        <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-1.5 w-full max-w-full min-w-0 pt-0.5">
+                          <div className="bg-black/60 border border-white/10 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-white/55 font-medium truncate">Members</span>
+                            <span className="text-white font-bold ml-1 shrink-0">{group.members?.length || 0}</span>
                           </div>
-                          <div className="bg-sky-950/80 border border-sky-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-sky-300/70 font-medium truncate">Target Time</span>
+                          <div className="bg-sky-950/80 border border-sky-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-sky-300/75 font-medium truncate">Target</span>
                             <span className="text-sky-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.totalDuration)}</span>
                           </div>
-                          <div className="bg-emerald-950/80 border border-emerald-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-emerald-300/70 font-medium">Done</span>
+                          <div className="bg-emerald-950/80 border border-emerald-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-emerald-300/75 font-medium truncate">Done</span>
                             <span className="text-emerald-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.myDone)}</span>
                           </div>
-                          <div className="bg-indigo-950/80 border border-indigo-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[8.5px] xs:text-[9.5px]">
-                            <span className="text-indigo-300/70 font-medium">Left</span>
+                          <div className="bg-indigo-950/80 border border-indigo-500/30 px-2 py-1 rounded-lg flex items-center justify-between text-[9px] sm:text-[9.5px] min-w-0">
+                            <span className="text-indigo-300/75 font-medium truncate">Left</span>
                             <span className="text-indigo-300 font-bold ml-1 shrink-0">{globalFormatTime(stats.myTimeLeft)}</span>
                           </div>
                         </div>
@@ -2211,15 +2210,15 @@ export default React.memo(function ConnectGroupsTab() {
 
         {activeSubTab === 'search' && (
           <>
-            <form onSubmit={handleSearch} className="flex gap-2 mb-3">
+            <form onSubmit={handleSearch} className="flex gap-2 mb-2 w-full max-w-full min-w-0">
               <input
                 type="text"
                 placeholder="Search groups or leave empty for all..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="flex-1 bg-black/40 border border-white/10 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-blue-500 text-white"
+                className="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-xl px-3 py-1.5 text-xs outline-none focus:border-blue-500 text-white"
               />
-              <button type="submit" className="bg-blue-500 hover:bg-blue-600 p-2 rounded-xl transition-colors shrink-0">
+              <button type="submit" className="bg-blue-500 hover:bg-blue-600 p-2 rounded-xl transition-colors shrink-0 cursor-pointer">
                 <Search size={14} className="text-white" />
               </button>
             </form>
@@ -2227,7 +2226,7 @@ export default React.memo(function ConnectGroupsTab() {
             {isSearchingGroups ? (
               <GroupSearchLoadingSkeleton />
             ) : searchResults.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2 w-full lg:max-w-3xl md:max-w-xl min-w-0 ">
                 {searchResults.map(group => {
                   const isMember = groups.some(g => String(g._id) === String(group._id)) || group.members?.some((m: any) => m.isMe);
                   const hasSentReq = sentRequests.some(r => String(r.groupId) === String(group._id));
@@ -2236,9 +2235,9 @@ export default React.memo(function ConnectGroupsTab() {
                     <div
                       key={group._id}
                       onClick={() => setViewingGroup(groups.find(g => String(g._id) === String(group._id)) || group)}
-                      className="relative overflow-hidden bg-slate-900/90 border border-white/15 p-2.5 sm:p-3 rounded-2xl cursor-pointer hover:border-blue-500/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card"
+                      className="relative overflow-x-clip bg-slate-900/90 border border-white/15 p-3 rounded-2xl cursor-pointer hover:border-blue-400/50 hover:bg-slate-900 transition-all flex flex-col gap-2 shadow-md group/card w-full max-w-full min-w-0 box-border"
                     >
-                      <div className="relative z-10 flex items-center justify-between gap-2.5 w-full">
+                      <div className="relative z-10 flex items-center justify-between gap-2.5 w-full max-w-full min-w-0">
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden shrink-0 border border-white/20 bg-black/80 flex items-center justify-center shadow-md relative aspect-square">
                             {group.avatarUrl ? (
@@ -2261,13 +2260,13 @@ export default React.memo(function ConnectGroupsTab() {
                             </span>
                           </div>
                           <div className="flex flex-col min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                               <span className="text-xs sm:text-sm font-bold text-white group-hover/card:text-blue-300 transition-colors truncate">{group.title}</span>
-                              <span className={`text-[7.5px] sm:text-[8px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider ${group.isPrivate ? 'bg-purple-500/20 text-purple-300 border-purple-500/30' : (group.allowJoinRequests !== false ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')}`}>
+                              <span className={`text-[7.5px] sm:text-[8px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider shrink-0 ${group.isPrivate ? 'bg-purple-500/20 text-purple-300 border-purple-500/30' : (group.allowJoinRequests !== false ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')}`}>
                                 {group.isPrivate ? '🔒 Private' : (group.allowJoinRequests !== false ? '🌐 Approval Required' : '🌐 Instant Join')}
                               </span>
                             </div>
-                            {group.description && <span className="text-[9.5px] sm:text-[10px] text-white/50 truncate mt-0.5">{group.description}</span>}
+                            {group.description && <span className="text-[9.5px] sm:text-[10px] text-white/55 truncate mt-0.5">{group.description}</span>}
                           </div>
                         </div>
 
@@ -2279,7 +2278,7 @@ export default React.memo(function ConnectGroupsTab() {
                           ) : (group.isPrivate && group.allowJoinRequests === false) ? (
                             <span className="text-[8.5px] sm:text-[9.5px] bg-red-500/20 text-red-400 border border-red-500/30 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg font-bold">Blocked</span>
                           ) : (
-                            <button onClick={(e) => { e.stopPropagation(); handleJoinRequest(group._id); }} className="bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-[9.5px] sm:text-xs px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl transition-all font-bold flex items-center gap-1 shadow-md active:scale-95">
+                            <button onClick={(e) => { e.stopPropagation(); handleJoinRequest(group._id); }} className="bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white text-[9.5px] sm:text-xs px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl transition-all font-bold flex items-center gap-1 shadow-md active:scale-95 cursor-pointer">
                               <Plus size={11} /> {group.isPrivate ? "Request" : (group.allowJoinRequests === false ? "Join" : "Request")}
                             </button>
                           )}
@@ -2314,18 +2313,18 @@ export default React.memo(function ConnectGroupsTab() {
       />
 
       {isInfoOpen && (
-        <div className="fixed inset-0  flex items-center justify-center z-[100] p-4 animate-in fade-in" onClick={() => setIsInfoOpen(false)}>
+        <div className="fixed inset-0 flex items-center justify-center z-[100] p-4 bg-black/60 backdrop-blur-sm animate-in fade-in" onClick={() => setIsInfoOpen(false)}>
           <div className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
-            <div className="p-4 border-b border-white/5 flex items-center justify-between bg-white/5">
+            <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/5">
               <h3 className="text-sm font-bold flex items-center gap-2 text-white">
                 <Info className="w-4 h-4 text-blue-500" />
                 About Groups
               </h3>
-              <button onClick={() => setIsInfoOpen(false)} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-white/50 hover:text-white">
+              <button onClick={() => setIsInfoOpen(false)} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-white/55 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto text-xs text-white/70 leading-relaxed custom-scrollbar">
+            <div className="p-4 overflow-y-auto text-xs text-white/75 leading-relaxed custom-scrollbar">
               <p className="mb-3">
                 <strong>Why join or create a Group?</strong> Working in a group is the ultimate way to stay accountable and push your focus limits! Whether you are preparing for competitive exams like GATE, studying for tech/IT jobs, or building projects, seeing how rivals and friends perform keeps you motivated.
               </p>
@@ -2338,8 +2337,8 @@ export default React.memo(function ConnectGroupsTab() {
               </ul>
               <p>For more detailed information, please refer to the User Manual in settings.</p>
             </div>
-            <div className="p-3 border-t border-white/5 bg-black/20 flex justify-end">
-              <button onClick={() => setIsInfoOpen(false)} className="px-4 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition-colors">
+            <div className="p-3 border-t border-white/10 bg-black/20 flex justify-end">
+              <button onClick={() => setIsInfoOpen(false)} className="px-4 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer">
                 Got it
               </button>
             </div>
