@@ -14,6 +14,7 @@ interface RoadmapNotesModalProps {
   isLight?: boolean;
   onClose: () => void;
   onSave: (updatedNote: RoadmapItem) => void;
+  onAutoSave?: (updatedNote: RoadmapItem) => void;
 }
 
 const THEME_STORAGE_KEY = 'roadmap_notes_theme';
@@ -1486,7 +1487,7 @@ const TABLE_SNIPPET = '\n| Header 1 | Header 2 | Header 3 |\n|---|---|---|\n| â€
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNotesModalProps) {
+export default function RoadmapNotesModal({ note, onClose, onSave, onAutoSave }: RoadmapNotesModalProps) {
   const initialText = note.description || '';
   const [content, setContent] = useState(initialText);
   const [view, setView] = useState<'write' | 'read'>(initialText.trim() ? 'read' : 'write');
@@ -1494,11 +1495,18 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
   const [copiedNote, setCopiedNote] = useState(false);
   const [mathPanel, setMathPanel] = useState(false);
   const [noteTheme, setNoteTheme] = useState<'dark' | 'light'>('dark');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
   const katexReady = useKatex();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const contentRef = useRef(initialText);
+  const lastSavedTextRef = useRef(initialText);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noteRef = useRef(note);
+  const onAutoSaveRef = useRef(onAutoSave);
+  noteRef.current = note;
+  onAutoSaveRef.current = onAutoSave;
   const stackRef = useRef<string[]>([initialText]);
   const idxRef = useRef(0);
   const [, force] = useState(0);
@@ -1537,7 +1545,41 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
   };
   useEffect(() => () => {
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
   }, []);
+
+  const flushAutoSave = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (contentRef.current !== lastSavedTextRef.current) {
+      lastSavedTextRef.current = contentRef.current;
+      if (onAutoSaveRef.current) {
+        onAutoSaveRef.current({ ...noteRef.current, description: contentRef.current });
+      }
+      setSaveStatus('saved');
+    }
+  };
+
+  const scheduleAutoSave = (val: string) => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (val === lastSavedTextRef.current) {
+      setSaveStatus('idle');
+      return;
+    }
+    setSaveStatus('pending');
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (contentRef.current !== lastSavedTextRef.current) {
+        lastSavedTextRef.current = contentRef.current;
+        if (onAutoSaveRef.current) {
+          onAutoSaveRef.current({ ...noteRef.current, description: contentRef.current });
+        }
+        setSaveStatus('saved');
+      }
+    }, 5000);
+  };
 
   const handleTextChange = (val: string) => {
     contentRef.current = val;
@@ -1547,6 +1589,7 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
       typingTimerRef.current = null;
       commit(val);
     }, 450);
+    scheduleAutoSave(val);
   };
 
   const jumpTo = (idx: number) => {
@@ -1554,6 +1597,7 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
     const val = stackRef.current[idx];
     contentRef.current = val;
     setContent(val);
+    scheduleAutoSave(val);
     force(n => n + 1);
     requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -1583,6 +1627,7 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
     contentRef.current = r.text;
     setContent(r.text);
     commit(r.text);
+    scheduleAutoSave(r.text);
     requestAnimationFrame(() => {
       el.focus();
       el.setSelectionRange(r.start, r.end);
@@ -1711,7 +1756,12 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
     }
     if (mod && k === 's') {
       e.preventDefault();
-      onSave({ ...note, description: contentRef.current });
+      if (onAutoSaveRef.current) flushAutoSave();
+      else {
+        if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+        lastSavedTextRef.current = contentRef.current;
+        onSave({ ...note, description: contentRef.current });
+      }
       return;
     }
     if (e.key === 'Tab') {
@@ -1777,7 +1827,7 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
   );
 
   return (
-    <div className="fixed inset-0 z-[3000] flex items-center justify-center p-0 sm:p-4  animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[3000] flex items-center justify-center p-0 sm:p-4 pointer-events-none animate-in fade-in zoom-in-95 duration-200">
       {/* Hide every native scrollbar inside the body so only ScrollableWithArrows' custom scroll shows */}
       <style>{`
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
@@ -1786,7 +1836,7 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
         .notes-scope .katex { font-size: 1.08em; }
       `}</style>
 
-      <div className={`w-full h-full sm:h-[90vh] max-w-7xl sm:rounded-2xl flex flex-col shadow-2xl overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0f172a] sm:border sm:border-slate-700'}`}>
+      <div className={`pointer-events-auto w-full h-full sm:h-[90vh] max-w-7xl sm:rounded-2xl flex flex-col shadow-2xl overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0f172a] sm:border sm:border-slate-700'}`}>
         {/* HEADER */}
         <div className={`px-3 sm:px-5 py-2 sm:py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#0f172a]'}`}>
           <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -1796,6 +1846,17 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
             <h2 className={`font-bold text-xs sm:text-base truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>{note.title}</h2>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {saveStatus !== 'idle' && (
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full mr-1 ${
+                  saveStatus === 'pending'
+                    ? isLight ? 'bg-amber-50 text-amber-600' : 'bg-amber-500/15 text-amber-300'
+                    : isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/15 text-emerald-300'
+                }`}
+              >
+                {saveStatus === 'pending' ? 'Saving...' : 'Auto-saved'}
+              </span>
+            )}
             <button
               onClick={toggleNoteTheme}
               title={isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
@@ -1804,7 +1865,10 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
               {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
             <button
-              onClick={onClose}
+              onClick={() => {
+                flushAutoSave();
+                onClose();
+              }}
               className={`p-1.5 rounded-lg transition-colors ${isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'}`}
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -1993,13 +2057,20 @@ export default function RoadmapNotesModal({ note, onClose, onSave }: RoadmapNote
         {/* FOOTER */}
         <div className={`px-3 sm:px-5 py-2.5 border-t flex justify-end gap-2 shrink-0 ${isLight ? 'border-slate-200 bg-slate-50/70' : 'border-slate-800 bg-slate-900/70'}`}>
           <button
-            onClick={onClose}
+            onClick={() => {
+              if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+              onClose();
+            }}
             className={`px-4 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-colors ${isLight ? 'text-slate-600 hover:bg-slate-200' : 'text-slate-300 hover:bg-slate-800'}`}
           >
             Cancel
           </button>
           <button
-            onClick={() => onSave({ ...note, description: contentRef.current })}
+            onClick={() => {
+              if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+              lastSavedTextRef.current = contentRef.current;
+              onSave({ ...note, description: contentRef.current });
+            }}
             className="px-5 py-1.5 sm:py-2 bg-blue-600 text-white text-xs font-black rounded-xl hover:bg-blue-500 transition-colors shadow-lg shadow-blue-500/20 active:scale-95 flex items-center gap-1.5"
           >
             <CheckCircle2 className="w-3.5 h-3.5" /> Save Notes

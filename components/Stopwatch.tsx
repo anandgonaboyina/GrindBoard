@@ -41,10 +41,11 @@ const processStopwatchChunks = (currentElapsedSecs: number, forceFinalize: boole
 };
 
 // =========================================================================
-// DEADMAN SWITCH LIMIT
-// `180 * 60` (3 hours)!
+// DEADMAN SWITCH & SLEEP PROTECTION LIMITS
 // =========================================================================
-const DEADMAN_INTERVAL_SECS = 180 * 60;  
+const DEADMAN_INTERVAL_SECS = 180 * 60; // 3 hours
+const SLEEP_GAP_MS = 15 * 60 * 1000; // 15 mins without a tick = PC sleep/shutdown
+const STOPWATCH_LAST_TICK_KEY = 'stopwatch_last_tick';
 
 export default function Stopwatch() {
   const store = useDashboardStore();
@@ -60,6 +61,7 @@ export default function Stopwatch() {
   const resolvedAlarmUrl = useAudioUrl(store.alarmSound);
   const stopwatchAlertedChunksRef = useRef<number>(0);
   const lastTickTimeRef = useRef<number>(Date.now());
+  const lastHeartbeatWriteRef = useRef<number>(0);
   
   const deadmanCyclesRef = useRef<number>(0);
   const deadmanTriggeredAtRef = useRef<number | null>(null);
@@ -94,24 +96,84 @@ export default function Stopwatch() {
 
   const updateInteraction = () => { if (typeof window !== 'undefined') localStorage.setItem('stopwatch_last_active', Date.now().toString()); };
 
+  const pauseStopwatchAtElapsed = (pauseElapsedSecs: number) => {
+    const safeElapsed = Math.max(0, pauseElapsedSecs);
+    const currentSt = useDashboardStore.getState();
+    if (currentSt.stopwatchAddToStats && currentSt.stopwatchDeviceId === getDeviceId()) {
+      processStopwatchChunks(safeElapsed, false);
+    }
+    setIsRunning(false);
+    setElapsedSecs(safeElapsed);
+    deadmanCyclesRef.current = Math.floor(safeElapsed / DEADMAN_INTERVAL_SECS);
+    currentSt.setStopwatchStartTime(null);
+    if (typeof window !== 'undefined') {
+      if (safeElapsed > 0) {
+        localStorage.setItem('stopwatch_paused_secs', safeElapsed.toString());
+      } else {
+        localStorage.removeItem('stopwatch_paused_secs');
+      }
+      localStorage.removeItem(STOPWATCH_LAST_TICK_KEY);
+    }
+    forcePushTimerState();
+  };
+
   useEffect(() => {
     const pausedSecs = typeof window !== 'undefined' ? localStorage.getItem('stopwatch_paused_secs') : null;
     if (store.stopwatchStartTime) {
-      setIsRunning(true); 
-      const elapsed = Math.max(0, Math.floor((Date.now() - store.stopwatchStartTime) / 1000));
+      const now = Date.now();
+      const elapsed = Math.max(0, Math.floor((now - store.stopwatchStartTime) / 1000));
+      const isOwner = store.stopwatchDeviceId === getDeviceId();
+
+      if (isOwner && typeof window !== 'undefined') {
+        const rawLastTick = localStorage.getItem(STOPWATCH_LAST_TICK_KEY) || localStorage.getItem('stopwatch_last_active');
+        const lastTick = rawLastTick ? parseInt(rawLastTick, 10) : NaN;
+
+        if (!isNaN(lastTick) && (now - lastTick) > SLEEP_GAP_MS) {
+          const realElapsed = Math.max(0, Math.floor((lastTick - store.stopwatchStartTime) / 1000));
+          pauseStopwatchAtElapsed(realElapsed);
+          return;
+        }
+
+        if (isNaN(lastTick) && elapsed > DEADMAN_INTERVAL_SECS) {
+          const alreadySavedSecs = (store.stopwatchLastSavedChunks || 0) * 5 * 60;
+          pauseStopwatchAtElapsed(alreadySavedSecs);
+          return;
+        }
+
+        localStorage.setItem(STOPWATCH_LAST_TICK_KEY, now.toString());
+      }
+
+      setIsRunning(true);
       setElapsedSecs(elapsed);
       deadmanCyclesRef.current = Math.floor(elapsed / DEADMAN_INTERVAL_SECS);
     } else if (pausedSecs) {
-      setIsRunning(false); 
-      const pSecs = Math.max(0, parseInt(pausedSecs));
+      setIsRunning(false);
+      const pSecs = Math.max(0, parseInt(pausedSecs, 10) || 0);
       setElapsedSecs(pSecs);
       deadmanCyclesRef.current = Math.floor(pSecs / DEADMAN_INTERVAL_SECS);
     } else {
-      setIsRunning(false); 
+      setIsRunning(false);
       setElapsedSecs(0);
       deadmanCyclesRef.current = 0;
     }
   }, [store.stopwatchStartTime]);
+
+  useEffect(() => {
+    if (!isRunning || !store.stopwatchStartTime || store.stopwatchDeviceId !== getDeviceId()) return;
+    if (typeof window === 'undefined') return;
+
+    const recordHeartbeat = () => {
+      localStorage.setItem(STOPWATCH_LAST_TICK_KEY, Date.now().toString());
+    };
+    window.addEventListener('beforeunload', recordHeartbeat);
+    window.addEventListener('pagehide', recordHeartbeat);
+    document.addEventListener('visibilitychange', recordHeartbeat);
+    return () => {
+      window.removeEventListener('beforeunload', recordHeartbeat);
+      window.removeEventListener('pagehide', recordHeartbeat);
+      document.removeEventListener('visibilitychange', recordHeartbeat);
+    };
+  }, [isRunning, store.stopwatchStartTime, store.stopwatchDeviceId]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -119,9 +181,23 @@ export default function Stopwatch() {
       lastTickTimeRef.current = Date.now();
       interval = setInterval(() => {
         const now = Date.now();
-        const systemJustWoke = (now - (lastTickTimeRef.current || now)) > 3000;
+        const prevTickTime = lastTickTimeRef.current || now;
+        const tickGapMs = now - prevTickTime;
+        const systemJustWoke = tickGapMs > 3000;
         lastTickTimeRef.current = now;
         const isOwner = store.stopwatchDeviceId === getDeviceId();
+
+        if (isOwner && tickGapMs > SLEEP_GAP_MS) {
+          const preSleepElapsed = Math.max(0, Math.floor((prevTickTime - store.stopwatchStartTime!) / 1000));
+          pauseStopwatchAtElapsed(preSleepElapsed);
+          return;
+        }
+
+        if (isOwner && typeof window !== 'undefined' && now - lastHeartbeatWriteRef.current >= 10000) {
+          lastHeartbeatWriteRef.current = now;
+          localStorage.setItem(STOPWATCH_LAST_TICK_KEY, now.toString());
+        }
+
         const currentElapsed = Math.max(0, Math.floor((now - store.stopwatchStartTime!) / 1000));
 
         setElapsedSecs(currentElapsed);
@@ -142,6 +218,7 @@ export default function Stopwatch() {
             setElapsedSecs(nextDeadmanSecs);
             setShowStillWorkingPrompt(false);
             deadmanTriggeredAtRef.current = null;
+            if (typeof window !== 'undefined') localStorage.removeItem(STOPWATCH_LAST_TICK_KEY);
             haltAudio(intervalAudioRef.current);
             forcePushTimerState();
             return;
@@ -159,6 +236,7 @@ export default function Stopwatch() {
               setElapsedSecs(nextDeadmanSecs);
               setShowStillWorkingPrompt(false);
               deadmanTriggeredAtRef.current = null;
+              if (typeof window !== 'undefined') localStorage.removeItem(STOPWATCH_LAST_TICK_KEY);
               haltAudio(intervalAudioRef.current);
               forcePushTimerState();
             }, 5 * 60 * 1000);
@@ -210,8 +288,13 @@ export default function Stopwatch() {
     store.setStopwatchStartTime(Date.now() - elapsedSecs * 1000); 
     store.setStopwatchDeviceId(getDeviceId()); 
     setIsRunning(true);
-    if (typeof window !== 'undefined') localStorage.removeItem('stopwatch_paused_secs');
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('stopwatch_paused_secs');
+      localStorage.setItem(STOPWATCH_LAST_TICK_KEY, Date.now().toString());
+    }
+    lastHeartbeatWriteRef.current = Date.now();
     updateInteraction();
+    forcePushTimerState();
     if (typeof window !== 'undefined' && window.innerWidth < 768) setTimeout(() => useDashboardStore.setState({ isStopwatchOpen: false }), 3000);
 
     if (store.enableAlarmSound && typeof window !== 'undefined') {
@@ -223,7 +306,11 @@ export default function Stopwatch() {
     e?.stopPropagation();
     if (isRunning) {
       setIsRunning(false); store.setStopwatchStartTime(null);
-      if (typeof window !== 'undefined') localStorage.setItem('stopwatch_paused_secs', elapsedSecs.toString());
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('stopwatch_paused_secs', elapsedSecs.toString());
+        localStorage.removeItem(STOPWATCH_LAST_TICK_KEY);
+      }
+      forcePushTimerState();
     }
   };
 
@@ -259,6 +346,7 @@ export default function Stopwatch() {
     if (typeof window !== 'undefined') { 
       localStorage.removeItem('stopwatch_paused_secs'); 
       localStorage.removeItem('stopwatch_last_active'); 
+      localStorage.removeItem(STOPWATCH_LAST_TICK_KEY);
       localStorage.removeItem('stopwatch_tainted'); 
     }
     haltAudio(intervalAudioRef.current); setIsIntervalRinging(false); 

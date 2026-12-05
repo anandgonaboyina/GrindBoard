@@ -20,35 +20,71 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
     }
 
-    const { dateStr, minutes } = await request.json();
+    const { dateStr, minutes, syncId } = await request.json();
 
-    if (!dateStr || typeof minutes !== 'number') {
+    if (!dateStr || typeof minutes !== 'number' || minutes <= 0) {
       return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
     }
 
     const client = await clientPromise;
     const db = client.db();
+    const statsCollection = db.collection<{
+      userId: string;
+      history?: Record<string, number>;
+      processedSyncIds?: string[];
+      lastModified?: number;
+    }>('Stats');
     const userObjId = new ObjectId(decoded.userId);
+    const nowTs = Date.now();
 
-    // 1. ALWAYS RECORD THE MINUTES FIRST (Offline Queue Fix)
-    // We use $inc to safely add the new minutes (e.g., 11) to whatever is already in the database for that day.
-    await db.collection('Stats').updateOne(
-      { userId: decoded.userId },
-      { 
-        $inc: { [`history.${dateStr}`]: minutes },
-        $set: { lastModified: Date.now() }
-      },
-      { upsert: true }
-    );
+    // 1. ALWAYS RECORD THE MINUTES FIRST (Offline Queue Fix, with idempotency guard)
+    if (typeof syncId === 'string' && syncId.length > 0) {
+      const existingStats = await statsCollection.findOne(
+        { userId: decoded.userId },
+        { projection: { _id: 1 } }
+      );
+      if (!existingStats) {
+        await statsCollection.updateOne(
+          { userId: decoded.userId },
+          { $setOnInsert: { userId: decoded.userId, history: {} } },
+          { upsert: true }
+        );
+      }
+
+      const incResult = await statsCollection.updateOne(
+        { userId: decoded.userId, processedSyncIds: { $ne: syncId } },
+        {
+          $inc: { [`history.${dateStr}`]: minutes },
+          $set: { lastModified: nowTs },
+          $push: { processedSyncIds: { $each: [syncId], $slice: -200 } }
+        }
+      );
+
+      if (incResult.matchedCount === 0) {
+        return NextResponse.json(
+          { success: true, deduplicated: true, lastModified: nowTs, message: 'Minutes already logged' },
+          { status: 200 }
+        );
+      }
+    } else {
+      await statsCollection.updateOne(
+        { userId: decoded.userId },
+        { 
+          $inc: { [`history.${dateStr}`]: minutes },
+          $set: { lastModified: nowTs }
+        },
+        { upsert: true }
+      );
+    }
 
     // Fetch the updated stats to see the new total for today
-    const updatedStats = await db.collection('Stats').findOne({ userId: decoded.userId });
+    const updatedStats = await statsCollection.findOne({ userId: decoded.userId });
     const totalMinutesToday = updatedStats?.history?.[dateStr] || minutes;
 
     // 2. STREAK LOGIC (Only update streak if total for the day is >= 60)
     if (totalMinutesToday < 60) {
-      // Return success so the frontend queue clears the 11 minutes, but skip streak logic
-      return NextResponse.json({ success: true, message: 'Minutes logged, streak unchanged' }, { status: 200 });
+      // Return success so the frontend queue clears the minutes, but skip streak logic
+      return NextResponse.json({ success: true, lastModified: nowTs, message: 'Minutes logged, streak unchanged' }, { status: 200 });
     }
 
     const user = await db.collection('User').findOne({ _id: userObjId }, { projection: { streak: 1 } });
@@ -147,7 +183,7 @@ export async function POST(request: Request) {
       );
     }
 
-    return NextResponse.json({ success: true, streak });
+    return NextResponse.json({ success: true, streak, lastModified: nowTs });
   } catch (error) {
     console.error('Streak API error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

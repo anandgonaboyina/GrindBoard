@@ -6,7 +6,7 @@ const withPWA = withPWAInit({
   disable: process.env.NODE_ENV === 'development', // Disable in dev to prevent infinite compile loops
   cacheOnFrontEndNav: true,
   aggressiveFrontEndNavCaching: true,
-  reloadOnOnline: true,
+  reloadOnOnline: false,
   // Disabling automatic register so our custom client component handles it
   register: false,
 });

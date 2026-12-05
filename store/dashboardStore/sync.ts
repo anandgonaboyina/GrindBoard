@@ -33,44 +33,65 @@ const generateHash = (str: string) => {
   return hash.toString(36);
 };
 
-export const getSecureFocusQueue = (): Record<string, number> => {
-  if (typeof window === 'undefined') return {};
+const createFocusSyncId = (dateKey: string) =>
+  `${dateKey}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+const readSecureFocusQueueRecord = (): { data: Record<string, number>; syncIds: Record<string, string> } => {
+  if (typeof window === 'undefined') return { data: {}, syncIds: {} };
   const raw = localStorage.getItem('unsaved_focus_mins');
-  if (!raw) return {};
-  
+  if (!raw) return { data: {}, syncIds: {} };
+
   try {
     const parsed = JSON.parse(raw);
     if (!parsed.sig || !parsed.data) {
-        localStorage.removeItem('unsaved_focus_mins');
-        return {};
+      localStorage.removeItem('unsaved_focus_mins');
+      return { data: {}, syncIds: {} };
     }
     const token = getSyncToken() || "offline_fallback_salt";
     if (generateHash(JSON.stringify(parsed.data) + token) !== parsed.sig) {
-        localStorage.removeItem('unsaved_focus_mins');
-        return {};
+      localStorage.removeItem('unsaved_focus_mins');
+      return { data: {}, syncIds: {} };
     }
-    return parsed.data;
+    const syncIds = parsed.syncIds && typeof parsed.syncIds === 'object' ? parsed.syncIds : {};
+    return { data: parsed.data, syncIds };
   } catch (e) {
     localStorage.removeItem('unsaved_focus_mins');
-    return {};
+    return { data: {}, syncIds: {} };
   }
 };
 
-export const setSecureFocusQueue = (queueData: Record<string, number>) => {
+export const getSecureFocusQueue = (): Record<string, number> => {
+  return readSecureFocusQueueRecord().data;
+};
+
+const setSecureFocusQueueRecord = (
+  queueData: Record<string, number>,
+  syncIds: Record<string, string> = {}
+) => {
   if (typeof window === 'undefined') return;
   if (Object.keys(queueData).length === 0) {
-      localStorage.removeItem('unsaved_focus_mins');
-      return;
+    localStorage.removeItem('unsaved_focus_mins');
+    return;
   }
   const token = getSyncToken() || "offline_fallback_salt";
   const sig = generateHash(JSON.stringify(queueData) + token);
-  localStorage.setItem('unsaved_focus_mins', JSON.stringify({ data: queueData, sig }));
+  const cleanSyncIds: Record<string, string> = {};
+  for (const dateKey of Object.keys(queueData)) {
+    cleanSyncIds[dateKey] = syncIds[dateKey] || createFocusSyncId(dateKey);
+  }
+  localStorage.setItem('unsaved_focus_mins', JSON.stringify({ data: queueData, syncIds: cleanSyncIds, sig }));
+};
+
+export const setSecureFocusQueue = (queueData: Record<string, number>) => {
+  setSecureFocusQueueRecord(queueData);
 };
 
 // ----------------------------------------------------------------------
 // DEDICATED QUEUE SYNC: Securely pushes offline minutes to the DB
 // ----------------------------------------------------------------------
 let isSyncingQueue = false;
+const FOCUS_SYNC_LOCK_KEY = 'unsaved_focus_sync_lock';
+const FOCUS_SYNC_LOCK_TTL_MS = 15000;
 
 export const syncFocusQueue = async () => {
   if (typeof window === 'undefined' || !navigator.onLine) return;
@@ -79,68 +100,90 @@ export const syncFocusQueue = async () => {
   const token = getSyncToken();
   if (!token) return;
 
-  let queue = getSecureFocusQueue();
+  const existingLock = Number(localStorage.getItem(FOCUS_SYNC_LOCK_KEY) || '0');
+  if (existingLock && Date.now() - existingLock < FOCUS_SYNC_LOCK_TTL_MS) return;
+
+  const { data: queue, syncIds } = readSecureFocusQueueRecord();
   if (Object.keys(queue).length === 0) return;
 
   isSyncingQueue = true;
-  setSecureFocusQueue({}); 
+  localStorage.setItem(FOCUS_SYNC_LOCK_KEY, Date.now().toString());
+  setSecureFocusQueueRecord({});
 
   let failedQueue: Record<string, number> = {};
+  let failedSyncIds: Record<string, string> = {};
   let hasFailures = false;
 
-  for (const dateStr of Object.keys(queue)) {
-    const mins = queue[dateStr];
-    if (mins <= 0) continue;
+  try {
+    for (const dateStr of Object.keys(queue)) {
+      const mins = queue[dateStr];
+      if (mins <= 0) continue;
+      const syncId = syncIds[dateStr] || createFocusSyncId(dateStr);
 
-    try {
-      const res = await fetch('/api/users/streak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ dateStr, minutes: mins })
-      });
-      
-      if (res.ok) {
-        const json = await res.json().catch(() => ({}));
-        if (json.lastModified) setSyncLastModified(json.lastModified);
-      } else {
+      try {
+        const res = await fetch('/api/users/streak', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ dateStr, minutes: mins, syncId }),
+          keepalive: true
+        });
+
+        if (res.ok) {
+          const json = await res.json().catch(() => ({}));
+          if (json.lastModified) setSyncLastModified(json.lastModified);
+        } else {
+          failedQueue[dateStr] = (failedQueue[dateStr] || 0) + mins;
+          failedSyncIds[dateStr] = syncId;
+          hasFailures = true;
+        }
+      } catch (e) {
         failedQueue[dateStr] = (failedQueue[dateStr] || 0) + mins;
+        failedSyncIds[dateStr] = syncId;
         hasFailures = true;
       }
-    } catch (e) {
-      failedQueue[dateStr] = (failedQueue[dateStr] || 0) + mins;
-      hasFailures = true;
     }
-  }
 
-  if (hasFailures) {
-    const currentQueue = getSecureFocusQueue();
-    for (const dateStr in failedQueue) {
-      currentQueue[dateStr] = (currentQueue[dateStr] || 0) + failedQueue[dateStr];
+    if (hasFailures) {
+      const current = readSecureFocusQueueRecord();
+      for (const dateStr in failedQueue) {
+        const hadExisting = (current.data[dateStr] || 0) > 0;
+        current.data[dateStr] = (current.data[dateStr] || 0) + failedQueue[dateStr];
+        current.syncIds[dateStr] = hadExisting ? createFocusSyncId(dateStr) : failedSyncIds[dateStr];
+      }
+      setSecureFocusQueueRecord(current.data, current.syncIds);
     }
-    setSecureFocusQueue(currentQueue);
+  } finally {
+    isSyncingQueue = false;
+    localStorage.removeItem(FOCUS_SYNC_LOCK_KEY);
   }
-
-  isSyncingQueue = false;
 };
 
 export const pushStreakToDB = (dateKey: string, minutes: number) => {
   if (typeof window === 'undefined' || minutes <= 0) return;
 
   const token = getSyncToken();
+  const syncId = createFocusSyncId(dateKey);
+
+  const enqueue = () => {
+    try {
+      const current = readSecureFocusQueueRecord();
+      const hadExisting = (current.data[dateKey] || 0) > 0;
+      current.data[dateKey] = (current.data[dateKey] || 0) + minutes;
+      current.syncIds[dateKey] = hadExisting ? createFocusSyncId(dateKey) : syncId;
+      setSecureFocusQueueRecord(current.data, current.syncIds);
+    } catch (e) {}
+  };
 
   if (!token || !navigator.onLine) {
-    try {
-      const queue = getSecureFocusQueue();
-      queue[dateKey] = (queue[dateKey] || 0) + minutes;
-      setSecureFocusQueue(queue);
-    } catch (e) {}
+    enqueue();
     return;
   }
 
   fetch('/api/users/streak', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-    body: JSON.stringify({ dateStr: dateKey, minutes })
+    body: JSON.stringify({ dateStr: dateKey, minutes, syncId }),
+    keepalive: true
   })
   .then(res => {
     if (!res.ok) throw new Error(`streak API ${res.status}`);
@@ -150,11 +193,7 @@ export const pushStreakToDB = (dateKey: string, minutes: number) => {
      if (json.lastModified) setSyncLastModified(json.lastModified);
   })
   .catch(() => {
-    try {
-      const queue = getSecureFocusQueue();
-      queue[dateKey] = (queue[dateKey] || 0) + minutes;
-      setSecureFocusQueue(queue);
-    } catch (e) {}
+    enqueue();
   });
 };
 

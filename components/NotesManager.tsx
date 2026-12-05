@@ -9,7 +9,7 @@ import {
   Heading2, Quote, Link2, Minus, Table2, List, ListOrdered,
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
-  Copy, Edit3, Eye, Sparkles, ClipboardCopy
+  Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
@@ -2016,6 +2016,8 @@ function NotepadModal({
 
   // Mobile Android-style slide-over drawer state
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(true);
+  // Desktop collapsible chatbot-style sidebar state
+  const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(true);
 
   // Write / Read mode state
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -2085,25 +2087,6 @@ function NotepadModal({
   const flushAllEditors = () => {
     editorHandlesRef.current.forEach(handle => handle.flushSave());
   };
-
-  // Close when clicking outside modal card while keeping background buttons clickable
-  useEffect(() => {
-    const handleOutsidePointerDown = (e: PointerEvent) => {
-      if (confirmModal.isOpen) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (modalCardRef.current && modalCardRef.current.contains(target)) return;
-      // If user clicked the Notes toggle button itself, let its own onClick toggle cleanly
-      if (target.closest('[data-tour="notes-btn"]') || target.closest('[data-notes-toggle]')) return;
-
-      flushAllEditors();
-      setIsMobileDrawerOpen(false);
-      toggleNotes();
-    };
-
-    document.addEventListener('pointerdown', handleOutsidePointerDown);
-    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown);
-  }, [confirmModal.isOpen, toggleNotes]);
 
   useEffect(() => {
     draggedIndexRef.current = draggedIndex;
@@ -2406,13 +2389,21 @@ function NotepadModal({
         <h2 className={`text-sm md:text-base font-black uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white'} flex items-center gap-2`}>
           <StickyNote className="text-yellow-400 w-4 h-4" /> Notes
         </h2>
-        {isMobileDrawer && (
+        {isMobileDrawer ? (
           <button
             onClick={() => setIsMobileDrawerOpen(false)}
             className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-500 hover:bg-slate-200' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
             title="Close Drawer"
           >
             <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            onClick={() => setIsDesktopSidebarOpen(false)}
+            className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-500 hover:bg-slate-200 hover:text-slate-800' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+            title="Collapse Sidebar"
+          >
+            <PanelLeftClose className="w-4 h-4" />
           </button>
         )}
       </div>
@@ -2573,13 +2564,17 @@ function NotepadModal({
           isLight ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-700/90'
         } border shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden animate-in zoom-in-95 fade-in duration-200`}
       >
-        {/* Desktop Left Sidebar */}
+        {/* Desktop Left Sidebar (Collapsible chatbot-style side panel) */}
         <div
-          className={`hidden md:flex relative w-72 shrink-0 h-full ${
-            isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#090e17] border-slate-800'
-          } border-r flex-col`}
+          className={`hidden md:flex relative shrink-0 h-full overflow-hidden transition-all duration-200 ${
+            isDesktopSidebarOpen
+              ? `w-72 border-r ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#090e17] border-slate-800'}`
+              : 'w-0 border-r-0'
+          } flex-col`}
         >
-          {renderSidebarContent(false)}
+          <div className="w-72 h-full flex flex-col">
+            {renderSidebarContent(false)}
+          </div>
         </div>
 
         {/* Mobile Slide-Over Navigation Drawer (matches modal height) */}
@@ -2620,6 +2615,19 @@ function NotepadModal({
                   }`}
                 >
                   <Menu className="w-5 h-5" />
+                </button>
+
+                {/* Desktop Sidebar Expand/Collapse Toggle */}
+                <button
+                  onClick={() => setIsDesktopSidebarOpen(o => !o)}
+                  title={isDesktopSidebarOpen ? 'Collapse Notes Sidebar' : 'Expand Notes Sidebar'}
+                  className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors shrink-0 ${
+                    isLight
+                      ? 'hover:bg-slate-100 text-slate-600 hover:text-slate-900'
+                      : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isDesktopSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
                 </button>
 
                 <span

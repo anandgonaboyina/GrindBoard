@@ -225,10 +225,10 @@ export const useDashboardStore = create<DashboardState>()(
       setActiveManifestationMobileIndex: (index) => set((state) => { queueSetting('activeManifestationMobileIndex', index); return { activeManifestationMobileIndex: index }; }),
 
         addMins: (dateKey, mins) => {
+        if (mins <= 0) return;
         set((state) => {
           const oldTotal = state.history[dateKey] || 0;
           const newTotal = oldTotal + mins;
-          if (typeof window !== 'undefined') { pushStreakToDB(dateKey, mins); }
           const existingWorkStarted = (state.dailyTimes[dateKey] || {}).workStartedTime;
           const newBedTime = Date.now();
 
@@ -241,6 +241,7 @@ export const useDashboardStore = create<DashboardState>()(
             lastModified: Date.now()
           } as any;
         });
+        if (typeof window !== 'undefined') { pushStreakToDB(dateKey, mins); }
       },
 
       toggleHide: () => set((state) => {

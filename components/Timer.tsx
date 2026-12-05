@@ -153,14 +153,15 @@ export default function Timer() {
   };
 
   const saveAndClearActiveTaskTimer = () => {
-    if (store.timerInitialMins && (store.timerEndAt || store.timerPausedLeft !== null)) {
-      const currentRemaining = store.timerEndAt ? Math.max(0, Math.floor((store.timerEndAt - Date.now()) / 1000)) : store.timerPausedLeft!;
+    const currentSt = useDashboardStore.getState();
+    if (currentSt.timerInitialMins && (currentSt.timerEndAt || currentSt.timerPausedLeft !== null)) {
+      const currentRemaining = currentSt.timerEndAt ? Math.max(0, Math.floor((currentSt.timerEndAt - Date.now()) / 1000)) : currentSt.timerPausedLeft!;
       processTimerChunks(currentRemaining, true);
     }
-    store.setActiveTask(null, null);
-    store.setTimerLastSavedChunks(0);
-    store.setTimerLastAlertedChunks(0);
-    store.setTimerInitialMins(null);
+    currentSt.setActiveTask(null, null);
+    currentSt.setTimerLastSavedChunks(0);
+    currentSt.setTimerLastAlertedChunks(0);
+    currentSt.setTimerInitialMins(null);
     stopIntervalBeep();
   };
 
