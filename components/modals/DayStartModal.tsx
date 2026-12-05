@@ -1,130 +1,232 @@
 'use client';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { Sunrise, Sparkles, Moon, Coffee, Check, X, AlertTriangle, Quote as QuoteIcon, Clock } from 'lucide-react';
+import { Sunrise, Sparkles, Moon, Coffee, Check, X, AlertTriangle, Clock, RefreshCw, Loader2, WifiOff } from 'lucide-react';
 import { getLocalDateString } from '@/utils/date';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { getSyncToken } from '@/store/dashboardStore/helpers';
 
 export default function DayStartModal() {
-  const { 
-    dailyTimes, 
-    updateDailyTime, 
-    isDayStartModalOpen, 
+  const {
+    dailyTimes,
+    updateDailyTime,
+    isDayStartModalOpen,
     _hasHydrated,
-    customQuotes = [],
-    manifestationCustomQuotes = [] 
   } = useDashboardStore();
-  
+
   const today = getLocalDateString();
   const todayTimes = dailyTimes[today] || {};
 
   const [mounted, setMounted] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [confirming, setConfirming] = useState<'wakeupTime' | null>(null);
   const [pendingTime, setPendingTime] = useState<number | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [quote, setQuote] = useState<{ text: string; author: string } | null>(null);
+  const [isCheckingDb, setIsCheckingDb] = useState(false);
+  const [dbCheckFeedback, setDbCheckFeedback] = useState<string | null>(null);
+  const [dbFoundWakeupTime, setDbFoundWakeupTime] = useState<number | null>(null);
 
-  // Post-wake-up log celebration state
+  // Post-wake-up log celebration state (5s auto-close + manual X cross)
   const [isLoggedCelebration, setIsLoggedCelebration] = useState(false);
-  const [celebrationQuote, setCelebrationQuote] = useState<{ text: string; author: string } | null>(null);
   const [celebrationTimer, setCelebrationTimer] = useState(5);
+  const [loggedDisplayTime, setLoggedDisplayTime] = useState<number | null>(null);
+
+  // Guard ref prevents cloud/store re-checks from prematurely closing the 5s celebration or DB-found notice
+  const isCelebrationActiveRef = useRef(false);
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
   }, []);
 
-// 1. SINGLE KEY LOCAL STORAGE & CLOUD CHECK
+  const fetchDbWakeupForToday = async (): Promise<{ ok: boolean; wakeupTime: number | null }> => {
+    if (typeof window === 'undefined' || !navigator.onLine) {
+      return { ok: false, wakeupTime: null };
+    }
+    const token = getSyncToken();
+    if (!token) {
+      return { ok: false, wakeupTime: null };
+    }
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const res = await fetch(`/api/daily-routine?t=${Date.now()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (!res.ok) return { ok: false, wakeupTime: null };
+      const json = await res.json();
+      const dbWakeup = json?.data?.dailyTimes?.[today]?.wakeupTime;
+      return {
+        ok: true,
+        wakeupTime: typeof dbWakeup === 'number' && dbWakeup > 0 ? dbWakeup : null,
+      };
+    } catch {
+      return { ok: false, wakeupTime: null };
+    }
+  };
+
+  const applyCloudWakeupLocally = (ts: number) => {
+    const storeState = useDashboardStore.getState();
+    const existingDay = storeState.dailyTimes?.[today] || {};
+    if (existingDay.wakeupTime !== ts) {
+      useDashboardStore.setState({
+        dailyTimes: {
+          ...(storeState.dailyTimes || {}),
+          [today]: { ...existingDay, wakeupTime: ts },
+        },
+      });
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('grindboard_wakeup_date', today);
+      localStorage.removeItem('grindboard_wakeup_offline_dismissed_date');
+      localStorage.removeItem('wakeup_snooze_until');
+    }
+  };
+
+  // 1. DB-FIRST CHECK (ONLINE) & LOCAL CHECK (OFFLINE) BEFORE POPULATING
   useEffect(() => {
-    // WAIT for Hydration AND ensure we actually have data for today before checking
     if (!_hasHydrated) return;
 
-    let timeoutId: NodeJS.Timeout;
+    let cancelled = false;
+    let timeoutId: NodeJS.Timeout | undefined;
 
-    // Small delay to ensure the master LoadingScreen has finished injecting cloud data
-    const syncDelay = setTimeout(() => {
+    const runCheck = async () => {
+      if (isCelebrationActiveRef.current) return;
+
       const storeState = useDashboardStore.getState();
-      const currentDailyTimes = storeState.dailyTimes?.[today] || dailyTimes[today] || {};
-      const hasCloudWakeup = !!currentDailyTimes.wakeupTime;
+      const currentDailyTimes = storeState.dailyTimes?.[today] || {};
+      const hasLocalWakeup = Boolean(currentDailyTimes.wakeupTime);
 
       if (typeof window !== 'undefined') {
-        // A. CLEANUP: Destroy all old memory-leaking grindboard keys
         Object.keys(localStorage).forEach((key) => {
           if (key.startsWith('grindboard_wakeup_logged_')) {
             localStorage.removeItem(key);
           }
         });
 
-        // B. SINGLE KEY CHECK (`grindboard_wakeup_date`)
         const localDate = localStorage.getItem('grindboard_wakeup_date');
         if (localDate && localDate !== today) {
           localStorage.removeItem('grindboard_wakeup_date');
         }
+        const offlineDismissDate = localStorage.getItem('grindboard_wakeup_offline_dismissed_date');
+        if (offlineDismissDate && offlineDismissDate !== today) {
+          localStorage.removeItem('grindboard_wakeup_offline_dismissed_date');
+        }
+      }
 
-        // C. CLOUD & LOCAL SYNC OVERRIDE (This is the magic!)
-        if (hasCloudWakeup || localStorage.getItem('grindboard_wakeup_date') === today) {
-          // If the cloud has it, force the local storage key to match so it never asks again!
+      if (hasLocalWakeup || (typeof window !== 'undefined' && localStorage.getItem('grindboard_wakeup_date') === today)) {
+        if (typeof window !== 'undefined') {
           localStorage.setItem('grindboard_wakeup_date', today);
-          if (storeState.isDayStartModalOpen || isDayStartModalOpen) {
+        }
+        if (!isCelebrationActiveRef.current && useDashboardStore.getState().isDayStartModalOpen) {
+          useDashboardStore.setState({ isDayStartModalOpen: false });
+        }
+        return;
+      }
+
+      // Check snooze before querying / opening
+      const snoozeUntil = typeof window !== 'undefined' ? localStorage.getItem('wakeup_snooze_until') : null;
+      if (snoozeUntil) {
+        const timeRemaining = parseInt(snoozeUntil, 10) - Date.now();
+        if (timeRemaining > 0) {
+          if (!isCelebrationActiveRef.current && useDashboardStore.getState().isDayStartModalOpen) {
             useDashboardStore.setState({ isDayStartModalOpen: false });
           }
-          return; // Stop here, already logged!
-        }
-
-        // E. SNOOZE CHECK
-        const snoozeUntil = localStorage.getItem('wakeup_snooze_until');
-        if (snoozeUntil) {
-          const timeRemaining = parseInt(snoozeUntil, 10) - Date.now();
-          if (timeRemaining > 0) {
-            if (storeState.isDayStartModalOpen || isDayStartModalOpen) {
-                useDashboardStore.setState({ isDayStartModalOpen: false });
-            }
-            
-            // Wake it back up exactly when snooze expires
-            timeoutId = setTimeout(() => {
-              const latestStore = useDashboardStore.getState();
-              const cloudHasIt = !!latestStore.dailyTimes?.[today]?.wakeupTime;
-              const localHasIt = localStorage.getItem('grindboard_wakeup_date') === today;
-              
-              if (!cloudHasIt && !localHasIt) {
-                useDashboardStore.setState({ isDayStartModalOpen: true });
-              }
-              localStorage.removeItem('wakeup_snooze_until');
-            }, timeRemaining);
-            
-            return; // Stop here, we are snoozing!
-          } else {
+          timeoutId = setTimeout(async () => {
+            if (cancelled || isCelebrationActiveRef.current) return;
             localStorage.removeItem('wakeup_snooze_until');
-          }
+            const dbCheck = await fetchDbWakeupForToday();
+            if (dbCheck.wakeupTime) {
+              applyCloudWakeupLocally(dbCheck.wakeupTime);
+              return;
+            }
+            const latestStore = useDashboardStore.getState();
+            const cloudHasIt = Boolean(latestStore.dailyTimes?.[today]?.wakeupTime);
+            const localHasIt = localStorage.getItem('grindboard_wakeup_date') === today;
+            if (!cloudHasIt && !localHasIt) {
+              useDashboardStore.setState({ isDayStartModalOpen: true });
+            }
+          }, timeRemaining);
+          return;
+        } else if (typeof window !== 'undefined') {
+          localStorage.removeItem('wakeup_snooze_until');
         }
       }
-      // Passed all checks Cloud is empty, local key is gone, no snooze. OPEN MODAL!
-      if (!storeState.isDayStartModalOpen && !isDayStartModalOpen) {
+
+      // If ONLINE: check MongoDB DailyRoutine BEFORE ever opening the modal!
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const dbRes = await fetchDbWakeupForToday();
+        if (cancelled || isCelebrationActiveRef.current) return;
+
+        if (dbRes.wakeupTime) {
+          applyCloudWakeupLocally(dbRes.wakeupTime);
+          useDashboardStore.setState({ isDayStartModalOpen: false });
+          return;
+        }
+
+        // Device is online and DB confirmed not logged today -> clear any offline temporary dismissal and open
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('grindboard_wakeup_offline_dismissed_date');
+        }
+        if (!useDashboardStore.getState().isDayStartModalOpen) {
+          useDashboardStore.setState({ isDayStartModalOpen: true });
+        }
+        return;
+      }
+
+      // OFFLINE path: stay closed if user clicked "Already Logged" offline today
+      if (
+        typeof window !== 'undefined' &&
+        localStorage.getItem('grindboard_wakeup_offline_dismissed_date') === today
+      ) {
+        return;
+      }
+
+      if (!useDashboardStore.getState().isDayStartModalOpen) {
         useDashboardStore.setState({ isDayStartModalOpen: true });
       }
-    }, 500); //delay gives LoadingScreen time to finish the cloud injection
+    };
+
+    const syncDelay = setTimeout(() => {
+      void runCheck();
+    }, 500);
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      void runCheck();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     return () => {
-        clearTimeout(syncDelay);
-        if (timeoutId) clearTimeout(timeoutId);
+      cancelled = true;
+      clearTimeout(syncDelay);
+      if (timeoutId) clearTimeout(timeoutId);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
-  }, [_hasHydrated, today, dailyTimes]);
+    // Intentionally exclude dailyTimes so logging inside modal does not re-trigger & close the 5s celebration
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [_hasHydrated, today]);
 
-  // 2. CUSTOM QUOTES ENGINE
-  useEffect(() => {
-    if (!isDayStartModalOpen) return;
+  const closeCelebrationNow = () => {
+    isCelebrationActiveRef.current = false;
+    setIsLoggedCelebration(false);
+    setDbFoundWakeupTime(null);
+    setDbCheckFeedback(null);
+    setLoggedDisplayTime(null);
+    useDashboardStore.setState({ isDayStartModalOpen: false });
+  };
 
-    // Combine standard custom quotes with manifestation quotes strictly from store
-    const normalizedCustom = (customQuotes || []).map((q: any) => ({ text: q.text, author: q.author || 'Unknown' }));
-    const normalizedManifest = (manifestationCustomQuotes || []).map((q: string) => ({ text: q, author: 'Unknown' }));
-    const combinedQuotes = [...normalizedCustom, ...normalizedManifest];
-
-    if (combinedQuotes.length > 0) {
-      const randomQuote = combinedQuotes[Math.floor(Math.random() * combinedQuotes.length)];
-      setQuote(randomQuote);
-    }
-  }, [isDayStartModalOpen, customQuotes, manifestationCustomQuotes]);
-
-  // 5-second countdown timer for post-log victory quote celebration
+  // 5-second countdown timer for post-log celebration
   useEffect(() => {
     if (!isLoggedCelebration) return;
 
@@ -132,10 +234,12 @@ export default function DayStartModal() {
       setCelebrationTimer((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
+          isCelebrationActiveRef.current = false;
+          setIsLoggedCelebration(false);
+          setLoggedDisplayTime(null);
           if (useDashboardStore.getState().isDayStartModalOpen) {
             useDashboardStore.setState({ isDayStartModalOpen: false });
           }
-          setIsLoggedCelebration(false);
           return 0;
         }
         return prev - 1;
@@ -146,37 +250,28 @@ export default function DayStartModal() {
   }, [isLoggedCelebration]);
 
   const handleTimeAction = () => {
+    setDbCheckFeedback(null);
     setPendingTime(Date.now());
     setConfirming('wakeupTime');
   };
 
   const confirmAction = () => {
     if (confirming && pendingTime) {
-      // Never overwrite a wake-up time if the cloud just delivered one!
+      isCelebrationActiveRef.current = true;
       const currentCloudWakeup = useDashboardStore.getState().dailyTimes?.[today]?.wakeupTime;
+      const finalTime = currentCloudWakeup || pendingTime;
       if (!currentCloudWakeup) {
-          updateDailyTime(today, confirming, pendingTime);
+        updateDailyTime(today, confirming, pendingTime);
       }
 
       if (typeof window !== 'undefined') {
-        // Set the single key for today!
         localStorage.setItem('grindboard_wakeup_date', today);
-        // Clear snooze instantly
+        localStorage.removeItem('grindboard_wakeup_offline_dismissed_date');
         localStorage.removeItem('wakeup_snooze_until');
         window.dispatchEvent(new Event('app_sync_now'));
       }
 
-      // Pick a celebration quote strictly from the user's custom collection
-      const normalizedCustom = (useDashboardStore.getState().customQuotes || []).map((q: any) => ({ text: q.text, author: q.author || 'Unknown' }));
-      const normalizedManifest = (useDashboardStore.getState().manifestationCustomQuotes || []).map((q: string) => ({ text: q, author: 'Unknown' }));
-      const combinedQuotes = [...normalizedCustom, ...normalizedManifest];
-
-      const remainingQuotes = combinedQuotes.filter(q => q.text !== quote?.text);
-      const newQuote = remainingQuotes.length > 0 
-        ? remainingQuotes[Math.floor(Math.random() * remainingQuotes.length)] 
-        : (quote || { text: "Wakeup Logged!", author: "" });
-
-      setCelebrationQuote(newQuote);
+      setLoggedDisplayTime(finalTime);
       setCelebrationTimer(5);
       setIsLoggedCelebration(true);
 
@@ -190,29 +285,59 @@ export default function DayStartModal() {
     setPendingTime(null);
   };
 
+  const handleOfflineAlreadyLogged = () => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('grindboard_wakeup_offline_dismissed_date', today);
+      localStorage.removeItem('wakeup_snooze_until');
+    }
+    useDashboardStore.setState({ isDayStartModalOpen: false });
+  };
+
+  const handleOnlineDidCheck = async () => {
+    if (isCheckingDb) return;
+    setIsCheckingDb(true);
+    setDbCheckFeedback(null);
+
+    const dbRes = await fetchDbWakeupForToday();
+    setIsCheckingDb(false);
+
+    if (dbRes.wakeupTime) {
+      isCelebrationActiveRef.current = true;
+      applyCloudWakeupLocally(dbRes.wakeupTime);
+      setDbFoundWakeupTime(dbRes.wakeupTime);
+      setTimeout(() => {
+        closeCelebrationNow();
+      }, 2800);
+    } else if (!dbRes.ok) {
+      setDbCheckFeedback('Could not reach server right now. Check connection and try again.');
+    } else {
+      setDbCheckFeedback('Not logged in DB for today yet — tap Log Now when you are ready!');
+    }
+  };
+
   const handleSnooze = () => {
     if (typeof window !== 'undefined') {
-      // `2 * 60 * 60 * 1000` = 2hrs
-      const snoozeDuration = 2 * 60 * 60 * 1000; 
+      const snoozeDuration = 2 * 60 * 60 * 1000;
       const twoHoursFromNow = Date.now() + snoozeDuration;
-      
-      // 1. Save to local storage in case they refresh or close the tab
       localStorage.setItem('wakeup_snooze_until', twoHoursFromNow.toString());
-      
-      // 2. Start the live countdown for the current active session
-      setTimeout(() => {
+
+      setTimeout(async () => {
+        if (isCelebrationActiveRef.current) return;
+        localStorage.removeItem('wakeup_snooze_until');
+        const dbRes = await fetchDbWakeupForToday();
+        if (dbRes.wakeupTime) {
+          applyCloudWakeupLocally(dbRes.wakeupTime);
+          return;
+        }
         const latestStore = useDashboardStore.getState();
-        const cloudHasIt = !!latestStore.dailyTimes?.[today]?.wakeupTime;
+        const cloudHasIt = Boolean(latestStore.dailyTimes?.[today]?.wakeupTime);
         const localHasIt = localStorage.getItem('grindboard_wakeup_date') === today;
-        // If 2 hours passed and they STILL haven't logged it on any device, pop it back open!
         if (!cloudHasIt && !localHasIt) {
           useDashboardStore.setState({ isDayStartModalOpen: true });
         }
-        localStorage.removeItem('wakeup_snooze_until');
       }, snoozeDuration);
     }
-    
-    // 3. Force the modal fully closed right now
+
     useDashboardStore.setState({ isDayStartModalOpen: false });
   };
 
@@ -227,81 +352,84 @@ export default function DayStartModal() {
     <div
       style={{ zIndex: 999999 }}
       className="fixed inset-0 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-300 pointer-events-auto"
-      // Removed the onClick here to prevent outside clicks from closing the modal
     >
       <div className="relative w-full max-w-md flex flex-col items-center justify-center">
-
-        {!isLoggedCelebration && quote && (
-          <div className="absolute bottom-full mb-3 sm:mb-5 w-[92vw] md:w-[70vw] max-w-4xl left-1/2 -translate-x-1/2 p-4 sm:p-5 md:p-5.5 rounded-2xl bg-gradient-to-br from-slate-950/95 via-amber-950/40 to-slate-950/95 backdrop-blur-xl border border-amber-400/40 shadow-[0_0_40px_rgba(251,191,36,0.2)] flex flex-col gap-2.5 overflow-hidden animate-in slide-in-from-top-6 duration-300 group">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 font-bold text-[10px] sm:text-xs uppercase tracking-widest shadow-sm">
-                <QuoteIcon className="w-3.5 h-3.5 text-amber-300" />
-                <span>Daily Morning Inspiration</span>
-              </div>
-              <Sparkles className="w-4 h-4 text-amber-300 animate-spin shrink-0" style={{ animationDuration: '4s' }} />
+        {dbFoundWakeupTime ? (
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-emerald-400/50 shadow-[0_0_50px_rgba(16,185,129,0.28)] p-5 sm:p-6 flex flex-col items-center gap-3 text-center animate-in zoom-in-95 duration-300">
+            <button
+              type="button"
+              onClick={closeCelebrationNow}
+              title="Close"
+              className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
+              <Check className="w-5 h-5 text-emerald-400" />
             </div>
-
-            <blockquote className="text-sm sm:text-base md:text-lg font-extrabold text-white leading-relaxed tracking-wide font-serif italic drop-shadow-md text-center sm:text-left">
-              "{quote ? quote.text : ""}"
-            </blockquote>
-
-            {quote?.author && (
-              <div className="flex items-center justify-end gap-2 text-xs sm:text-sm font-bold text-amber-200/90 tracking-wider not-italic">
-                <span className="w-8 h-[1px] bg-amber-400/50"></span>
-                <span>{quote.author}</span>
-              </div>
-            )}
+            <div className="space-y-1">
+              <h3 className="text-sm sm:text-base font-extrabold text-white">
+                You already woke up at {formatTime(dbFoundWakeupTime)}!
+              </h3>
+              <p className="text-xs text-slate-300">
+                Found your wake-up log in the cloud database for today. Syncing locally and closing...
+              </p>
+            </div>
           </div>
-        )}
+        ) : isLoggedCelebration ? (
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-emerald-400/50 shadow-[0_0_60px_rgba(16,185,129,0.28)] p-5 sm:p-6 flex flex-col items-center gap-4 text-center animate-in zoom-in-95 duration-300">
+            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-64 bg-gradient-to-tr from-emerald-500/25 via-sky-500/20 to-amber-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
-        {isLoggedCelebration ? (
-          <div className="relative w-full max-w-lg rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-amber-400/50 shadow-[0_0_60px_rgba(251,191,36,0.3)] p-5 sm:p-6 flex flex-col items-center gap-4 text-center animate-in zoom-in-95 duration-300">
-            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-64 bg-gradient-to-tr from-amber-500/25 via-emerald-500/20 to-sky-500/20 rounded-full blur-3xl pointer-events-none"></div>
+            <button
+              type="button"
+              onClick={closeCelebrationNow}
+              title="Close immediately"
+              className="absolute top-3 right-3 z-20 p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
 
-            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-xs sm:text-sm uppercase tracking-widest shadow-[0_0_20px_rgba(16,185,129,0.3)] relative z-10">
-              <Check className="w-4 h-4 text-emerald-400 animate-bounce" />
-              <span>Wake Up Logged at {formatTime(todayTimes.wakeupTime)}!</span>
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center relative z-10 shadow-[0_0_24px_rgba(16,185,129,0.3)]">
+              <Check className="w-6 h-6 text-emerald-400 animate-bounce" />
             </div>
 
-            <div className="relative z-10 p-4 sm:p-5 rounded-xl bg-gradient-to-br from-amber-500/10 via-amber-950/30 to-slate-900/60 border border-amber-400/35 shadow-inner flex flex-col gap-2.5 my-1 w-full">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-widest font-extrabold text-amber-300/90 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-300 animate-spin" /> Your Daily Victory Fuel
-                </span>
-                <QuoteIcon className="w-4 h-4 text-amber-300/60" />
+            <div className="space-y-1.5 relative z-10">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-bold text-xs uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Wake Up Logged!</span>
               </div>
-
-              <blockquote className="text-base sm:text-lg font-extrabold text-white leading-relaxed tracking-wide font-serif italic drop-shadow-md">
-                "{celebrationQuote ? celebrationQuote.text : ""}"
-              </blockquote>
-
-              {celebrationQuote?.author && (
-                <div className="flex items-center justify-end gap-1.5 text-xs font-bold text-amber-200/90 not-italic">
-                  <span className="w-6 h-[1px] bg-amber-400/50"></span>
-                  <span>{celebrationQuote.author}</span>
-                </div>
-              )}
+              <h3 className="text-lg sm:text-xl font-black text-white pt-1">
+                {formatTime(loggedDisplayTime || todayTimes.wakeupTime)}
+              </h3>
+              <p className="text-xs text-slate-300">
+                Your wake-up time is saved and synced for today. Have a productive day!
+              </p>
             </div>
 
             <div className="w-full pt-3 border-t border-white/10 flex items-center justify-between gap-3 relative z-10">
-              <span className="text-xs font-bold text-amber-300/90 flex items-center gap-1.5 animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+              <span className="text-xs font-bold text-emerald-300/90 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
                 Closing in {celebrationTimer}s...
               </span>
+              <button
+                type="button"
+                onClick={closeCelebrationNow}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         ) : (
-          <div className="relative w-full rounded-2xl bg-slate-950/80 backdrop-blur-xl border border-white/20 shadow-[0_0_50px_rgba(56,189,248,0.2)] overflow-hidden animate-in zoom-in-95 duration-300">
+          <div className="relative w-full rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-white/20 shadow-[0_0_50px_rgba(56,189,248,0.2)] overflow-hidden animate-in zoom-in-95 duration-300">
             <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-56 h-56 bg-gradient-to-tr from-amber-500/20 via-sky-500/20 to-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
             <div className="p-4 border-b border-white/10 flex justify-center items-center bg-white/5 relative z-10">
-              <div className="flex items-center ">
-                <div className="flex flex-col">
-                  <h2 className="text-base font-bold text-white tracking-wide flex items-center gap-1.5">
-                    Daily Routine Log
-                  </h2>
-                  <span className="text-[11px] font-medium text-sky-300/80">Track your real wake-up time</span>
-                </div>
+              <div className="flex flex-col text-center">
+                <h2 className="text-base font-bold text-white tracking-wide flex items-center justify-center gap-1.5">
+                  Daily Routine Log
+                </h2>
+                <span className="text-[11px] font-medium text-sky-300/80">Track your real wake-up time</span>
               </div>
             </div>
 
@@ -319,12 +447,11 @@ export default function DayStartModal() {
               </div>
 
               <div className="flex flex-col gap-3">
-                <div className={`flex flex-col p-2 rounded-xl bg-white/5 border transition-all duration-500 ${!todayTimes.wakeupTime ? 'border-sky-400/50 shadow-[0_0_20px_rgba(56,189,248,0.15)]' : 'border-white/10'}`}>
-
+                <div className={`flex flex-col p-2.5 rounded-xl bg-white/5 border transition-all duration-500 ${!todayTimes.wakeupTime ? 'border-sky-400/50 shadow-[0_0_20px_rgba(56,189,248,0.15)]' : 'border-white/10'}`}>
                   {todayTimes.wakeupTime ? (
                     <div className="flex justify-between items-center">
-                      <div className="flex items-center flex-col gap-1">
-                        <Coffee className="w-8 h-8 text-sky-300 animate-bounce" />
+                      <div className="flex items-center gap-2">
+                        <Coffee className="w-6 h-6 text-sky-300 animate-bounce" />
                         <span className="text-xs font-bold text-white">Wake Up Time Logged</span>
                       </div>
                       <span className="text-xs font-bold text-sky-300 bg-sky-500/20 border border-sky-400/30 px-3 py-1 rounded-lg font-mono">
@@ -358,41 +485,76 @@ export default function DayStartModal() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col sm:flex-row justify-between items-center gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0 shadow-sm">
-                          <Coffee className="w-4 h-4 text-sky-300 animate-bounce" style={{ animationDuration: '2.5s' }} />
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-col sm:flex-row justify-between items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0 shadow-sm">
+                            <Coffee className="w-4 h-4 text-sky-300 animate-bounce" style={{ animationDuration: '2.5s' }} />
+                          </div>
+                          <div className="flex flex-col min-w-0">
+                            <span className="text-xs font-bold text-white">Log Wake Up Time</span>
+                            <span className="text-[10px] text-white/50">Permanent once confirmed</span>
+                          </div>
                         </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-xs font-bold text-white ">Log Wake Up Time</span>
-                          <span className="text-[10px] text-white/50 ">Permanent once confirmed</span>
+
+                        <div className="flex gap-2 shrink-0 flex-wrap justify-center">
+                          <button
+                            onClick={handleSnooze}
+                            className="text-xs font-bold px-3 py-2 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 rounded-xl transition-all border border-white/10 active:scale-95 cursor-pointer flex items-center gap-1"
+                          >
+                            <Clock className="w-3.5 h-3.5" /> Snooze 2h
+                          </button>
+                          <button
+                            onClick={handleTimeAction}
+                            className="text-xs font-bold px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-xl transition-all shadow-[0_0_15px_rgba(56,189,248,0.5)] active:scale-95 border border-sky-400/30 flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Sunrise className="w-4 h-4 animate-bounce" /> Log Now
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex gap-2 shrink-0">
-                        <button
-                          onClick={handleSnooze}
-                          className="text-xs font-bold px-3 py-2 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 rounded-xl transition-all border border-white/10 active:scale-95 cursor-pointer flex items-center gap-1"
-                        >
-                          <Clock className="w-3.5 h-3.5" /> Snooze 2h
-                        </button>
-                        <button
-                          onClick={handleTimeAction}
-                          className="text-xs font-bold px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-xl transition-all shadow-[0_0_15px_rgba(56,189,248,0.5)] active:scale-95 border border-sky-400/30 flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Sunrise className="w-4 h-4 animate-bounce" /> Log Now
-                        </button>
+                      {/* Offline "Already Logged" <-> Online "Did Check (DB)" button */}
+                      <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">
+                        {isOnline ? (
+                          <button
+                            type="button"
+                            disabled={isCheckingDb}
+                            onClick={handleOnlineDidCheck}
+                            className="w-full py-1.5 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-sky-200 text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {isCheckingDb ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Checking DB for today's log...</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>Already logged on another device? Check DB</span>
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleOfflineAlreadyLogged}
+                            className="w-full py-1.5 px-3 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <WifiOff className="w-3.5 h-3.5" />
+                            <span>Already Logged (Offline — re-checks when online)</span>
+                          </button>
+                        )}
+
+                        {dbCheckFeedback && (
+                          <p className="text-[11px] text-center text-amber-300 font-semibold">
+                            {dbCheckFeedback}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
                 </div>
               </div>
-
-              {successMsg && (
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-emerald-500 text-white text-[11px] font-bold px-4 py-2 rounded-full shadow-xl animate-in fade-in slide-in-from-bottom-2 whitespace-nowrap z-50 flex items-center gap-1.5 border border-emerald-300/30">
-                  <Check className="w-4 h-4" /> {successMsg}
-                </div>
-              )}
             </div>
           </div>
         )}

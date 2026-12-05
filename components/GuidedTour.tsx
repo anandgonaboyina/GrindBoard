@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { hasCloudStoreSynced, triggerInstantSave } from '@/store/dashboardStore/sync';
 import { ChevronLeft, ChevronRight, Clock, Flame, Calendar, ListTodo, Sparkles, Settings, CheckCircle2, Map, BarChart2, StickyNote, Timer as TimerIcon, Newspaper, Trophy, Users, Image as ImageIcon, EyeOff, Target, CalendarDays, MonitorPlay, Download, Sliders, ExternalLink, PartyPopper, Check, X, Eye } from 'lucide-react';
 import WallpaperTutorialModal, { WALLPAPER_TUTORIAL_STEPS } from './WallpaperTutorialModal';
 
@@ -283,20 +284,56 @@ export default function GuidedTour() {
   useEffect(() => {
     if (!_hasHydrated) return;
 
-    const hasSeenLocal = typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true';
-    const hasSeenCloudOrStore = hasSeenOnboarding || Boolean(useDashboardStore.getState().hasSeenOnboarding);
+    let cancelled = false;
+    let openTimer: ReturnType<typeof setTimeout> | null = null;
 
-    if (hasSeenLocal || hasSeenCloudOrStore) {
-      // If user has already seen onboarding in DB or local cache, ensure tour does not auto-start
-      return;
+    const tryAutoOpen = () => {
+      if (cancelled) return;
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+      // Wait for cloud sync on online login so new browsers pull DB hasSeenOnboarding first
+      if (isOnline && !hasCloudStoreSynced) {
+        return false;
+      }
+
+      const hasSeenLocal = typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true';
+      const storeHasSeen = useDashboardStore.getState().hasSeenOnboarding;
+      const isNewlyRegistered = typeof window !== 'undefined' && localStorage.getItem('grindboard_newly_registered') === '1';
+
+      if (hasSeenLocal || hasSeenOnboarding || storeHasSeen) {
+        return true;
+      }
+
+      // Auto-start tour ONLY for newly registered users logging in for the first time
+      if (!isNewlyRegistered) {
+        return true;
+      }
+
+      if (!isTourOpen) {
+        openTimer = setTimeout(() => {
+          if (!cancelled) setIsTourOpen(true);
+        }, 1200);
+      }
+      return true;
+    };
+
+    if (tryAutoOpen()) {
+      return () => {
+        cancelled = true;
+        if (openTimer) clearTimeout(openTimer);
+      };
     }
 
-    if (!isTourOpen) {
-      const timer = setTimeout(() => {
-        setIsTourOpen(true);
-      }, 1500);
-      return () => clearTimeout(timer);
-    }
+    const poll = setInterval(() => {
+      if (tryAutoOpen()) {
+        clearInterval(poll);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      if (openTimer) clearTimeout(openTimer);
+    };
   }, [_hasHydrated, hasSeenOnboarding, isTourOpen, setIsTourOpen]);
 
   // Reset practice statuses on step change
@@ -519,7 +556,12 @@ export default function GuidedTour() {
 
   const handleComplete = () => {
     ensureWorkspaceVisible();
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('grindboard_newly_registered');
+      localStorage.setItem('grindboard_has_seen_onboarding', 'true');
+    }
     setHasSeenOnboarding(true);
+    triggerInstantSave();
     setIsTourOpen(false);
     setCurrentStepIndex(0);
     setFinishModalStep(1);
@@ -528,8 +570,13 @@ export default function GuidedTour() {
 
   const handleCloseTour = () => {
     ensureWorkspaceVisible();
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('grindboard_newly_registered');
+      localStorage.setItem('grindboard_has_seen_onboarding', 'true');
+    }
     setIsTourOpen(false);
     setHasSeenOnboarding(true);
+    triggerInstantSave();
     setCurrentStepIndex(0);
   };
 

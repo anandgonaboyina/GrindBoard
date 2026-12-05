@@ -1,14 +1,50 @@
 import type { NextConfig } from "next";
-import withPWAInit from "@ducanh2912/next-pwa";
+import withPWAInit, { runtimeCaching as defaultRuntimeCaching } from "@ducanh2912/next-pwa";
 
 const withPWA = withPWAInit({
   dest: "public",
   disable: process.env.NODE_ENV === 'development', // Disable in dev to prevent infinite compile loops
+  cacheStartUrl: true,
+  dynamicStartUrl: false,
   cacheOnFrontEndNav: true,
   aggressiveFrontEndNavCaching: true,
   reloadOnOnline: false,
+  customWorkerSrc: "worker",
+  // Exclude large media from install-blocking precache (they still cache on demand at runtime)
+  publicExcludes: [
+    '!noprecache/**/*',
+    '!branding/*.mp4',
+    '!ringtones/**/*',
+    '!wallpaper-tutorial/**/*',
+    '!wallpapers/**/*',
+  ],
   // Disabling automatic register so our custom client component handles it
   register: false,
+  extendDefaultRuntimeCaching: true,
+  workboxOptions: {
+    skipWaiting: true,
+    clientsClaim: true,
+    exclude: [
+      /\/_next\/static\/.*(?<!\.p)\.woff2/,
+      /\.map$/,
+      /^manifest.*\.js$/,
+      /\/_next\/static\/chunks\/app\/api\//,
+    ],
+    runtimeCaching: [
+      ...defaultRuntimeCaching.map((entry) => {
+        if (entry?.options?.cacheName === 'pages' || entry?.options?.cacheName === 'start-url') {
+          return {
+            ...entry,
+            options: {
+              ...entry.options,
+              networkTimeoutSeconds: 3,
+            },
+          };
+        }
+        return entry;
+      }),
+    ],
+  },
 });
 
 const nextConfig: NextConfig = {

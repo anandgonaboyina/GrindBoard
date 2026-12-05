@@ -42,6 +42,10 @@ export default function AuthForm() {
       'dashboard_username',
       'dashboard_role',
       'demo_session_start',
+      'grindboard_newly_registered',
+      'grindboard_has_seen_onboarding',
+      'grindboard_wakeup_date',
+      'grindboard_wakeup_offline_dismissed_date',
     ];
     keysToWipe.forEach(key => localStorage.removeItem(key));
   };
@@ -141,7 +145,7 @@ export default function AuthForm() {
             setTimeout(() => {
               // PRE-LOGIN CLEANUP
               wipePreviousLocalData();
-              localStorage.removeItem('grindboard_has_seen_onboarding');
+              localStorage.setItem('grindboard_newly_registered', '1');
               localStorage.setItem('dashboard_token', data.token);
               localStorage.setItem('dashboard_sync_token', data.token);
               localStorage.setItem('dashboard_username', data.username || username);

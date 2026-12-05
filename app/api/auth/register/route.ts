@@ -58,6 +58,13 @@ export async function POST(request: Request) {
       createdAt: new Date()
     });
 
+    // Mark newly registered account explicitly in Settings so tour shows only for brand-new users
+    await db.collection('Settings').updateOne(
+      { userId: result.insertedId.toString() },
+      { $setOnInsert: { hasSeenOnboarding: false, lastModified: Date.now() } },
+      { upsert: true }
+    );
+
     const token = jwt.sign({ userId: result.insertedId.toString(), username }, JWT_SECRET, {
       expiresIn: '365d',
     });

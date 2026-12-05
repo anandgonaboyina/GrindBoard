@@ -12,6 +12,7 @@ export let isSyncingFromCloud = false;
 export let isAuthTransition = false;
 export let bypassCloudSync = false;
 export let abortInstantLoad = false;
+export let hasCloudStoreSynced = false;
 
 let saveTimeout: NodeJS.Timeout | null = null;
 
@@ -590,6 +591,7 @@ export const fileStorage = createJSONStorage(() => ({
 
     if (bypassCloudSync || (typeof navigator !== 'undefined' && !navigator.onLine) || abortInstantLoad) {
       abortInstantLoad = false; bypassCloudSync = false; lastSavedValue = localDataStr;
+      hasCloudStoreSynced = true;
       return localDataStr;
     }
 
@@ -608,15 +610,36 @@ export const fileStorage = createJSONStorage(() => ({
           const json = await res.json();
           syncFocusQueue(); 
           if (json.lastModified) setSyncLastModified(json.lastModified);
-          if (json.upToDate) { lastSavedValue = localDataStr; return localDataStr; }
+          if (json.upToDate) {
+            lastSavedValue = localDataStr;
+            hasCloudStoreSynced = true;
+            return localDataStr;
+          }
 
           if (json.data && json.data.state) {
             let localState: any = {};
             if (localDataStr) { try { localState = JSON.parse(localDataStr).state || {}; } catch (e) { } }
             
             const cloudState = json.data.state;
+            const hasExistingUserActivity =
+              Object.keys(cloudState.history || {}).length > 0 ||
+              Object.keys(cloudState.dailyTimes || {}).length > 0 ||
+              (Array.isArray(cloudState.roadmaps) && cloudState.roadmaps.length > 0) ||
+              (Array.isArray(cloudState.deadlines) && cloudState.deadlines.length > 0);
+
+            const isBrandNewRegistration = localStorage.getItem('grindboard_newly_registered') === '1';
+            // Only treat hasSeenOnboarding as false for explicitly false new registrations
+            const resolvedHasSeenOnboarding =
+              Boolean(cloudState.hasSeenOnboarding) ||
+              (!isBrandNewRegistration && (cloudState.hasSeenOnboarding !== false || hasExistingUserActivity));
+
+            if (resolvedHasSeenOnboarding) {
+              localStorage.setItem('grindboard_has_seen_onboarding', 'true');
+            }
+
             const mergedState = {
               ...cloudState,
+              hasSeenOnboarding: resolvedHasSeenOnboarding,
               isHidden: false,
               isPanicHidden: false,
               isSettingsOpen: false, settingsActiveTab: 'preferences', connectInitialTab: undefined,
@@ -637,6 +660,7 @@ export const fileStorage = createJSONStorage(() => ({
               pendingValue = cloudStr; hasUnsavedChanges = true;
               if (!saveTimeout) saveTimeout = setTimeout(performSave, 1000);
             } else { lastSavedValue = cloudStr; }
+            hasCloudStoreSynced = true;
             return cloudStr;
           }
         }
@@ -644,6 +668,7 @@ export const fileStorage = createJSONStorage(() => ({
     }
     if (!localDataStr) failedToLoadDB = true;
     lastSavedValue = localDataStr;
+    hasCloudStoreSynced = true;
     return localDataStr;
   },
   setItem: async (_name: string, value: string): Promise<void> => {

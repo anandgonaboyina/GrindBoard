@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useState, useRef } from 'react';
-import { ShieldCheck, Wifi, WifiOff, Zap, ExternalLink, Quote } from 'lucide-react';
+import {
+  ShieldCheck, Wifi, WifiOff, Zap, ExternalLink, Quote,
+  Trophy, Sigma, Smartphone, Layers, Lock, Sparkles
+} from 'lucide-react';
 import { useDashboardStore } from "@/store/dashboardStore";
 import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB } from "@/store/dashboardStore/sync";
 import { useTaskStore } from '@/store/taskStore';
@@ -36,6 +39,86 @@ const checkAllStoresHydrated = () => {
          useSettingsStore.getState()._hasHydrated;
 };
 
+const SHOWCASE_SESSION_KEY = 'grindboard_intro_showcase_seen';
+const STAGE1_DURATION_MS = 8000;
+const STAGE2_DURATION_MS = 5000;
+const FULL_LOOP_MS = STAGE1_DURATION_MS + STAGE2_DURATION_MS;
+const SPLIT_REVEAL_MS = 2000;
+
+interface ShowcaseSlide {
+  id: string;
+  stage: 1 | 2;
+  revealAtMs: number;
+  badge: string;
+  headline: string;
+  subline: string;
+  accent: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const SHOWCASE_SLIDES: ShowcaseSlide[] = [
+  {
+    id: 'beat-1',
+    stage: 1,
+    revealAtMs: 2200,
+    badge: 'Focus Competition',
+    headline: 'Beat Your Yesterday — LeetCode-Style Focus Leaderboard & Heatmap',
+    subline: 'Track daily efficiency, compare streaks & outwork your best self',
+    accent: 'from-amber-400 via-orange-400 to-rose-400',
+    icon: Trophy,
+  },
+  {
+    id: 'beat-2',
+    stage: 1,
+    revealAtMs: 4100,
+    badge: 'True LaTeX Engine',
+    headline: 'Pure LaTeX Notes + Client-Side WebAssembly PDF Compiler',
+    subline: 'Instant KaTeX math, TikZ/Forest vector diagrams & offline PDF export',
+    accent: 'from-indigo-400 via-blue-400 to-cyan-400',
+    icon: Sigma,
+  },
+  {
+    id: 'beat-3',
+    stage: 1,
+    revealAtMs: 6000,
+    badge: 'Unified Workspace',
+    headline: 'Desktop Web + Mobile PWA Synced Workspace',
+    subline: 'Seamless offline-first hub across laptop & mobile',
+    accent: 'from-emerald-400 via-teal-400 to-cyan-400',
+    icon: Smartphone,
+  },
+  {
+    id: 'beat-4',
+    stage: 2,
+    revealAtMs: 8200,
+    badge: 'Zero-Clutter Sync',
+    headline: 'AES-256 Encrypted Vault & Instant Offline-First Cache',
+    subline: 'Works smoothly offline and reconciles cloud updates automatically',
+    accent: 'from-sky-400 via-blue-500 to-indigo-400',
+    icon: Lock,
+  },
+  {
+    id: 'beat-5',
+    stage: 2,
+    revealAtMs: 9700,
+    badge: 'Deep Planning',
+    headline: 'Hierarchical Roadmaps, Timetable & Deadline Alerts',
+    subline: 'Turn long-term ambitions into structured daily milestones',
+    accent: 'from-purple-400 via-fuchsia-400 to-pink-400',
+    icon: Layers,
+  },
+  {
+    id: 'beat-6',
+    stage: 2,
+    revealAtMs: 11200,
+    badge: 'Privacy First',
+    headline: 'Anonymous Public Stats Until You Connect As Friends',
+    subline: 'Your focus hours, tasks, and notes stay private by default',
+    accent: 'from-teal-400 via-emerald-400 to-lime-400',
+    icon: Sparkles,
+  },
+];
+
 export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   const [loadingState, setLoadingState] = useState<LoadingState>({
     progress: 15,
@@ -45,6 +128,11 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   const [isFadingOut, setIsFadingOut] = useState(false);
   const [isExtraDataFetched, setIsExtraDataFetched] = useState(false);
   const [hasFinishedRendering, setHasFinishedRendering] = useState(false);
+
+  // Play the 8s/5s split showcase on every open, refresh, and reload
+  const shouldPlayShowcase = true;
+  const [minShowcaseElapsed, setMinShowcaseElapsed] = useState<boolean>(false);
+  const [elapsedMs, setElapsedMs] = useState<number>(0);
 
   // NEW: State to detect if we have an empty local cache and must wait for the cloud
   const [isAwaitingCloudInjection, setIsAwaitingCloudInjection] = useState(true);
@@ -67,6 +155,38 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   useEffect(() => {
     isExtraDataFetchedRef.current = isExtraDataFetched;
   }, [isExtraDataFetched]);
+
+  // Showcase clock: runs 5s Stage 1 + 5s Stage 2 (looping every 10s until load finishes)
+  useEffect(() => {
+    if (!shouldPlayShowcase) {
+      setMinShowcaseElapsed(true);
+      return;
+    }
+    try {
+      sessionStorage.setItem(SHOWCASE_SESSION_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+
+    const start = performance.now();
+    const tick = setInterval(() => {
+      const diff = performance.now() - start;
+      setElapsedMs(diff);
+      if (diff >= STAGE1_DURATION_MS) {
+        setMinShowcaseElapsed(true);
+      }
+    }, 60);
+
+    const minTimer = setTimeout(() => {
+      setElapsedMs(STAGE1_DURATION_MS);
+      setMinShowcaseElapsed(true);
+    }, STAGE1_DURATION_MS);
+
+    return () => {
+      clearInterval(tick);
+      clearTimeout(minTimer);
+    };
+  }, [shouldPlayShowcase]);
 
   // Main Orchestration & Real-time Fetching
   useEffect(() => {
@@ -122,7 +242,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     
     fetchExtraData();
 
-    // Fallback: If sync/hydration absolutely stalls after a long time (5s), execute automated local recovery
+    // Fallback: If sync/hydration stalls after 14s (or 5s when skipping showcase), execute automated local recovery
+    const safetyMs = shouldPlayShowcase ? 14000 : 5000;
     const timerSafety = setTimeout(() => {
       if (!checkAllStoresHydrated() || isAwaitingCloudInjection) {
         console.warn("Hydration safety trigger activated: bypassing cloud hang.");
@@ -131,12 +252,12 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
         setIsExtraDataFetched(true);
         setIsAwaitingCloudInjection(false);
       }
-    }, 5000);
+    }, safetyMs);
 
     return () => {
       clearTimeout(timerSafety);
     };
-  }, []);
+  }, [shouldPlayShowcase]);
 
   // Listen for the moment the cloud data gets injected into the local state
   useEffect(() => {
@@ -150,10 +271,11 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
   // Completion sequence & smooth real-time progress steps
   useEffect(() => {
-    if (_hasHydrated && isExtraDataFetched && !isAwaitingCloudInjection) {
+    const dataReady = _hasHydrated && isExtraDataFetched && !isAwaitingCloudInjection;
+    if (dataReady && minShowcaseElapsed) {
       setLoadingState({ progress: 100, statusText: 'Workspace Ready!' });
 
-      const settlementDelay = initialHydratedRef.current ? 50 : 150;
+      const settlementDelay = shouldPlayShowcase ? 180 : (initialHydratedRef.current ? 50 : 150);
 
       const timerFade = setTimeout(() => {
         setIsFadingOut(true);
@@ -168,17 +290,25 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
         clearTimeout(timerFade);
         clearTimeout(timerUnmount);
       };
+    } else if (dataReady && !minShowcaseElapsed) {
+      setLoadingState({ progress: 92, statusText: 'Finalizing Workspace Showcase...' });
     } else if (_hasHydrated && (!isExtraDataFetched || isAwaitingCloudInjection)) {
       setLoadingState({ progress: 75, statusText: 'Synchronizing Cloud Data...' });
     } else if (!_hasHydrated && isExtraDataFetched) {
       setLoadingState({ progress: 75, statusText: 'Decrypting Workspace & Timetable...' });
     }
-  }, [_hasHydrated, isExtraDataFetched, isAwaitingCloudInjection, onFinished]);
+  }, [_hasHydrated, isExtraDataFetched, isAwaitingCloudInjection, minShowcaseElapsed, shouldPlayShowcase, onFinished]);
 
-  // handler to bypass stalled connections instantly
+  // handler to bypass stalled connections or skip showcase instantly
   const handleLoadOffline = () => {
+    try {
+      sessionStorage.setItem(SHOWCASE_SESSION_KEY, '1');
+    } catch {
+      /* ignore */
+    }
     setAbortInstantLoad(true);
     setBypassCloudSync(true);
+    setMinShowcaseElapsed(true);
     setLoadingState({ progress: 100, statusText: 'Loading Offline Instantly...' });
     setIsExtraDataFetched(true);
     setIsAwaitingCloudInjection(false);
@@ -190,9 +320,23 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   };
 
   if (hasFinishedRendering) return null;
-  
-  // Destructure for the JSX variables
-  const { progress, statusText } = loadingState;
+
+  // Destructure for the JSX variables & compute promo-video reel choreography
+  const { progress: rawProgress, statusText } = loadingState;
+  const loopMs = elapsedMs % FULL_LOOP_MS;
+  const isSplitScene = shouldPlayShowcase && loopMs >= SPLIT_REVEAL_MS;
+  const currentStage: 1 | 2 = loopMs < STAGE1_DURATION_MS ? 1 : 2;
+  const currentStageSlides = SHOWCASE_SLIDES.filter((s) => s.stage === currentStage);
+  const visibleStageSlides = isSplitScene
+    ? currentStageSlides.filter((s) => loopMs >= s.revealAtMs)
+    : [];
+  const latestSlideId = visibleStageSlides[visibleStageSlides.length - 1]?.id ?? '';
+
+  // Smooth eased visual bar during the 8s showcase so progress glides fluidly like a promo reel
+  const showcaseEasedProgress = shouldPlayShowcase && rawProgress < 100
+    ? Math.min(94, Math.max(10, Math.round(10 + 84 * Math.min(1, elapsedMs / STAGE1_DURATION_MS))))
+    : rawProgress;
+  const progress = Math.max(rawProgress === 100 ? 100 : Math.min(rawProgress, showcaseEasedProgress), showcaseEasedProgress);
   
   return (
     <div
@@ -217,12 +361,62 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
         .animate-shimmer-slow {
           animation: shimmerSlow 2.5s infinite linear;
         }
+        @keyframes heroFloat {
+          0%, 100% { transform: translateY(0px) scale(1); }
+          50% { transform: translateY(-7px) scale(1.025); }
+        }
+        .animate-hero-float {
+          animation: heroFloat 3.4s ease-in-out infinite;
+        }
+        @keyframes orbitSpin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        .animate-orbit-slow {
+          animation: orbitSpin 12s linear infinite;
+        }
+        @keyframes promoSlideIn {
+          0% { opacity: 0; transform: translateX(48px) scale(0.96); filter: blur(6px); }
+          100% { opacity: 1; transform: translateX(0px) scale(1); filter: blur(0px); }
+        }
+        .animate-promo-slide {
+          animation: promoSlideIn 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes stageSwapFade {
+          0% { opacity: 0; transform: translateY(10px); }
+          100% { opacity: 1; transform: translateY(0); }
+        }
+        .animate-stage-swap {
+          animation: stageSwapFade 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes titleReveal {
+          0% { opacity: 0; transform: translateY(10px) scale(0.96); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .animate-title-reveal {
+          animation: titleReveal 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes auroraDrift {
+          0%, 100% { transform: translate(-50%, 0) scale(1); opacity: 0.65; }
+          50% { transform: translate(-46%, 14px) scale(1.08); opacity: 0.95; }
+        }
+        .animate-aurora {
+          animation: auroraDrift 7s ease-in-out infinite;
+        }
       `}</style>
 
       {/* FULL-SCREEN BACKGROUND LIGHTING & GRADIENTS */}
       <div className="absolute inset-0 bg-gradient-to-br from-blue-950/25 via-indigo-950/15 to-purple-950/30 pointer-events-none" />
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[400px] bg-blue-600/10 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[350px] bg-purple-600/10 rounded-full blur-[140px] pointer-events-none" />
+      <div
+        className="absolute inset-0 opacity-[0.06] pointer-events-none"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, rgba(148,163,184,0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.4) 1px, transparent 1px)',
+          backgroundSize: '42px 42px',
+        }}
+      />
+      <div className="absolute top-0 left-1/2 w-full max-w-7xl h-[400px] bg-blue-600/15 rounded-full blur-[140px] pointer-events-none animate-aurora" />
+      <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[350px] bg-purple-600/15 rounded-full blur-[140px] pointer-events-none" />
 
       {/* 1. TOP HEADER BAR */}
       <header className="relative z-10 w-full flex items-center justify-between">
@@ -251,32 +445,128 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
         )}
       </header>
 
-      {/* 2. CENTERPIECE HERO */}
-      <main className="relative z-10 w-full max-w-2xl mx-auto flex flex-col items-center justify-center text-center my-auto px-2">
-        {/* Glowing Logo Container */}
-        <div className="relative mb-5 group">
-          <div className="absolute -inset-2 bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-600 rounded-3xl blur-xl opacity-75 group-hover:opacity-100 transition duration-700 animate-pulse" />
-          <div className="relative w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-3xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-500 p-0.5 shadow-[0_0_50px_rgba(59,130,246,0.4)] overflow-hidden">
-            <img
-              src="/icon.png"
-              alt="Grind Board Logo"
-              className="w-full h-full object-cover rounded-[22px]"
-              onError={(e) => { e.currentTarget.src = '/icon-192x192.png' }}
-            />
+      {/* 2. CENTERPIECE HERO (Center Intro -> Slides Left as Feature Points Enter on Right) */}
+      <main className="relative z-10 w-full max-w-5xl mx-auto flex flex-col items-center justify-center my-auto px-2 sm:px-4">
+        <div
+          className={`w-full flex flex-col items-center transition-all duration-700 ease-out ${
+            isSplitScene ? 'md:flex-row md:items-center md:justify-between gap-4 sm:gap-6 md:gap-10' : 'justify-center gap-4'
+          }`}
+        >
+          {/* LEFT / CENTER HERO COLUMN: Logo + Grind Board + Preserved Vision Quote */}
+          <div
+            className={`flex flex-col transition-all duration-700 ease-out ${
+              isSplitScene
+                ? 'w-full md:w-[44%] items-center text-center md:items-start md:text-left'
+                : 'w-full max-w-2xl items-center text-center'
+            }`}
+          >
+            {/* Animated Glowing Logo + Orbital Ring */}
+            <div
+              className={`relative group animate-hero-float transition-all duration-700 ease-out ${
+                isSplitScene
+                  ? 'mb-2.5 sm:mb-3 md:mb-4 scale-90 sm:scale-95 md:scale-100'
+                  : 'mb-4 sm:mb-5 scale-100'
+              }`}
+            >
+              <div className="absolute -inset-4 rounded-full border border-blue-400/20 border-dashed animate-orbit-slow pointer-events-none">
+                <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.9)]" />
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-purple-400 shadow-[0_0_10px_rgba(192,132,252,0.9)]" />
+              </div>
+              <div className="absolute -inset-2 bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-600 rounded-3xl blur-xl opacity-75 group-hover:opacity-100 transition duration-700 animate-pulse" />
+              <div
+                className={`relative rounded-3xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-500 p-0.5 shadow-[0_0_50px_rgba(59,130,246,0.4)] overflow-hidden transition-all duration-700 ${
+                  isSplitScene ? 'w-14 h-14 sm:w-20 sm:h-20 md:w-24 md:h-24' : 'w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28'
+                }`}
+              >
+                <img
+                  src="/icon.png"
+                  alt="Grind Board Logo"
+                  className="w-full h-full object-cover rounded-[22px]"
+                  onError={(e) => { e.currentTarget.src = '/icon-192x192.png' }}
+                />
+              </div>
+            </div>
+
+            {/* Title */}
+            <h1
+              className={`font-black tracking-tight bg-gradient-to-r from-white via-slate-100 to-blue-200 bg-clip-text text-transparent drop-shadow-md animate-title-reveal transition-all duration-700 ${
+                isSplitScene
+                  ? 'text-2xl sm:text-3xl md:text-4xl mb-1.5 sm:mb-2'
+                  : 'text-3xl sm:text-4xl md:text-5xl mb-2.5 sm:mb-3'
+              }`}
+            >
+              Grind Board
+            </h1>
+
+            {/* Preserved Vision Statement */}
+            <div className={`relative transition-all duration-700 ${isSplitScene ? 'max-w-md px-1 md:px-0 mb-1' : 'max-w-xl mx-auto px-3 sm:px-4 mb-3'}`}>
+              <Quote className={`w-4 h-4 text-blue-400/40 absolute -top-2 -left-4 rotate-180 hidden ${isSplitScene ? '' : 'sm:block'}`} />
+              <p
+                className={`text-white/80 leading-relaxed font-sans italic drop-shadow-sm transition-all duration-700 ${
+                  isSplitScene ? 'text-[10px] sm:text-xs md:text-sm line-clamp-3 md:line-clamp-none' : 'text-xs sm:text-sm md:text-base'
+                }`}
+              >
+                "Built to eliminate distractions and create a single, unified workspace. Everything you need to stay deeply focused, plan your day, and track your goals — created with a vision to clear all mental clutter and empower every single day."
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Title */}
-        <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight mb-3 bg-gradient-to-r from-white via-slate-100 to-blue-200 bg-clip-text text-transparent drop-shadow-md">
-          Grind Board
-        </h1>
+          {/* RIGHT VIDEO REVEAL COLUMN: Points slide in sequentially from the right after logo shifts left */}
+          {isSplitScene && (
+            <div
+              key={`stage-${currentStage}`}
+              className="animate-stage-swap w-full md:w-[54%] flex flex-col gap-2 sm:gap-2.5 text-left"
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] sm:text-xs font-black uppercase tracking-widest text-blue-300/90 flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+                  {currentStage === 1 ? 'Inside Your Workspace' : 'Deep Sync & Privacy Engine'}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {currentStage === 1 ? '01 / 02' : '02 / 02'}
+                </span>
+              </div>
 
-        {/* Vision Statement */}
-        <div className="relative max-w-xl mx-auto mb-6 px-4">
-          <Quote className="w-4 h-4 text-blue-400/40 absolute -top-2 -left-1 rotate-180 hidden sm:block" />
-          <p className="text-xs sm:text-sm md:text-base text-white/80 leading-relaxed font-sans italic drop-shadow-sm">
-            "Built to eliminate distractions and create a single, unified workspace. Everything you need to stay deeply focused, plan your day, and track your goals — created with a vision to clear all mental clutter and empower every single day."
-          </p>
+              <div className="flex flex-col gap-2 sm:gap-2.5">
+                {visibleStageSlides.map((slide) => {
+                  const IconComp = slide.icon;
+                  const isNewest = slide.id === latestSlideId;
+                  return (
+                    <div
+                      key={slide.id}
+                      className={`animate-promo-slide relative overflow-hidden rounded-xl sm:rounded-2xl border px-3 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md transition-all duration-500 ${
+                        isNewest
+                          ? 'border-blue-400/45 bg-white/[0.08] shadow-[0_8px_28px_rgba(37,99,235,0.25)]'
+                          : 'border-white/12 bg-white/[0.035] opacity-90'
+                      }`}
+                    >
+                      {isNewest && (
+                        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.08] to-transparent animate-shimmer-slow pointer-events-none" />
+                      )}
+                      <div className="relative flex items-center gap-2.5 sm:gap-3">
+                        <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-br ${slide.accent} p-[1px] shrink-0 shadow-md`}>
+                          <div className="w-full h-full rounded-[7px] sm:rounded-[11px] bg-[#0a0d1a]/90 flex items-center justify-center">
+                            <IconComp className="w-4 h-4 text-white" />
+                          </div>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className={`text-[9px] font-black uppercase tracking-wider bg-gradient-to-r ${slide.accent} bg-clip-text text-transparent`}>
+                            {slide.badge}
+                          </div>
+                          <div className="text-[11px] sm:text-xs md:text-sm font-extrabold text-white leading-snug">
+                            {slide.headline}
+                          </div>
+                          <div className="text-[10px] text-slate-300/75 truncate hidden sm:block">
+                            {slide.subline}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Creator Attribution & GitHub Pill Row (Visible on Mobile here) */}
