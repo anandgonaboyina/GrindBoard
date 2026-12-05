@@ -55,7 +55,7 @@ const SETTING_ARRAY_KEYS = [
   'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
   'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
-  'selectedLocalWallpaperName',
+  'selectedLocalWallpaperName', 'isSlideshowEnabled', 'slideshowIntervalMins',
   ...TIMETABLE_KEYS
 ];
 

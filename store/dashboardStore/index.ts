@@ -580,7 +580,7 @@ export const useDashboardStore = create<DashboardState>()(
       hiddenWallpapers: [], toggleWallpaperVisibility: (filename) => set((state) => { const newArr = state.hiddenWallpapers.includes(filename) ? state.hiddenWallpapers.filter(name => name !== filename) : [...state.hiddenWallpapers, filename]; queueSetting('hiddenWallpapers', newArr); return { hiddenWallpapers: newArr }; }),
       isSlideshowEnabled: false, setIsSlideshowEnabled: (enabled) => set((state) => { queueSetting('isSlideshowEnabled', enabled); return { isSlideshowEnabled: enabled }; }),
       isMobileCountdownsVisible: true, setIsMobileCountdownsVisible: (visible) => set((state) => { queueSetting('isMobileCountdownsVisible', visible); return { isMobileCountdownsVisible: visible }; }),
-      slideshowIntervalMins: 10, setSlideshowIntervalMins: (mins) => set((state) => { queueSetting('slideshowIntervalMins', mins); return { slideshowIntervalMins: mins }; }),
+      slideshowIntervalMins: 5, setSlideshowIntervalMins: (mins) => set((state) => { const safeMins = Math.max(1, Math.min(1440, Math.round(Number(mins) || 5))); queueSetting('slideshowIntervalMins', safeMins); return { slideshowIntervalMins: safeMins }; }),
       upiId: '', setUpiId: (id) => set((state) => { queueSetting('upiId', id); return { upiId: id }; }),
 
       showQuote: true, showTimer: true, showCountdowns: true, showVideoControls: true, showClock: true, showTasks: true, showCalendar: true, showTodayWork: true, showStats: true, showPlans: true, showNotes: true, showTimetable: true, showDock: true, showDeadlineAlerts: true, showBgSwitcher: true, showSettingsBtn: true, showStopwatch: true,

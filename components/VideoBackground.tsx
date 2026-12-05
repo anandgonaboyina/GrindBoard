@@ -14,7 +14,8 @@ export default function VideoBackground() {
     activeDesktopCustomIndex, 
     customMobileWallpapers, 
     activeMobileCustomIndex,
-    wallpaper
+    wallpaper,
+    bgIndex,
   } = useDashboardStore();
 
   const [isMobile, setIsMobile] = useState(false);
@@ -29,7 +30,9 @@ export default function VideoBackground() {
   }, []);
 
   // Determine standard active source
-  let bgSrc = isMobile ? "/wallpapers/defaultWallpaper2.jpeg" : (wallpaper || "/wallpapers/naruto.webp");
+  let bgSrc = isMobile
+    ? (bgIndex > 0 && wallpaper ? wallpaper : "/wallpapers/defaultWallpaper2.jpeg")
+    : (wallpaper || "/wallpapers/naruto.webp");
   
   if (isMobile && activeMobileCustomIndex !== null && customMobileWallpapers[activeMobileCustomIndex]) {
     bgSrc = customMobileWallpapers[activeMobileCustomIndex];

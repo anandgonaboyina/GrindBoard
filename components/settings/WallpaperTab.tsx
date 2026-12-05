@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { MonitorPlay, Monitor, Smartphone, Trash2, Plus, LinkIcon, X } from 'lucide-react';
+import { MonitorPlay, Monitor, Smartphone, Trash2, Plus, LinkIcon, X, RefreshCw, Clock } from 'lucide-react';
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
+import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
 
 interface WallpaperTabProps {
   setConfirmModal: (modal: any) => void;
@@ -17,8 +18,21 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
     customDesktopWallpapers, setCustomDesktopWallpapers,
     activeDesktopCustomIndex, setActiveDesktopCustomIndex,
     customMobileWallpapers, setCustomMobileWallpapers,
-    activeMobileCustomIndex, setActiveMobileCustomIndex
+    activeMobileCustomIndex, setActiveMobileCustomIndex,
+    isSlideshowEnabled, setIsSlideshowEnabled,
+    slideshowIntervalMins, setSlideshowIntervalMins,
   } = useDashboardStore();
+
+  const [intervalDraft, setIntervalDraft] = useState<string>(String(slideshowIntervalMins || 5));
+  useEffect(() => {
+    setIntervalDraft(String(slideshowIntervalMins || 5));
+  }, [slideshowIntervalMins]);
+  const presetMinutes = [1, 3, 5, 10, 15, 30];
+  const currentMins = slideshowIntervalMins || 5;
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const activePoolCount = isMobileViewport
+    ? (customMobileWallpapers.length > 0 ? customMobileWallpapers.length : 4)
+    : (customDesktopWallpapers.length > 0 ? customDesktopWallpapers.length : 4);
 
   return (
     <div className="flex flex-col gap-3 md:gap-4 h-full pb-2">
@@ -51,6 +65,95 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
         >
           <MonitorPlay className="w-3 h-3 text-blue-300 hidden sm:block" /> Setup Guide
         </button>
+      </div>
+
+      {/* Auto-Rotate Wallpapers (Slideshow Rollover) */}
+      <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-gradient-to-r from-emerald-950/30 via-teal-950/20 to-cyan-950/20 border border-emerald-500/20 shadow-sm shrink-0">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 shrink-0">
+              <RefreshCw className={`w-4 h-4 ${isSlideshowEnabled ? 'animate-spin' : ''}`} style={isSlideshowEnabled ? { animationDuration: '6s' } : undefined} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h4 className="text-[11px] md:text-xs font-bold text-white/95">Auto-Switch Wallpaper Rollover</h4>
+                <span className="text-[8px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                  Default: 5 min
+                </span>
+              </div>
+              <p className="text-[9px] md:text-[10px] text-white/55 leading-snug mt-0.5">
+                Automatically cycle through your {activePoolCount} available {(isMobileViewport ? customMobileWallpapers.length : customDesktopWallpapers.length) > 0 ? 'custom' : 'built-in'} wallpapers on an interval.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsSlideshowEnabled(!isSlideshowEnabled)}
+            aria-label="Toggle Auto-Switch Wallpaper Rollover"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${isSlideshowEnabled ? 'bg-emerald-500' : 'bg-white/20'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${isSlideshowEnabled ? 'translate-x-4.5' : 'translate-x-1'}`} />
+          </button>
+        </div>
+
+        <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 transition-opacity ${isSlideshowEnabled ? 'opacity-100' : 'opacity-70'}`}>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] text-white/60 font-semibold flex items-center gap-1 mr-1">
+              <Clock className="w-3 h-3 text-emerald-400" /> Every:
+            </span>
+            {presetMinutes.map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                onClick={() => {
+                  setSlideshowIntervalMins(mins);
+                  setIntervalDraft(String(mins));
+                }}
+                className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer border ${
+                  currentMins === mins
+                    ? 'bg-emerald-500/30 border-emerald-400/60 text-emerald-200 shadow-sm'
+                    : 'bg-black/30 border-white/10 text-white/60 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {mins}m
+              </button>
+            ))}
+            <div className="flex items-center gap-1 ml-1 bg-black/40 border border-white/15 rounded-md px-1.5 py-0.5">
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={intervalDraft}
+                onChange={(e) => {
+                  setIntervalDraft(e.target.value);
+                  const parsed = parseInt(e.target.value, 10);
+                  if (!isNaN(parsed) && parsed >= 1 && parsed <= 1440) {
+                    setSlideshowIntervalMins(parsed);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = parseInt(intervalDraft, 10);
+                  const clamped = isNaN(parsed) ? 5 : Math.max(1, Math.min(1440, parsed));
+                  setSlideshowIntervalMins(clamped);
+                  setIntervalDraft(String(clamped));
+                }}
+                className="w-11 bg-transparent text-[10px] font-bold text-white text-center focus:outline-none"
+                title="Custom rollover interval in minutes"
+              />
+              <span className="text-[9px] text-white/45 font-semibold">min</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => cycleNextWallpaper(isMobileViewport)}
+            className="px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-[10px] font-bold text-white/85 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+            title="Switch to the next available wallpaper right now"
+          >
+            <RefreshCw className="w-3 h-3 text-emerald-300" /> Switch Now
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-3 md:grid md:grid-cols-2 md:gap-4">

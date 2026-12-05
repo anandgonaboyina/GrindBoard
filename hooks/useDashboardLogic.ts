@@ -2,8 +2,47 @@ import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { fetchQuote } from '@/utils/quoteEngine';
 
+// Shared helper to advance to the next available valid wallpaper for desktop or mobile
+export async function cycleNextWallpaper(isMobile: boolean) {
+  const state = useDashboardStore.getState();
+  const list = isMobile ? state.customMobileWallpapers : state.customDesktopWallpapers;
+  const activeIndex = isMobile ? state.activeMobileCustomIndex : state.activeDesktopCustomIndex;
+  const setIndex = isMobile ? state.setActiveMobileCustomIndex : state.setActiveDesktopCustomIndex;
+
+  if (!list || list.length === 0) {
+    state.cycleBackground();
+    return;
+  }
+
+  let nextIndex = activeIndex === null ? 0 : (activeIndex + 1) % list.length;
+  let foundValid = false;
+  let attempts = 0;
+
+  while (attempts < list.length) {
+    const url = list[nextIndex];
+    if (url.startsWith('custom-')) {
+      const { getWallpaperFromDB } = await import('@/lib/indexedDB');
+      let blob = await getWallpaperFromDB(url);
+      if (!blob) {
+        await new Promise(r => setTimeout(r, 200));
+        blob = await getWallpaperFromDB(url);
+      }
+      if (blob) { foundValid = true; break; }
+    } else {
+      foundValid = true; break;
+    }
+    nextIndex = (nextIndex + 1) % list.length;
+    attempts++;
+  }
+
+  if (foundValid) setIndex(nextIndex);
+  else { setIndex(null); state.cycleBackground(); }
+}
+
 export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
   const calendarTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const isSlideshowEnabled = useDashboardStore((state) => state.isSlideshowEnabled);
+  const slideshowIntervalMins = useDashboardStore((state) => state.slideshowIntervalMins);
 
   // --- State Healer ---
   useEffect(() => {
@@ -117,42 +156,23 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
     };
   }, [_hasHydrated]);
 
+  // --- Auto Wallpaper Rollover Timer ---
+  useEffect(() => {
+    if (!_hasHydrated || !isSlideshowEnabled) return;
+    const safeMins = Math.max(1, Number(slideshowIntervalMins) || 5);
+    const intervalMs = safeMins * 60 * 1000;
+
+    const timer = setInterval(() => {
+      const st = useDashboardStore.getState();
+      if (st.isHidden || st.isPanicHidden) return;
+      cycleNextWallpaper(isMobile);
+    }, intervalMs);
+
+    return () => clearInterval(timer);
+  }, [_hasHydrated, isSlideshowEnabled, slideshowIntervalMins, isMobile]);
+
   // --- Wallpaper Cycler ---
-  const cycleWallpaper = async () => {
-    const state = useDashboardStore.getState();
-    const list = isMobile ? state.customMobileWallpapers : state.customDesktopWallpapers;
-    const activeIndex = isMobile ? state.activeMobileCustomIndex : state.activeDesktopCustomIndex;
-    const setIndex = isMobile ? state.setActiveMobileCustomIndex : state.setActiveDesktopCustomIndex;
-
-    if (!list || list.length === 0) {
-      state.cycleBackground();
-      return;
-    }
-
-    let nextIndex = activeIndex === null ? 0 : (activeIndex + 1) % list.length;
-    let foundValid = false;
-    let attempts = 0;
-
-    while (attempts < list.length) {
-      const url = list[nextIndex];
-      if (url.startsWith('custom-')) {
-        const { getWallpaperFromDB } = await import('@/lib/indexedDB');
-        let blob = await getWallpaperFromDB(url);
-        if (!blob) {
-          await new Promise(r => setTimeout(r, 200));
-          blob = await getWallpaperFromDB(url);
-        }
-        if (blob) { foundValid = true; break; }
-      } else {
-        foundValid = true; break;
-      }
-      nextIndex = (nextIndex + 1) % list.length;
-      attempts++;
-    }
-
-    if (foundValid) setIndex(nextIndex);
-    else { setIndex(null); state.cycleBackground(); }
-  };
+  const cycleWallpaper = () => cycleNextWallpaper(isMobile);
 
   return { handleCalendarExpand, cycleWallpaper };
 }
