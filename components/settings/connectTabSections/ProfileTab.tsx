@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { UserCircle, ShieldAlert, Eye, EyeOff, Trash, EyeOff as EyeOffIcon, Info, Upload, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { UserCircle, ShieldAlert, Eye, EyeOff, Trash, EyeOff as EyeOffIcon, Info, Upload, Image as ImageIcon, Loader2, LogOut } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import Link from 'next/link';
 
@@ -255,6 +255,14 @@ export default function ProfileTab({ username, handleLogout, setConfirmModal, se
           >
             Unlock Settings
           </button>
+          <button
+            type="button"
+            onClick={() => setConfirmModal({ isOpen: true, title: 'Sign Out', message: 'Are you sure you want to sign out?', confirmText: 'Sign Out', isDestructive: true, onConfirm: handleLogout })}
+            className="w-full max-w-[240px] py-2 bg-white/5 hover:bg-red-500/15 text-white/80 hover:text-red-300 border border-white/10 hover:border-red-500/30 rounded-xl transition-all font-semibold text-xs flex items-center justify-center gap-1.5"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
         </div>
       );
     }
@@ -315,17 +323,31 @@ export default function ProfileTab({ username, handleLogout, setConfirmModal, se
                 Unlock Profile
               </button>
 
-              <div className="flex justify-center mt-2">
-                <button 
-                  type="button" 
+              <div className="flex items-center justify-between gap-2 mt-2">
+                <button
+                  type="button"
                   onClick={() => {
-                    if (window.confirm("You will be signed out to reset your password. Continue?")) {
-                      handleLogout();
-                    }
-                  }} 
-                  className="text-[11px] text-white/40 hover:text-blue-400 transition-colors underline-offset-2 hover:underline"
+                    setConfirmModal({
+                      isOpen: true,
+                      title: 'Reset Password',
+                      message: 'You will be signed out to reset your password. Continue?',
+                      confirmText: 'Sign Out & Reset',
+                      isDestructive: true,
+                      onConfirm: handleLogout,
+                    });
+                  }}
+                  className="text-[11px] text-white/50 hover:text-blue-400 transition-colors underline-offset-2 hover:underline"
                 >
                   Forgot Password?
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setConfirmModal({ isOpen: true, title: 'Sign Out', message: 'Are you sure you want to sign out?', confirmText: 'Sign Out', isDestructive: true, onConfirm: handleLogout })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-red-500/15 text-white/80 hover:text-red-300 border border-white/10 hover:border-red-500/30 rounded-lg transition-all text-[11px] font-semibold"
+                >
+                  <LogOut className="w-3 h-3" />
+                  Sign Out
                 </button>
               </div>
             </div>

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useDashboardStore } from "@/store/dashboardStore";
-import { setAuthTransition } from "@/store/dashboardStore/sync";
+import { performSignOut } from "@/lib/authLogout";
 import { UserCircle, Users, Trophy, X } from 'lucide-react';
 import ConfirmationModal from '../ConfirmationModal';
 import ConnectGroupsTab from './connectTabSections/ConnectGroupsTab';
@@ -59,40 +59,7 @@ export default function ConnectTab() {
   }, [connectInitialTab, setConnectInitialTab]);
 
   const handleLogout = async () => {
-    setAuthTransition(true);
-    Object.keys(localStorage).forEach(key => {
-      if (
-        key.startsWith('dashboard') || 
-        key.startsWith('tasks') || 
-        key.startsWith('notes') || 
-        key.startsWith('timetable') || 
-        key.startsWith('settings')
-      ) {
-        localStorage.removeItem(key);
-      }
-    });
-    localStorage.removeItem('stopwatch_paused_secs');
-    localStorage.removeItem('stopwatch_last_active');
-    localStorage.removeItem('demo_session_start');
-
-    const username = localStorage.getItem('dashboard_username');
-    const isDemoUser = username?.toLowerCase() === process.env.DEMO_USERNAME;
-
-    fetch('/api/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: null })
-    }).catch(console.error);
-
-    if (isDemoUser) {
-      import('@/lib/indexedDB').then(({ clearAllMediaFromDB }) => {
-        clearAllMediaFromDB().catch(console.error).finally(() => {
-          window.location.href = '/';
-        });
-      });
-    } else {
-      window.location.href = '/';
-    }
+    await performSignOut('/');
   };
 
   if (!isLoggedIn) {

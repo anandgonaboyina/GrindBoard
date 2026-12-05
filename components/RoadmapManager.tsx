@@ -14,6 +14,7 @@ import AIAssistantModal from '@/components/modals/roadmap/AIAssistantModal';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import RoadmapNotesModal from '@/components/modals/roadmap/RoadmapNotesModal';
 import { InlineLatexPreview, useKatex } from '@/components/notes/LatexMarkdownEngine';
+import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 
 const ROADMAP_THEME_KEY = 'grindboard_roadmap_theme';
 const LAST_ROADMAP_ID_KEY = 'grindboard_last_active_roadmap_id';
@@ -199,6 +200,7 @@ interface TreeNodeProps {
   setEditingNode: (node: RoadmapItem | null) => void;
   setFullScreenNote: (node: RoadmapItem | null) => void;
   onCopyNodeNotes: (node: RoadmapItem, e: React.MouseEvent) => void;
+  onExportNodePdf?: (node: RoadmapItem) => void;
   copiedNodeId: string | null;
   toggleStatus: (item: RoadmapItem, e: React.MouseEvent) => void;
   isLight?: boolean;
@@ -208,7 +210,7 @@ interface TreeNodeProps {
 
 const TreeNode = ({
   item, depth = 0, expandedNodes, toggleExpand, activeMenuId,
-  setActiveMenuId, handleAdd, handleDeleteNode, setEditingNode, setFullScreenNote, onCopyNodeNotes, copiedNodeId, toggleStatus, isLight, isLast, katexReady
+  setActiveMenuId, handleAdd, handleDeleteNode, setEditingNode, setFullScreenNote, onCopyNodeNotes, onExportNodePdf, copiedNodeId, toggleStatus, isLight, isLast, katexReady
 }: TreeNodeProps) => {
   const isExpanded = expandedNodes.has(item.id);
   const hasChildren = item.subItems && item.subItems.length > 0;
@@ -298,17 +300,28 @@ const TreeNode = ({
             </div>
 
             <div className="shrink-0 flex items-center gap-0.5 sm:gap-1 relative z-20">
-              <button
-                onClick={(e) => onCopyNodeNotes(item, e)}
-                title="Copy notes for this node & all sub-nodes"
-                className={`p-1.5 rounded-lg transition-colors ${
-                  copiedNodeId === item.id
-                    ? isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/20 text-emerald-400'
-                    : isLight ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-800' : 'hover:bg-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
-                {copiedNodeId === item.id ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+              {onExportNodePdf ? (
+                <CopyExportDropdown
+                  compact
+                  title={item.title}
+                  getContent={() => formatNodeTreeNotes(item)}
+                  isLight={!!isLight}
+                  onEmpty={() => onCopyNodeNotes(item, { stopPropagation: () => {} } as React.MouseEvent)}
+                  onOpenPdfExport={() => onExportNodePdf(item)}
+                />
+              ) : (
+                <button
+                  onClick={(e) => onCopyNodeNotes(item, e)}
+                  title="Copy notes for this node & all sub-nodes"
+                  className={`p-1.5 rounded-lg transition-colors ${
+                    copiedNodeId === item.id
+                      ? isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/20 text-emerald-400'
+                      : isLight ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-800' : 'hover:bg-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {copiedNodeId === item.id ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-3.5 h-3.5" />}
+                </button>
+              )}
               <button
                 onClick={(e) => { e.stopPropagation(); setFullScreenNote(item); }}
                 title="Open Notes"
@@ -382,6 +395,7 @@ const TreeNode = ({
               handleAdd={handleAdd} handleDeleteNode={handleDeleteNode} setEditingNode={setEditingNode}
               setFullScreenNote={setFullScreenNote}
               onCopyNodeNotes={onCopyNodeNotes}
+              onExportNodePdf={onExportNodePdf}
               copiedNodeId={copiedNodeId}
               toggleStatus={toggleStatus} isLight={isLight} isLast={i === item.subItems!.length - 1}
               katexReady={katexReady}
@@ -402,6 +416,7 @@ interface MindMapBranchProps {
   onToggleStatus: (item: RoadmapItem, e: React.MouseEvent) => void;
   onOpenNote: (item: RoadmapItem) => void;
   onCopyNodeNotes: (item: RoadmapItem, e: React.MouseEvent) => void;
+  onExportNodePdf?: (item: RoadmapItem) => void;
   copiedNodeId: string | null;
   onFocusBranch: (item: RoadmapItem) => void;
   onAddSub: (parentId: string) => void;
@@ -410,7 +425,7 @@ interface MindMapBranchProps {
 }
 
 const MindMapBranch = ({
-  node, depth, isLast, isLight, onToggleStatus, onOpenNote, onCopyNodeNotes, copiedNodeId, onFocusBranch, onAddSub, onEdit, katexReady
+  node, depth, isLast, isLight, onToggleStatus, onOpenNote, onCopyNodeNotes, onExportNodePdf, copiedNodeId, onFocusBranch, onAddSub, onEdit, katexReady
 }: MindMapBranchProps) => {
   const [collapsed, setCollapsed] = useState(false);
   const hasChildren = node.subItems && node.subItems.length > 0;
@@ -522,17 +537,28 @@ const MindMapBranch = ({
 
           {/* Quick Actions on Mind Map Node */}
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              onClick={(e) => onCopyNodeNotes(node, e)}
-              title="Copy notes for this node & all sub-nodes"
-              className={`p-1.5 rounded-lg transition-colors ${
-                copiedNodeId === node.id
-                  ? isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/20 text-emerald-400'
-                  : isLight ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-800' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-              }`}
-            >
-              {copiedNodeId === node.id ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
+            {onExportNodePdf ? (
+              <CopyExportDropdown
+                compact
+                title={node.title}
+                getContent={() => formatNodeTreeNotes(node)}
+                isLight={!!isLight}
+                onEmpty={() => onCopyNodeNotes(node, { stopPropagation: () => {} } as React.MouseEvent)}
+                onOpenPdfExport={() => onExportNodePdf(node)}
+              />
+            ) : (
+              <button
+                onClick={(e) => onCopyNodeNotes(node, e)}
+                title="Copy notes for this node & all sub-nodes"
+                className={`p-1.5 rounded-lg transition-colors ${
+                  copiedNodeId === node.id
+                    ? isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/20 text-emerald-400'
+                    : isLight ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-800' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {copiedNodeId === node.id ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+            )}
             <button
               onClick={() => onOpenNote(node)}
               title="Open Notes"
@@ -594,6 +620,7 @@ const MindMapBranch = ({
               onToggleStatus={onToggleStatus}
               onOpenNote={onOpenNote}
               onCopyNodeNotes={onCopyNodeNotes}
+              onExportNodePdf={onExportNodePdf}
               copiedNodeId={copiedNodeId}
               onFocusBranch={onFocusBranch}
               onAddSub={onAddSub}
@@ -664,6 +691,7 @@ export default function RoadmapManager() {
   const [isRoadmapSwitcherOpen, setIsRoadmapSwitcherOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'in-progress' | 'completed' | null>(null);
   const [copiedNodeId, setCopiedNodeId] = useState<string | null>(null);
+  const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [copiedRoadmapNotes, setCopiedRoadmapNotes] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1081,7 +1109,7 @@ export default function RoadmapManager() {
 
   return (
     <div className={`fixed inset-0 sm:inset-2 md:inset-3 z-[1000] flex items-center justify-center animate-in fade-in duration-200 pointer-events-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
-      <div className={`pointer-events-auto relative w-full h-full md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200' : 'bg-[#090e17] sm:border sm:border-slate-800'}`}>
+      <div className={`pointer-events-auto relative w-full h-[90vh] md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200' : 'bg-[#090e17] sm:border sm:border-slate-800'}`}>
 
         {/* --- HEADER --- */}
         <div className={`px-3 sm:px-5 py-2.5 sm:py-3 border-b shrink-0 flex justify-between items-center gap-2 relative z-50 ${isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#0f172a]'}`}>
@@ -1128,18 +1156,14 @@ export default function RoadmapManager() {
               </button>
             )}
 
-            <button
-              onClick={handleCopyRoadmapNotes}
-              title="Copy all notes across this roadmap in tree order"
-              className={`flex items-center gap-1 text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-1.5 rounded-lg border transition-all active:scale-95 whitespace-nowrap ${
-                copiedRoadmapNotes
-                  ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                  : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-              }`}
-            >
-              {copiedRoadmapNotes ? <CheckCircle2 className="w-3.5 h-3.5" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{copiedRoadmapNotes ? 'Copied' : 'Copy Notes'}</span>
-            </button>
+            <CopyExportDropdown
+              title={displayedRoadmap.name}
+              getContent={() => formatRoadmapTreeNotes(displayedRoadmap)}
+              isLight={isLight}
+              label="Copy / Export"
+              onEmpty={() => handleCopyRoadmapNotes()}
+              onOpenPdfExport={(txt, t) => setExportTarget({ title: t, content: txt })}
+            />
 
             {/* AI Build with Info Button */}
             <div className="flex items-center gap-1">
@@ -1311,6 +1335,14 @@ export default function RoadmapManager() {
                           setEditingNode={setEditingNode}
                           setFullScreenNote={setFullScreenNote}
                           onCopyNodeNotes={handleCopyNodeNotes}
+                          onExportNodePdf={(n) => {
+                            const formatted = formatNodeTreeNotes(n);
+                            if (!formatted) {
+                              showAlertModal('No Notes to Export', `No notes found inside "${n.title}" or its sub-nodes yet.`);
+                              return;
+                            }
+                            setExportTarget({ title: n.title, content: formatted });
+                          }}
                           copiedNodeId={copiedNodeId}
                           toggleStatus={toggleStatus}
                           isLight={isLight}
@@ -1415,6 +1447,14 @@ export default function RoadmapManager() {
                               setEditingNode={setEditingNode}
                               setFullScreenNote={setFullScreenNote}
                               onCopyNodeNotes={handleCopyNodeNotes}
+                              onExportNodePdf={(n) => {
+                                const formatted = formatNodeTreeNotes(n);
+                                if (!formatted) {
+                                  showAlertModal('No Notes to Export', `No notes found inside "${n.title}" or its sub-nodes yet.`);
+                                  return;
+                                }
+                                setExportTarget({ title: n.title, content: formatted });
+                              }}
                               copiedNodeId={copiedNodeId}
                               toggleStatus={toggleStatus}
                               isLight={isLight}
@@ -1495,6 +1535,14 @@ export default function RoadmapManager() {
                             onToggleStatus={toggleStatus}
                             onOpenNote={setFullScreenNote}
                             onCopyNodeNotes={handleCopyNodeNotes}
+                            onExportNodePdf={(n) => {
+                              const formatted = formatNodeTreeNotes(n);
+                              if (!formatted) {
+                                showAlertModal('No Notes to Export', `No notes found inside "${n.title}" or its sub-nodes yet.`);
+                                return;
+                              }
+                              setExportTarget({ title: n.title, content: formatted });
+                            }}
                             copiedNodeId={copiedNodeId}
                             onFocusBranch={(item) => setMindMapFocusId(item.id)}
                             onAddSub={(parentId) => handleAdd(parentId)}
@@ -1580,6 +1628,15 @@ export default function RoadmapManager() {
           </div>
         </div>
       )}
+
+      {/* --- EXPORT RAW / PDF MODAL --- */}
+      <NoteExportModal
+        isOpen={Boolean(exportTarget)}
+        onClose={() => setExportTarget(null)}
+        title={exportTarget?.title || ''}
+        content={exportTarget?.content || ''}
+        isLight={isLight}
+      />
 
       {/* --- FULLSCREEN NOTE EDITOR --- */}
       {fullScreenNote && (

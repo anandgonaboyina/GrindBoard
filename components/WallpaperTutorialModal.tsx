@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X, Download, ExternalLink, Sparkles, MonitorPlay, CheckCircle2, Eye, Search } from 'lucide-react';
 
 export interface WallpaperTutorialStep {
@@ -81,8 +82,14 @@ export default function WallpaperTutorialModal({ isOpen, onClose, initialStep = 
     if (!isLast) setActiveStepIndex((prev) => prev + 1);
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99995] flex items-center justify-center p-3 sm:p-5 select-none animate-in fade-in duration-200">
+  const modalContent = (
+    <div
+      data-portal-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99995] pointer-events-auto flex items-center justify-center p-3 sm:p-5 select-none animate-in fade-in duration-200"
+    >
       <div className="relative z-[100000] bg-[#10131d] border border-blue-500/30 rounded-3xl max-w-2xl w-full p-4 sm:p-6 shadow-[0_0_60px_rgba(59,130,246,0.25)] flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto custom-scrollbar text-white">
 
         {/* Header */}
@@ -270,4 +277,7 @@ export default function WallpaperTutorialModal({ isOpen, onClose, initialStep = 
       )}
     </div>
   );
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(modalContent, document.body);
 }

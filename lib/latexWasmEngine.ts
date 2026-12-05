@@ -21,6 +21,14 @@ export interface LatexCompileStatus {
   percent?: number;
 }
 
+export interface LatexGlobalCompileState {
+  active: boolean;
+  phase: LatexCompileStatus['phase'] | 'idle';
+  message: string;
+  engine: LatexEngineType;
+  percent?: number;
+}
+
 export interface LatexCompileResponse {
   success: boolean;
   pdf?: Uint8Array;
@@ -157,39 +165,6 @@ function joinAssetUrl(baseUrl: string, name: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/${name.replace(/^\/+/, '')}`;
 }
 
-async function resolveManifestPackages(baseUrl: string): Promise<{
-  manifest: ManifestData | null;
-  preloadPackages: string[];
-  catalogPackages: string[];
-}> {
-  const manifest = await fetchManifest(baseUrl);
-  if (manifest?.preloadPackages && manifest.preloadPackages.length > 0) {
-    return {
-      manifest,
-      preloadPackages: manifest.preloadPackages.map((name) => joinAssetUrl(baseUrl, name)),
-      catalogPackages: (manifest.catalogPackages || []).map((name) => joinAssetUrl(baseUrl, name)),
-    };
-  }
-  const legacyList = (manifest?.dataPackages || []).filter((n) => /^texlive-.*\.js$/i.test(n));
-  if (legacyList.length > 0) {
-    const preload = legacyList.includes('texlive-basic.js') ? ['texlive-basic.js'] : legacyList.slice(0, 1);
-    const catalog = legacyList.filter((n) => !preload.includes(n));
-    return {
-      manifest,
-      preloadPackages: preload.map((name) => joinAssetUrl(baseUrl, name)),
-      catalogPackages: catalog.map((name) => joinAssetUrl(baseUrl, name)),
-    };
-  }
-  return {
-    manifest,
-    preloadPackages: [joinAssetUrl(baseUrl, 'texlive-basic.js')],
-    catalogPackages: [
-      joinAssetUrl(baseUrl, 'texlive-recommended.js'),
-      joinAssetUrl(baseUrl, 'texlive-extra.js'),
-    ],
-  };
-}
-
 // ============================================================================
 // Persistent Global Streaming Downloader (Single-Flight + Chunk Resumable)
 // ============================================================================
@@ -234,10 +209,39 @@ export function useLatexDownloadState(): LatexDownloadState {
   return state;
 }
 
+const INITIAL_COMPILE_STATE: LatexGlobalCompileState = {
+  active: false,
+  phase: 'idle',
+  message: 'Idle',
+  engine: 'pdflatex',
+};
+
+let globalCompileState: LatexGlobalCompileState = { ...INITIAL_COMPILE_STATE };
+const compileListeners = new Set<(state: LatexGlobalCompileState) => void>();
+
+function emitGlobalCompileState(patch: Partial<LatexGlobalCompileState>) {
+  globalCompileState = { ...globalCompileState, ...patch };
+  compileListeners.forEach((fn) => fn(globalCompileState));
+}
+
+export function subscribeLatexCompileState(fn: (state: LatexGlobalCompileState) => void): () => void {
+  compileListeners.add(fn);
+  fn(globalCompileState);
+  return () => {
+    compileListeners.delete(fn);
+  };
+}
+
+export function useLatexCompileState(): LatexGlobalCompileState {
+  const [state, setState] = useState<LatexGlobalCompileState>(globalCompileState);
+  useEffect(() => subscribeLatexCompileState(setState), []);
+  return state;
+}
+
 let activeDownloadPromise: Promise<{ ok: boolean; error?: string }> | null = null;
 const pendingDownloadFilesQueue = new Set<string>();
 
-async function streamUrlBytes(
+async function streamUrlOnce(
   url: string,
   onBytes: (delta: number) => void
 ): Promise<ArrayBuffer> {
@@ -274,6 +278,32 @@ async function streamUrlBytes(
   return combined.buffer;
 }
 
+async function streamUrlBytes(
+  url: string,
+  onBytes: (delta: number) => void
+): Promise<ArrayBuffer> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let attemptLoaded = 0;
+    try {
+      return await streamUrlOnce(url, (delta) => {
+        attemptLoaded += delta;
+        onBytes(delta);
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attemptLoaded > 0) {
+        onBytes(-attemptLoaded);
+      }
+      if (attempt === 3 || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || 'Network error'));
+}
+
 function getContentTypeForAsset(name: string): string {
   if (name.endsWith('.wasm')) return 'application/wasm';
   if (name.endsWith('.js')) return 'application/javascript; charset=utf-8';
@@ -281,7 +311,38 @@ function getContentTypeForAsset(name: string): string {
   return 'application/octet-stream';
 }
 
-function determineNeededFilesForSource(source: string, manifest: ManifestData | null): string[] {
+export type LatexDataTier = 'basic' | 'recommended' | 'extra';
+
+function detectRequiredTierForSource(source: string): LatexDataTier {
+  const needsExtra =
+    /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^}]*\b(?:tcolorbox|forest|enumitem|circuitikz|tikz-|luacode|fontawesome|changepage|titlesec|fancyhdr|pgfplots|minted|mdframed|wrapfig|multicol|algorithm|algpseudocode|ruled|listingsutf8|siunitx|cancel|mathtools|physics|bm|bbm|dsfont)\b|\\newtcolorbox\b|\\begin\{(?:tcolorbox|forest)\}/i.test(
+      source
+    );
+  if (needsExtra) return 'extra';
+
+  const needsRecommended =
+    /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^}]*\b(?:booktabs|xcolor|listings|tikz|pgf|microtype|parskip|colortbl|setspace|fancyvrb|caption|subcaption|float|multirow|array|tabularx|longtable|lmodern|hyperref)\b|\\usetikzlibrary\b|\\definecolor\b|\\lstdefinestyle\b|\\begin\{(?:tikzpicture|pgfpicture|lstlisting|tabularx)\}/i.test(
+      source
+    );
+  if (needsRecommended) return 'recommended';
+  return 'basic';
+}
+
+function tierPackageFiles(tier: LatexDataTier): string[] {
+  if (tier === 'extra') return ['texlive-extra.js', 'texlive-extra.data'];
+  if (tier === 'recommended') return ['texlive-recommended.js', 'texlive-recommended.data'];
+  return ['texlive-basic.js', 'texlive-basic.data'];
+}
+
+async function resolveBestAvailableTier(requiredTier: LatexDataTier): Promise<LatexDataTier> {
+  if (requiredTier === 'extra') return 'extra';
+  const status = await getLatexOfflineStatus();
+  // Always prefer already-cached texlive-extra so 4,600+ packages are available offline with zero network fetch
+  if (status.fullPackReady) return 'extra';
+  return requiredTier;
+}
+
+function determineNeededFilesForTier(tier: LatexDataTier, manifest: ManifestData | null, includeBiber = false): string[] {
   const core = [
     'busytex_worker.js',
     'busytex_pipeline.js',
@@ -289,27 +350,11 @@ function determineNeededFilesForSource(source: string, manifest: ManifestData | 
     'busytex.js',
     'busytex.wasm',
     'texmf.cnf',
-    'texlive-basic.js',
-    'texlive-basic.data',
-    'texlive-recommended.js',
-    'texlive-extra.js',
+    ...tierPackageFiles(tier),
   ];
 
-  // Packages present in texlive-extra (tcolorbox, forest, tikz-*, etc.)
-  const needsExtra = /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^}]*\b(?:tcolorbox|forest|circuitikz|tikz-|luacode|fontawesome|tcolorbox)\b|\\newtcolorbox\b|\\begin\{(?:tcolorbox|forest)\}/i.test(
-    source
-  );
-  // Packages present in texlive-recommended (booktabs, xcolor, listings, tikz, microtype)
-  const needsRecommended =
-    needsExtra ||
-    /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{[^}]*\b(?:booktabs|xcolor|listings|tikz|pgf|microtype|enumitem|setspace|fancyvrb|caption|subcaption|float|multirow|wrapfig)\b|\\usetikzlibrary\b|\\definecolor\b|\\lstdefinestyle\b|\\begin\{(?:tikzpicture|lstlisting)\}/i.test(
-      source
-    );
-
-  if (needsExtra) {
-    core.push('texlive-recommended.data', 'texlive-extra.data');
-  } else if (needsRecommended) {
-    core.push('texlive-recommended.data');
+  if (includeBiber) {
+    core.push('biber.js', 'biber.wasm', 'biber.data');
   }
 
   if (manifest?.files && manifest.files.length > 0) {
@@ -588,10 +633,14 @@ export async function ensureAssetsCached(
 }
 
 export async function precacheOfflineLatexPack(): Promise<{ ok: boolean; error?: string }> {
-  const res = await ensureAssetsCached('all', 'full');
+  const baseUrl = getConfiguredLatexWasmBaseUrl();
+  const manifest = await fetchManifest(baseUrl);
+  // texlive-extra.data is a strict 100% superset of basic + recommended (~385 MB total vs ~634 MB if duplicated)
+  const fullFiles = determineNeededFilesForTier('extra', manifest, true);
+  const res = await ensureAssetsCached(fullFiles, 'full');
   if (!res.ok) return res;
   try {
-    await getOrInitRunner();
+    await getOrInitRunner('extra');
   } catch {
     /* worker initializes on demand */
   }
@@ -599,12 +648,13 @@ export async function precacheOfflineLatexPack(): Promise<{ ok: boolean; error?:
 }
 
 // ============================================================================
-// Lazy BusyTeX Worker Singleton + Compile Queue
+// Lazy BusyTeX Worker Singleton + Compile Queue (Single-Tier VFS Mount)
 // ============================================================================
 
 let runnerPromise: Promise<BusyTexRunner> | null = null;
 let runnerInstance: BusyTexRunner | null = null;
 let runnerBaseUrl: string | null = null;
+let runnerTier: LatexDataTier | null = null;
 let compileQueue: Promise<unknown> = Promise.resolve();
 
 export function resetLatexRunner(): void {
@@ -618,11 +668,24 @@ export function resetLatexRunner(): void {
   }
   runnerPromise = null;
   runnerBaseUrl = null;
+  runnerTier = null;
 }
 
-async function getOrInitRunner(onStatus?: (s: LatexCompileStatus) => void): Promise<BusyTexRunner> {
+const TIER_RANK: Record<LatexDataTier, number> = { basic: 1, recommended: 2, extra: 3 };
+
+async function getOrInitRunner(
+  tier: LatexDataTier = 'extra',
+  onStatus?: (s: LatexCompileStatus) => void
+): Promise<BusyTexRunner> {
   const baseUrl = getConfiguredLatexWasmBaseUrl();
   await syncBaseUrlToWorkerConfig(baseUrl);
+
+  // If an existing runner uses a smaller tier than now needed, upgrade cleanly so ls-R reflects the larger tier
+  if (runnerTier && TIER_RANK[runnerTier] < TIER_RANK[tier]) {
+    resetLatexRunner();
+  }
+
+  const activeTier = runnerTier && TIER_RANK[runnerTier] >= TIER_RANK[tier] ? runnerTier : tier;
 
   if (runnerInstance && runnerInstance.isInitialized() && runnerBaseUrl === baseUrl) {
     return runnerInstance;
@@ -632,6 +695,7 @@ async function getOrInitRunner(onStatus?: (s: LatexCompileStatus) => void): Prom
   }
 
   runnerBaseUrl = baseUrl;
+  runnerTier = activeTier;
   runnerPromise = (async () => {
     const offlineStatus = await getLatexOfflineStatus();
     if (typeof navigator !== 'undefined' && !navigator.onLine && !offlineStatus.wasmReady) {
@@ -640,18 +704,19 @@ async function getOrInitRunner(onStatus?: (s: LatexCompileStatus) => void): Prom
 
     onStatus?.({
       phase: 'initializing',
-      message: 'Starting offline WebAssembly TeX worker...',
+      message: `Starting offline WebAssembly TeX worker (${activeTier})...`,
       percent: 100,
     });
 
     const { BusyTexRunner: RunnerClass } = await import('texlyre-busytex');
-    const { preloadPackages, catalogPackages } = await resolveManifestPackages(baseUrl);
+    // Mount ONLY one standalone tier package so smaller tiers never overwrite /texlive/texmf-dist/ls-R
+    const singleTierJs = joinAssetUrl(baseUrl, `texlive-${activeTier}.js`);
 
     const runner = new RunnerClass({
       busytexBasePath: '/latex-worker',
       engineMode: 'combined',
-      preloadDataPackages: preloadPackages,
-      catalogDataPackages: catalogPackages,
+      preloadDataPackages: [singleTierJs],
+      catalogDataPackages: [],
       onDownloadProgress: (p) => {
         onStatus?.({
           phase: 'initializing',
@@ -667,6 +732,7 @@ async function getOrInitRunner(onStatus?: (s: LatexCompileStatus) => void): Prom
   })().catch((err) => {
     runnerPromise = null;
     runnerInstance = null;
+    runnerTier = null;
     throw err;
   });
 
@@ -684,15 +750,29 @@ export function compileLatexDocument(
 ): Promise<LatexCompileResponse> {
   const run = async (): Promise<LatexCompileResponse> => {
     const engine: LatexEngineType = options.engine || 'pdflatex';
-    const onStatus = options.onStatus;
+    const reportStatus = (nextStatus: LatexCompileStatus) => {
+      const isActivePhase =
+        nextStatus.phase === 'checking-cache' ||
+        nextStatus.phase === 'downloading-engine' ||
+        nextStatus.phase === 'initializing' ||
+        nextStatus.phase === 'compiling';
+      emitGlobalCompileState({
+        active: isActivePhase,
+        phase: nextStatus.phase,
+        message: nextStatus.message,
+        engine,
+        percent: nextStatus.percent,
+      });
+      options.onStatus?.(nextStatus);
+    };
 
-    onStatus?.({ phase: 'checking-cache', message: 'Checking offline PDF cache...' });
+    reportStatus({ phase: 'checking-cache', message: 'Checking offline PDF cache...' });
     const hash = await hashLatexSource(engine, source);
 
     if (!options.forceRecompile) {
       const cached = await getCachedCompiledPdf(hash);
       if (cached) {
-        onStatus?.({ phase: 'done', message: 'Loaded compiled PDF from offline cache', percent: 100 });
+        reportStatus({ phase: 'done', message: 'Loaded compiled PDF from offline cache', percent: 100 });
         return {
           success: true,
           pdf: cached.pdf,
@@ -705,20 +785,21 @@ export function compileLatexDocument(
     try {
       const baseUrl = getConfiguredLatexWasmBaseUrl();
       const manifest = await fetchManifest(baseUrl);
-      const neededFiles = determineNeededFilesForSource(source, manifest);
+      const requiredTier = await resolveBestAvailableTier(detectRequiredTierForSource(source));
+      const neededFiles = determineNeededFilesForTier(requiredTier, manifest, false);
 
-      onStatus?.({
+      reportStatus({
         phase: 'downloading-engine',
         message: 'Ensuring offline TeX packages are cached...',
       });
 
-      const dlRes = await ensureAssetsCached(neededFiles, 'required');
+      const dlRes = await ensureAssetsCached(neededFiles, requiredTier === 'extra' ? 'full' : 'required');
       if (!dlRes.ok) {
         throw new Error(dlRes.error || 'Failed to cache TeX WASM assets');
       }
 
-      const runner = await getOrInitRunner(onStatus);
-      onStatus?.({ phase: 'compiling', message: `Compiling with ${engine} (WebAssembly)...`, percent: 100 });
+      const runner = await getOrInitRunner(requiredTier, reportStatus);
+      reportStatus({ phase: 'compiling', message: `Compiling with ${engine} (WebAssembly)...`, percent: 100 });
 
       const { PdfLatex, XeLatex, LuaLatex } = await import('texlyre-busytex');
       const compiler =
@@ -742,7 +823,7 @@ export function compileLatexDocument(
       if (res.success && res.pdf && res.pdf.byteLength > 0) {
         const pdfBytes = res.pdf instanceof Uint8Array ? res.pdf : new Uint8Array(res.pdf);
         await saveCachedCompiledPdf(hash, pdfBytes, res.log || '', engine);
-        onStatus?.({ phase: 'done', message: 'Compiled cleanly', percent: 100 });
+        reportStatus({ phase: 'done', message: 'Compiled cleanly', percent: 100 });
         return {
           success: true,
           pdf: pdfBytes,
@@ -751,7 +832,7 @@ export function compileLatexDocument(
         };
       }
 
-      onStatus?.({ phase: 'error', message: 'LaTeX compilation reported errors' });
+      reportStatus({ phase: 'error', message: 'LaTeX compilation reported errors' });
       return {
         success: false,
         pdf: res.pdf && res.pdf.byteLength > 0 ? new Uint8Array(res.pdf) : undefined,
@@ -761,7 +842,7 @@ export function compileLatexDocument(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === 'OFFLINE_NO_WASM') {
-        onStatus?.({ phase: 'error', message: 'Offline & LaTeX WASM engine not cached yet' });
+        reportStatus({ phase: 'error', message: 'Offline & LaTeX WASM engine not cached yet' });
         return {
           success: false,
           log: '',
@@ -769,7 +850,7 @@ export function compileLatexDocument(
           error: 'You are offline and the one-time TeX WASM engine has not been downloaded yet.',
         };
       }
-      onStatus?.({ phase: 'error', message: msg });
+      reportStatus({ phase: 'error', message: msg });
       return {
         success: false,
         log: msg,

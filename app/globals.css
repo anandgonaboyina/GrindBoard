@@ -249,3 +249,64 @@ input[type="password"]::-ms-reveal,
 input[type="password"]::-ms-clear {
   display: none;
 }
+
+/* Visual WYSIWYG Note Editor: ensure execCommand blocks display identically to Read mode */
+.visual-editor-surface h1 {
+  font-size: 1.5rem;
+  font-weight: 900;
+  margin-top: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+.visual-editor-surface h2 {
+  font-size: 1.2rem;
+  font-weight: 800;
+  margin-top: 0.65rem;
+  margin-bottom: 0.25rem;
+}
+.visual-editor-surface h3 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0.5rem;
+  margin-bottom: 0.2rem;
+}
+.visual-editor-surface ul {
+  list-style-type: disc;
+  padding-left: 1.4rem;
+  margin: 0.35rem 0;
+}
+.visual-editor-surface ol {
+  list-style-type: decimal;
+  padding-left: 1.4rem;
+  margin: 0.35rem 0;
+}
+.visual-editor-surface li {
+  margin: 0.15rem 0;
+}
+.visual-editor-surface blockquote {
+  margin: 0.5rem 0;
+  padding: 0.45rem 0.85rem;
+  border-left: 4px solid #3b82f6;
+  border-radius: 0 0.75rem 0.75rem 0;
+  background: rgba(59, 130, 246, 0.12);
+  font-style: italic;
+}
+.visual-editor-surface.visual-editor-light blockquote {
+  background: rgba(239, 246, 255, 0.9);
+  color: #334155;
+}
+.visual-editor-surface hr {
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.35);
+  margin: 0.75rem 0;
+}
+.visual-editor-surface code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  background: rgba(148, 163, 184, 0.2);
+}
+.visual-editor-surface a {
+  color: #3b82f6;
+  text-decoration: underline;
+}

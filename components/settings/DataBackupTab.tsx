@@ -6,6 +6,7 @@ import { useTaskStore, pushTasksToDB } from '@/store/taskStore';
 import { useTimetableStore, pushTimetableToDB } from '@/store/timetableStore';
 import { useNoteStore } from '@/store/noteStore';
 import { Info, Lightbulb, UploadCloud, CalendarDays, Download, Upload, CheckSquare, Trash2 } from 'lucide-react';
+import { LatexEngineDrawer } from '@/components/notes/LatexEngineControl';
 
 interface DataBackupTabProps {
   setInfoModalKey: (key: string) => void;
@@ -569,6 +570,13 @@ const handleBackupTimetable = useCallback(() => {
         >
           Reset Schedule
         </button>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300/80 px-1">
+          Offline True LaTeX Compiler Engine
+        </div>
+        <LatexEngineDrawer variant="settings" isLight={false} />
       </div>
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 rounded-xl bg-red-500/10 border border-red-500/20 gap-3 shadow-sm mt-1">

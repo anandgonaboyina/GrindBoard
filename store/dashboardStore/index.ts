@@ -245,8 +245,8 @@ export const useDashboardStore = create<DashboardState>()(
       },
 
       toggleHide: () => set((state) => {
-        if (state.isPanicHidden) return {}; 
-        const nextVal = !state.isHidden; queueSetting('isHidden', nextVal);
+        if (state.isPanicHidden) return {};
+        const nextVal = !state.isHidden;
         return { isHidden: nextVal };
       }),
 
@@ -593,7 +593,16 @@ export const useDashboardStore = create<DashboardState>()(
       setMobileHideConfig: (key, value) => set((state) => { queueSettingsAction({ [`mobileHideConfig.${key}`]: value }); return { mobileHideConfig: { ...state.mobileHideConfig, [key]: value } }; }),
       setMobileHideAll: (hide) => set((state) => { const newConfig = (hide ? { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, manifestation: true } : {}) as Record<string, boolean>; queueSettingsAction({ mobileHideConfig: newConfig }); return { mobileHideConfig: newConfig }; }),
 
-      isPanicHidden: false, togglePanicHide: () => set((state) => { if (state.isHidden) return {}; const nextVal = !state.isPanicHidden; queueSetting('isPanicHidden', nextVal); return { isPanicHidden: nextVal }; }),
+      isPanicHidden: false,
+      togglePanicHide: () => set((state) => {
+        if (state.isHidden) return {};
+        const nextVal = !state.isPanicHidden;
+        return { isPanicHidden: nextVal };
+      }),
+      unlockDashboardModes: () => set(() => {
+        queueSettingsAction({ 'displaySettings.isHidden': false, 'displaySettings.isPanicHidden': false });
+        return { isHidden: false, isPanicHidden: false };
+      }),
       panicShortcutKey: 'ctrl+z', setPanicShortcutKey: (key) => set((state) => { const lowerKey = key.toLowerCase(); queueSetting('panicShortcutKey', lowerKey); return { panicShortcutKey: lowerKey }; }),
       focusShortcutKey: 'ctrl+h', setFocusShortcutKey: (key) => set((state) => { const lowerKey = key.toLowerCase(); queueSetting('focusShortcutKey', lowerKey); return { focusShortcutKey: lowerKey }; }),
       panicWallpaperSwitch: false, setPanicWallpaperSwitch: (val) => set((state) => { queueSetting('panicWallpaperSwitch', val); return { panicWallpaperSwitch: val }; }),
@@ -633,12 +642,13 @@ export const useDashboardStore = create<DashboardState>()(
           'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
-          'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isManifestationOpen', 'isNewsOpen'
+          'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isManifestationOpen', 'isNewsOpen',
+          'isHidden', 'isPanicHidden'
         ].includes(key))
       ),
       merge: (persistedState: any, currentState: DashboardState) => {
         if (!persistedState) return currentState;
-        const transientKeys = [ 'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isManifestationOpen', 'selectedGroupId' ];
+        const transientKeys = [ 'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isManifestationOpen', 'selectedGroupId', 'isHidden', 'isPanicHidden' ];
         transientKeys.forEach(key => { if (persistedState[key] !== undefined) delete persistedState[key]; });
         if (persistedState.wallpaper === "/wallpapers/defaultWallpaper2.jpeg") persistedState.wallpaper = "/wallpapers/naruto.webp";
         

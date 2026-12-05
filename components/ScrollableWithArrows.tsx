@@ -240,6 +240,7 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
 
       <div
         ref={scrollRef}
+        data-scroll-container="true"
         onScroll={checkScroll}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

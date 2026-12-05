@@ -10,7 +10,7 @@ import {
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
   Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen,
-  Hand, PenLine
+  Hand, PenLine, Maximize2, Minimize2
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
@@ -18,15 +18,15 @@ import {
   copyText,
   normalizeEntryText,
   useKatex,
-  detectNoteFormat,
-  ReadEngineMode,
   FormattedNoteReader,
   VisualNoteEditor,
   EditorImperativeHandle,
   MATH_SNIPPETS,
-  TABLE_SNIPPET
+  TABLE_SNIPPET,
+  MathQuickPromptPopover,
 } from '@/components/notes/LatexMarkdownEngine';
-import { TrueLatexDocumentViewer } from '@/components/notes/TrueLatexDocumentViewer';
+import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/LatexEngineControl';
+import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -46,6 +46,7 @@ interface DayEditorBlockProps {
   scrollMode?: boolean;
   copiedDateKey?: string | null;
   onCopyDate?: (date: string, text: string) => void;
+  onExportDatePdf?: (date: string, text: string) => void;
   onChange: (val: string) => void;
   onFocusDate: (date: string) => void;
   onHistoryStateChange: () => void;
@@ -61,6 +62,7 @@ function DayEditorBlock({
   scrollMode = false,
   copiedDateKey,
   onCopyDate,
+  onExportDatePdf,
   onChange,
   onFocusDate,
   onHistoryStateChange,
@@ -154,8 +156,11 @@ function DayEditorBlock({
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
-        el.focus();
+        const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+        const savedTop = scroller ? scroller.scrollTop : null;
+        el.focus({ preventScroll: true });
         el.setSelectionRange(val.length, val.length);
+        if (scroller && savedTop !== null) scroller.scrollTop = savedTop;
       }
     });
   };
@@ -180,8 +185,11 @@ function DayEditorBlock({
     commitHistory(r.text);
     scheduleCloudSave(r.text);
     requestAnimationFrame(() => {
-      el.focus();
+      const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+      const savedTop = scroller ? scroller.scrollTop : null;
+      el.focus({ preventScroll: true });
       el.setSelectionRange(r.start, r.end);
+      if (scroller && savedTop !== null) scroller.scrollTop = savedTop;
     });
   };
 
@@ -204,9 +212,44 @@ function DayEditorBlock({
   const toggleLinePrefix = (stripRe: RegExp, makePrefix: (n: number) => string) =>
     edit((v, s, e) => {
       const { ls, le } = lineBounds(v, s, e);
-      const lines = v.slice(ls, le).split('\n');
+      const blockText = v.slice(ls, le);
       const probe = makePrefix(1);
-      const probeRe = probe.startsWith('1.') ? /^\d+\.\s+/ : new RegExp('^' + probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+      if (probe.includes('quote')) {
+        const trimmed = blockText.trim();
+        const m = trimmed.match(/^\\begin\{quote\}\n?([\s\S]*?)\n?\\end\{quote\}$/);
+        if (m) {
+          const inner = m[1];
+          return { text: v.slice(0, ls) + inner + v.slice(le), start: ls, end: ls + inner.length };
+        }
+        const out = `\\begin{quote}\n${blockText || 'Highlighted quote'}\n\\end{quote}`;
+        return { text: v.slice(0, ls) + out + v.slice(le), start: ls, end: ls + out.length };
+      }
+
+      if (probe.includes('itemize') || probe.includes('enumerate') || probe.includes('\\item')) {
+        const env = probe.includes('enumerate') ? 'enumerate' : 'itemize';
+        const isTask = probe.includes('\\square');
+        const trimmed = blockText.trim();
+        const envRe = new RegExp(`^\\\\begin\\{${env}\\}\\n?([\\s\\S]*?)\\n?\\\\end\\{${env}\\}$`);
+        const wrappedMatch = trimmed.match(envRe);
+        if (wrappedMatch) {
+          const innerLines = wrappedMatch[1]
+            .split('\n')
+            .map(l => l.replace(/^\s*\\item\s+(?:\[\$\\square\$\]\s+|\[\$\\boxtimes\$\]\s+)?/, ''))
+            .join('\n');
+          return { text: v.slice(0, ls) + innerLines + v.slice(le), start: ls, end: ls + innerLines.length };
+        }
+        const rawLines = blockText.split('\n');
+        const itemLines = rawLines.map(l => {
+          const stripped = l.replace(stripRe, '').replace(/^\s*\\item\s+(?:\[\$\\square\$\]\s+|\[\$\\boxtimes\$\]\s+)?/, '').trim();
+          return `  \\item ${isTask ? '[$\\square$] ' : ''}${stripped}`;
+        });
+        const out = `\\begin{${env}}\n${itemLines.join('\n')}\n\\end{${env}}`;
+        return { text: v.slice(0, ls) + out + v.slice(le), start: ls, end: ls + out.length };
+      }
+
+      const lines = blockText.split('\n');
+      const probeRe = new RegExp('^' + probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       const allHave = lines.every(l => !l.trim() || probeRe.test(l));
       let n = 1;
       const out = lines
@@ -224,11 +267,12 @@ function DayEditorBlock({
     edit((v, s) => {
       const { ls, le } = lineBounds(v, s, s);
       const line = v.slice(ls, le);
-      const m = line.match(/^(#{1,6})\s+/);
+      const secMatch = line.match(/^\\(sub){0,2}section\*?\{([\s\S]*)\}$/);
       let out: string;
-      if (!m) out = `## ${line}`;
-      else if (m[1].length < 3) out = `${m[1]}# ${line.slice(m[0].length)}`;
-      else out = line.slice(m[0].length);
+      if (!secMatch) out = `\\section*{${line || 'Section Title'}}`;
+      else if (line.startsWith('\\section')) out = `\\subsection*{${secMatch[2]}}`;
+      else if (line.startsWith('\\subsection')) out = `\\subsubsection*{${secMatch[2]}}`;
+      else out = secMatch[2];
       return { text: v.slice(0, ls) + out + v.slice(le), start: ls + out.length, end: ls + out.length };
     });
 
@@ -262,8 +306,8 @@ function DayEditorBlock({
   const insertLink = () =>
     edit((v, s, e) => {
       const sel = v.slice(s, e) || 'link text';
-      const out = `[${sel}](https://)`;
-      const urlStart = s + sel.length + 3;
+      const out = `\\href{https://}{${sel}}`;
+      const urlStart = s + 6;
       return { text: v.slice(0, s) + out + v.slice(e), start: urlStart, end: urlStart + 8 };
     });
 
@@ -271,8 +315,9 @@ function DayEditorBlock({
     edit((v, s, e) => {
       const sel = v.slice(s, e) || 'code';
       const pre = s > 0 && v[s - 1] !== '\n' ? '\n' : '';
-      const block = `${pre}\`\`\`\n${sel}\n\`\`\`\n`;
-      const st = s + pre.length + 4;
+      const openTag = '\\begin{lstlisting}\n';
+      const block = `${pre}${openTag}${sel}\n\\end{lstlisting}\n`;
+      const st = s + pre.length + openTag.length;
       return { text: v.slice(0, s) + block + v.slice(e), start: st, end: st + sel.length };
     });
 
@@ -293,12 +338,12 @@ function DayEditorBlock({
     }
     if (mod && k === 'b') {
       e.preventDefault();
-      wrapSelection('**');
+      wrapSelection('\\textbf{', '}', 'bold');
       return;
     }
     if (mod && k === 'i') {
       e.preventDefault();
-      wrapSelection('*');
+      wrapSelection('\\textit{', '}', 'italic');
       return;
     }
     if (mod && k === 'k') {
@@ -325,15 +370,13 @@ function DayEditorBlock({
       const s = el.selectionStart;
       const { ls, le } = lineBounds(v, s, s);
       const line = v.slice(ls, le);
-      const m = line.match(/^(\s*)([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?(.*)$/);
-      if (m && s === le) {
+      const latexItemMatch = line.match(/^(\s*)\\item\s+(\[\$\\square\$\]\s+)?(.*)$/);
+      if (latexItemMatch && s === le) {
         e.preventDefault();
-        if (!m[4].trim()) {
-          edit(val => ({ text: val.slice(0, ls) + m[1] + val.slice(le), start: ls + m[1].length, end: ls + m[1].length }));
+        if (!latexItemMatch[3].trim()) {
+          edit(val => ({ text: val.slice(0, ls) + latexItemMatch[1] + val.slice(le), start: ls + latexItemMatch[1].length, end: ls + latexItemMatch[1].length }));
         } else {
-          const next = /\d/.test(m[2]) ? `${parseInt(m[2], 10) + 1}.` : m[2];
-          const task = m[3] ? '[ ] ' : '';
-          const ins = `\n${m[1]}${next} ${task}`;
+          const ins = `\n${latexItemMatch[1]}\\item ${latexItemMatch[2] || ''}`;
           edit(val => ({ text: val.slice(0, s) + ins + val.slice(s), start: s + ins.length, end: s + ins.length }));
         }
       }
@@ -343,8 +386,13 @@ function DayEditorBlock({
   useIsoLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+    const savedTop = scroller ? scroller.scrollTop : null;
     el.style.height = 'auto';
     el.style.height = `${Math.max(el.scrollHeight, isToday ? 140 : 64)}px`;
+    if (scroller && savedTop !== null && scroller.scrollTop !== savedTop) {
+      scroller.scrollTop = savedTop;
+    }
   }, [content, isToday]);
 
   useEffect(() => {
@@ -383,7 +431,15 @@ function DayEditorBlock({
         >
           {date}
         </span>
-        {onCopyDate && (
+        {onCopyDate && onExportDatePdf ? (
+          <CopyExportDropdown
+            compact
+            title={`${date}`}
+            getContent={() => contentRef.current}
+            isLight={isLight}
+            onOpenPdfExport={(txt) => onExportDatePdf(date, txt)}
+          />
+        ) : onCopyDate ? (
           <button
             type="button"
             onClick={() => onCopyDate(date, contentRef.current)}
@@ -400,7 +456,7 @@ function DayEditorBlock({
           >
             {copiedDateKey === date ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
           </button>
-        )}
+        ) : null}
       </div>
 
       <textarea
@@ -578,11 +634,14 @@ function NotepadModal({
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
-  const [readEngineMode, setReadEngineMode] = useState<ReadEngineMode>('auto');
   const [isVisualEdit, setIsVisualEdit] = useState(false);
   const [scrollMode, setScrollMode] = useState(false);
   const [showEditScrollHint, setShowEditScrollHint] = useState(false);
   const [mathPanel, setMathPanel] = useState(false);
+  const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
+  const [showLatexPanel, setShowLatexPanel] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedNote, setCopiedNote] = useState(false);
   const [copiedDateKey, setCopiedDateKey] = useState<string | null>(null);
@@ -664,10 +723,10 @@ function NotepadModal({
     }
     const hasAnyContent = Object.values(entries).some(v => typeof v === 'string' && v.trim().length > 0);
     setView(hasAnyContent ? 'read' : 'write');
-    setReadEngineMode('auto');
     setIsVisualEdit(false);
     setActiveDate(todayStr);
     setMathPanel(false);
+    setPendingWriteMath(null);
     hideEditScrollHint();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeNote?.id]);
@@ -769,7 +828,7 @@ function NotepadModal({
   const copyPrompt = async () => {
     const title = activeNote?.title || "Today's Study Notes";
     const ok = await copyText(
-      `Provide clean, structured study notes for "${title} using Markdown headings (##, ###), bullet points, tables where helpful, bold key terms, and LaTeX ($...$ for inline and $$...$$ for display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$) for all formulas and symbols.`
+      `Provide clean, pure LaTeX study notes (without Markdown syntax like #, **, or |---|) for "${title}" using \\section*{...}, \\subsection*{...}, \\begin{itemize} / \\begin{enumerate} with \\item, \\begin{tabular} tables, \\textbf{...} for key terms, \\begin{lstlisting} for code blocks, and LaTeX math ($...$ inline and $$...$$ display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$).`
     );
     if (ok) {
       setCopiedPrompt(true);
@@ -1158,7 +1217,7 @@ function NotepadModal({
 
   return (
     /* Transparent pointer-events-none outer wrapper so background buttons remain clickable, no backdrop blur */
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 pointer-events-none animate-in fade-in duration-200">
+    <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${isFullscreen ? 'p-0' : 'p-2 sm:p-4'} pointer-events-none animate-in fade-in duration-200`}>
       <style>{`
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -1170,9 +1229,13 @@ function NotepadModal({
 
       <div
         ref={modalCardRef}
-        className={`pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] flex flex-col md:flex-row rounded-2xl md:rounded-3xl ${
+        className={`pointer-events-auto relative flex flex-col md:flex-row ${
+          isFullscreen
+            ? 'w-screen h-screen max-w-none md:h-screen rounded-none md:rounded-none border-0'
+            : 'w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl border'
+        } ${
           isLight ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-700/90'
-        } border shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden animate-in zoom-in-95 fade-in duration-200`}
+        } shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden animate-in zoom-in-95 fade-in duration-200`}
       >
         {/* Desktop Left Sidebar (Collapsible chatbot-style side panel) */}
         <div
@@ -1319,6 +1382,19 @@ function NotepadModal({
                 </button>
 
                 <button
+                  type="button"
+                  onClick={() => setIsFullscreen(f => !f)}
+                  title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+                  className={`p-1.5 rounded-lg transition-colors ${
+                    isFullscreen
+                      ? isLight ? 'bg-blue-50 text-blue-600' : 'bg-blue-500/20 text-blue-300'
+                      : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
+
+                <button
                   onClick={() => {
                     flushAllEditors();
                     if (typeof window !== 'undefined' && activeNote?.id) {
@@ -1345,7 +1421,7 @@ function NotepadModal({
                 isLight ? 'bg-slate-50/90 border-slate-200' : 'bg-slate-900/80 border-slate-800'
               }`}
             >
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <div
                   className={`flex items-center p-0.5 rounded-lg border shadow-inner ${
                     isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'
@@ -1391,73 +1467,34 @@ function NotepadModal({
                 </div>
 
                 {view === 'read' && (
-                  <>
-                    <div
-                      title="Auto uses True WASM LaTeX for full LaTeX documents and Rich View for Markdown/equations"
-                      className={`flex items-center p-0.5 rounded-lg border text-[10px] font-bold ${
-                        isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'
-                      }`}
-                    >
-                      {(['auto', 'rich', 'true-latex'] as ReadEngineMode[]).map((mode) => {
-                        const active = readEngineMode === mode;
-                        const label = mode === 'auto' ? 'Auto' : mode === 'rich' ? 'Rich' : 'True LaTeX';
-                        return (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => {
-                              if (mode === 'true-latex' && isVisualEdit) {
-                                flushAllEditors();
-                                setIsVisualEdit(false);
-                                hideEditScrollHint();
-                              }
-                              setReadEngineMode(mode);
-                            }}
-                            className={`px-2 py-1 rounded-md transition-all ${
-                              active
-                                ? mode === 'true-latex'
-                                  ? isLight
-                                    ? 'bg-white shadow-sm text-indigo-600'
-                                    : 'bg-slate-800 text-indigo-300 shadow-sm'
-                                  : isLight
-                                  ? 'bg-white shadow-sm text-emerald-600'
-                                  : 'bg-slate-800 text-emerald-400 shadow-sm'
-                                : isLight
-                                ? 'text-slate-500 hover:text-slate-700'
-                                : 'text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {readEngineMode !== 'true-latex' && (
-                      <button
-                        onClick={() => {
-                          if (isVisualEdit) {
-                            flushAllEditors();
-                            setIsVisualEdit(false);
-                            hideEditScrollHint();
-                          } else {
-                            setIsVisualEdit(true);
-                            triggerEditScrollHint();
-                          }
-                        }}
-                        title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
-                          isVisualEdit
-                            ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                            : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-                        }`}
-                      >
-                        <PenLine className="w-3 h-3" />
-                        <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
-                      </button>
-                    )}
-                  </>
+                  <button
+                    onClick={() => {
+                      if (isVisualEdit) {
+                        flushAllEditors();
+                        setIsVisualEdit(false);
+                        hideEditScrollHint();
+                      } else {
+                        setIsVisualEdit(true);
+                        triggerEditScrollHint();
+                      }
+                    }}
+                    title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
+                      isVisualEdit
+                        ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                        : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <PenLine className="w-3 h-3" />
+                    <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
+                  </button>
                 )}
+
+                <LatexEngineToolbarButton
+                  isOpen={showLatexPanel}
+                  onToggle={() => setShowLatexPanel((s) => !s)}
+                  isLight={isLight}
+                />
 
                 <button
                   onClick={() => setScrollMode(s => !s)}
@@ -1474,26 +1511,31 @@ function NotepadModal({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  onClick={copyWholeNote}
-                  title="Copy active day's raw Markdown / LaTeX note"
-                  className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 ${
-                    copiedNote
-                      ? isLight
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                      : isLight
-                      ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
-                      : 'bg-slate-800/60 hover:bg-slate-800 border-slate-700 text-slate-300'
-                  }`}
-                >
-                  {copiedNote ? <CheckCircle2 className="w-3 h-3" /> : <ClipboardCopy className="w-3 h-3" />}
-                  <span className="hidden sm:inline">{copiedNote ? 'Copied' : 'Copy note'}</span>
-                </button>
+                <CopyExportDropdown
+                  title={`${activeNote.title || 'notes'}-${activeDate}`}
+                  getContent={() => {
+                    const liveHandle = editorHandlesRef.current.get(activeDate);
+                    const activeRaw = liveHandle
+                      ? liveHandle.getContent()
+                      : normalizeEntryText(entries[activeDate] || entries[todayStr] || '');
+                    if (activeRaw.trim()) return activeRaw;
+                    return existingDates
+                      .map(d => {
+                        const h = editorHandlesRef.current.get(d);
+                        const txt = h ? h.getContent() : normalizeEntryText(entries[d] || '');
+                        return txt.trim() ? `\\section*{${d}}\n\n${txt.trim()}` : '';
+                      })
+                      .filter(Boolean)
+                      .join('\n\n\\hrule\n\n');
+                  }}
+                  isLight={isLight}
+                  label="Copy / Export"
+                  onOpenPdfExport={(txt, t) => setExportTarget({ title: t, content: txt })}
+                />
 
                 <button
                   onClick={copyPrompt}
-                  title="Copy AI prompt to generate formatted Markdown/LaTeX notes"
+                  title="Copy AI prompt to generate pure LaTeX notes"
                   className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 shrink-0 ${
                     copiedPrompt
                       ? isLight
@@ -1519,8 +1561,22 @@ function NotepadModal({
             </div>
           )}
 
+          {showLatexPanel && (
+            <LatexEngineDrawer
+              isLight={isLight}
+              onClose={() => setShowLatexPanel(false)}
+              canCompileActiveNote={view === 'write'}
+              onCompileActiveNote={() => {
+                flushAllEditors();
+                setIsVisualEdit(false);
+                setView('read');
+                setShowLatexPanel(false);
+              }}
+            />
+          )}
+
           {/* Persistent background download bar (remains visible across note switches & modal reopens) */}
-          {latexDownload.active && (
+          {latexDownload.active && !showLatexPanel && (
             <div className={`px-3 sm:px-5 py-1.5 border-b flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold shrink-0 ${
               isLight ? 'bg-blue-50/90 border-blue-200 text-blue-800' : 'bg-blue-950/35 border-blue-500/30 text-blue-200'
             }`}>
@@ -1544,6 +1600,23 @@ function NotepadModal({
           {/* DAY-BY-DAY EDITOR / READER BODY */}
           {activeNote && (
             <div className={`notes-scope flex-1 flex flex-col relative min-h-0 overflow-hidden ${view === 'read' && !isLight ? 'bg-[#0b1120]' : ''}`}>
+              {/* Top-middle Exit Full Screen button right below the header */}
+              {isFullscreen && (
+                <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-40">
+                  <button
+                    type="button"
+                    onClick={() => setIsFullscreen(false)}
+                    className={`pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold shadow-lg backdrop-blur-md transition-all active:scale-95 ${
+                      isLight
+                        ? 'bg-white/95 border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : 'bg-slate-900/95 border-slate-700 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Exit Full Screen</span>
+                  </button>
+                </div>
+              )}
               {/* 4-second non-blocking subtext hint when Edit Mode is enabled */}
               {showEditScrollHint && (view === 'write' || isVisualEdit) && (
                 <div className="pointer-events-none absolute top-2 left-3 sm:left-6 z-20 max-w-[calc(100%-1.5rem)] animate-in fade-in duration-150">
@@ -1578,6 +1651,7 @@ function NotepadModal({
                       scrollMode={scrollMode}
                       copiedDateKey={copiedDateKey}
                       onCopyDate={handleCopyDateContent}
+                      onExportDatePdf={(d, txt) => setExportTarget({ title: `${activeNote.title || 'notes'}-${d}`, content: txt })}
                       onChange={val => updateNoteEntry(activeNote.id, date, val)}
                       onFocusDate={setActiveDate}
                       onHistoryStateChange={() => forceToolbarUpdate(n => n + 1)}
@@ -1609,22 +1683,13 @@ function NotepadModal({
                             >
                               {date}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyDateContent(date, dayText)}
-                              title={`Copy notes for ${date}`}
-                              className={`p-1 rounded-full border transition-all active:scale-90 ${
-                                copiedDateKey === date
-                                  ? isLight
-                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
-                                    : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                                  : isLight
-                                  ? 'bg-white/80 hover:bg-slate-100 border-slate-200 text-slate-400 hover:text-slate-700'
-                                  : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700/80 text-slate-400 hover:text-white'
-                              }`}
-                            >
-                              {copiedDateKey === date ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            </button>
+                            <CopyExportDropdown
+                              compact
+                              title={`${activeNote.title || 'notes'}-${date}`}
+                              content={dayText}
+                              isLight={isLight}
+                              onOpenPdfExport={(txt, t) => setExportTarget({ title: t, content: txt })}
+                            />
                           </div>
 
                           {isVisualEdit ? (
@@ -1646,18 +1711,7 @@ function NotepadModal({
                             />
                           ) : dayText.trim() ? (
                             <div className={isLight ? 'text-slate-800' : 'text-slate-200'}>
-                              {readEngineMode === 'true-latex' ||
-                              (readEngineMode === 'auto' && detectNoteFormat(dayText) === 'latex-doc') ? (
-                                <TrueLatexDocumentViewer
-                                  content={dayText}
-                                  title={`${activeNote.title || 'notes'}-${date}`}
-                                  isLight={isLight}
-                                  katexReady={katexReady}
-                                  onSwitchToRich={() => setReadEngineMode('rich')}
-                                />
-                              ) : (
-                                <FormattedNoteReader content={dayText} isLight={isLight} katexReady={katexReady} />
-                              )}
+                              <FormattedNoteReader content={dayText} isLight={isLight} katexReady={katexReady} />
                             </div>
                           ) : (
                             <button
@@ -1685,6 +1739,19 @@ function NotepadModal({
               {/* FLOATING BOTTOM TOOL PILL (Write Mode & Visual Edit Mode) */}
               {(view === 'write' || (view === 'read' && isVisualEdit)) && (
                 <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-[96%] flex flex-col items-center gap-1.5">
+                  {pendingWriteMath && view === 'write' && (
+                    <MathQuickPromptPopover
+                      snippet={pendingWriteMath}
+                      isLight={isLight}
+                      katexReady={katexReady}
+                      onCancel={() => setPendingWriteMath(null)}
+                      onInsert={(expr, isDisplay) => {
+                        const wrapped = isDisplay ? `\n$$\n${expr}\n$$\n` : `$${expr}$`;
+                        getActiveHandle()?.insertSnippet(wrapped, isDisplay);
+                        setPendingWriteMath(null);
+                      }}
+                    />
+                  )}
                   {mathPanel && (
                     <div
                       className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1 px-2 py-2 rounded-2xl border shadow-xl backdrop-blur-xl max-w-full ${
@@ -1697,7 +1764,13 @@ function NotepadModal({
                           type="button"
                           title={s.title}
                           onMouseDown={e => e.preventDefault()}
-                          onClick={() => getActiveHandle()?.insertSnippet(s.t, s.t.startsWith('\n'))}
+                          onClick={() => {
+                            if (view === 'write' && s.t.includes('‹')) {
+                              setPendingWriteMath(s);
+                            } else {
+                              getActiveHandle()?.insertSnippet(s.t, s.t.startsWith('\n'));
+                            }
+                          }}
                           className={`min-w-[1.9rem] px-2 py-1 rounded-lg text-[11px] font-bold font-mono transition-colors ${
                             isLight ? 'hover:bg-indigo-50 text-indigo-700' : 'hover:bg-indigo-500/20 text-indigo-300'
                           }`}
@@ -1736,19 +1809,19 @@ function NotepadModal({
 
                     {divider}
 
-                    {tb('Bold (Ctrl+B)', () => getActiveHandle()?.wrapSelection('**'), <Bold className="w-3.5 h-3.5" />)}
-                    {tb('Italic (Ctrl+I)', () => getActiveHandle()?.wrapSelection('*'), <Italic className="w-3.5 h-3.5" />)}
-                    {tb('Strikethrough', () => getActiveHandle()?.wrapSelection('~~'), <Strikethrough className="w-3.5 h-3.5" />)}
-                    {tb('Inline code', () => getActiveHandle()?.wrapSelection('`', '`', 'code'), <Code className="w-3.5 h-3.5" />)}
-                    {tb('Heading (cycles ## → ### → none)', () => getActiveHandle()?.applyHeading(), <Heading2 className="w-3.5 h-3.5" />)}
+                    {tb('Bold (Ctrl+B)', () => getActiveHandle()?.wrapSelection('\\textbf{', '}', 'bold'), <Bold className="w-3.5 h-3.5" />)}
+                    {tb('Italic (Ctrl+I)', () => getActiveHandle()?.wrapSelection('\\textit{', '}', 'italic'), <Italic className="w-3.5 h-3.5" />)}
+                    {tb('Strikethrough', () => getActiveHandle()?.wrapSelection('\\sout{', '}', 'text'), <Strikethrough className="w-3.5 h-3.5" />)}
+                    {tb('Inline code', () => getActiveHandle()?.wrapSelection('\\texttt{', '}', 'code'), <Code className="w-3.5 h-3.5" />)}
+                    {tb('Heading (cycles section → subsection → plain)', () => getActiveHandle()?.applyHeading(), <Heading2 className="w-3.5 h-3.5" />)}
 
                     {divider}
 
                     <button
                       type="button"
                       onMouseDown={e => e.preventDefault()}
-                      onClick={() => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '- ')}
-                      title="Bullet list"
+                      onClick={() => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\begin{itemize}')}
+                      title="Bullet list (itemize)"
                       className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold transition-colors ${
                         isLight ? 'hover:bg-blue-50 text-blue-600' : 'hover:bg-blue-500/20 text-blue-400'
                       }`}
@@ -1757,16 +1830,16 @@ function NotepadModal({
                       <span className="hidden sm:inline">List</span>
                     </button>
                     {tb(
-                      'Numbered list',
-                      () => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, n => `${n}. `),
+                      'Numbered list (enumerate)',
+                      () => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\begin{enumerate}'),
                       <ListOrdered className="w-3.5 h-3.5" />
                     )}
                     {tb(
-                      'Task list',
-                      () => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '- [ ] '),
+                      'Checklist (itemize)',
+                      () => getActiveHandle()?.toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\item [$\\square$] '),
                       <ListChecks className="w-3.5 h-3.5" />
                     )}
-                    {tb('Quote', () => getActiveHandle()?.toggleLinePrefix(/^\s*>\s?/, () => '> '), <Quote className="w-3.5 h-3.5" />)}
+                    {tb('Quote', () => getActiveHandle()?.toggleLinePrefix(/^\s*>\s?/, () => '\\begin{quote}'), <Quote className="w-3.5 h-3.5" />)}
                     {tb('Indent (Tab)', () => getActiveHandle()?.indentLines(1), <Indent className="w-3.5 h-3.5" />)}
                     {tb('Outdent (Shift+Tab)', () => getActiveHandle()?.indentLines(-1), <Outdent className="w-3.5 h-3.5" />)}
 
@@ -1775,7 +1848,7 @@ function NotepadModal({
                     {tb('Link (Ctrl+K)', () => getActiveHandle()?.insertLink(), <Link2 className="w-3.5 h-3.5" />)}
                     {tb('Table', () => getActiveHandle()?.insertSnippet(TABLE_SNIPPET, true), <Table2 className="w-3.5 h-3.5" />)}
                     {tb('Code block', () => getActiveHandle()?.insertCodeBlock(), <Code2 className="w-3.5 h-3.5" />)}
-                    {tb('Divider', () => getActiveHandle()?.insertSnippet('\n\n---\n\n', true), <Minus className="w-3.5 h-3.5" />)}
+                    {tb('Divider', () => getActiveHandle()?.insertSnippet('\n\n\\hrule\n\n', true), <Minus className="w-3.5 h-3.5" />)}
 
                     {divider}
 
@@ -1830,6 +1903,14 @@ function NotepadModal({
         confirmText={confirmModal.confirmText}
         cancelText={confirmModal.cancelText}
         hideCancel={confirmModal.hideCancel}
+      />
+
+      <NoteExportModal
+        isOpen={Boolean(exportTarget)}
+        onClose={() => setExportTarget(null)}
+        title={exportTarget?.title || ''}
+        content={exportTarget?.content || ''}
+        isLight={isLight}
       />
     </div>
   );

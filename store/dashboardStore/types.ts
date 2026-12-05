@@ -337,6 +337,7 @@ export interface DashboardState {
 
   isPanicHidden: boolean;
   togglePanicHide: () => void;
+  unlockDashboardModes: () => void;
   panicShortcutKey: string;
   setPanicShortcutKey: (key: string) => void;
   focusShortcutKey: string;

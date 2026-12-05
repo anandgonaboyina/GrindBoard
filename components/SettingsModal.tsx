@@ -157,6 +157,8 @@ export default function SettingsModal() {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (modalCardRef.current && modalCardRef.current.contains(target)) return;
+      // Do not close Settings when interacting with any portaled modal (e.g. ConnectTab / ProfileTab / WallpaperTutorialModal)
+      if (target.closest('[data-confirmation-modal="true"]') || target.closest('[data-portal-modal="true"]')) return;
       if (target.closest('[data-tour="settings-btn"]') || target.closest('[data-settings-toggle]')) return;
 
       setIsMobileDrawerOpen(false);

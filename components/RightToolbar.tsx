@@ -5,6 +5,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { Map, ListTodo, BarChart2, StickyNote, Settings, Clock, Timer as TimerIcon, Calendar, EyeOff, Image as ImageIcon, Lock, Eye } from 'lucide-react';
 import Tooltip from './Tooltip';
 import ConfirmationModal from './ConfirmationModal';
+import { performSignOut } from '@/lib/authLogout';
 
 export default function RightToolbar() {
   const isHidden = useDashboardStore((state) => state.isHidden);
@@ -66,12 +67,17 @@ export default function RightToolbar() {
   };
 
   const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
+  const [isForgotConfirmOpen, setIsForgotConfirmOpen] = useState(false);
   const [unlockLoading, setUnlockLoading] = useState(false);
   const [unlockError, setUnlockError] = useState('');
 
   const handleUnlockSubmit = async (pass?: string) => {
     if (!pass) return;
-    const username = localStorage.getItem('dashboard_username');
+    const username = localStorage.getItem('dashboard_username')?.trim();
+    if (!username) {
+      setUnlockError('Session missing. Please sign in again.');
+      return;
+    }
     setUnlockLoading(true);
     setUnlockError('');
     try {
@@ -81,45 +87,24 @@ export default function RightToolbar() {
         body: JSON.stringify({ username, password: pass })
       });
       if (res.ok) {
-        useDashboardStore.getState().togglePanicHide();
-        useDashboardStore.getState().toggleHide();
+        useDashboardStore.getState().unlockDashboardModes();
+        setUnlockError('');
         setIsUnlockModalOpen(false);
-
       } else {
         setUnlockError("Incorrect password!");
         // Keep modal open so they can try again
       }
-    } catch(err) {
+    } catch {
       setUnlockError("Error verifying password");
     } finally {
       setUnlockLoading(false);
     }
   };
 
-  const handleForgotPasswordLogout = () => {
-    if (window.confirm("You will be signed out to reset your password. Continue?")) {
-      Object.keys(localStorage).forEach(key => {
-        if (
-          key.startsWith('dashboard') || 
-          key.startsWith('tasks') || 
-          key.startsWith('notes') || 
-          key.startsWith('timetable') || 
-          key.startsWith('settings')
-        ) {
-          localStorage.removeItem(key);
-        }
-      });
-      localStorage.removeItem('stopwatch_paused_secs');
-      localStorage.removeItem('stopwatch_last_active');
-      localStorage.removeItem('demo_session_start');
-      fetch('/api/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: null })
-      }).catch(console.error);
-      
-      window.location.href = '/';
-    }
+  const handleForgotPasswordLogout = async () => {
+    setIsForgotConfirmOpen(false);
+    setIsUnlockModalOpen(false);
+    await performSignOut('/');
   };
 
   return (
@@ -135,9 +120,11 @@ export default function RightToolbar() {
               <button
                 onClick={() => {
                   const username = localStorage.getItem('dashboard_username');
-                  if (username?.toLowerCase() === process.env.DEMO_USERNAME) {
-                    useDashboardStore.getState().togglePanicHide();
+                  const demoEnv = (process.env.NEXT_PUBLIC_DEMO_USERNAME || process.env.DEMO_USERNAME || '').toLowerCase();
+                  if (demoEnv && username?.toLowerCase() === demoEnv) {
+                    useDashboardStore.getState().unlockDashboardModes();
                   } else {
+                    setUnlockError('');
                     setIsUnlockModalOpen(true);
                   }
                 }}
@@ -149,7 +136,10 @@ export default function RightToolbar() {
             
             <ConfirmationModal
               isOpen={isUnlockModalOpen}
-              onClose={() => setIsUnlockModalOpen(false)}
+              onClose={() => {
+                setUnlockError('');
+                setIsUnlockModalOpen(false);
+              }}
               onConfirm={handleUnlockSubmit}
               title="Unlock Dashboard"
               message="Enter your password to unlock the dashboard."
@@ -165,13 +155,23 @@ export default function RightToolbar() {
                   {unlockError && <span className="text-red-400 text-xs">{unlockError}</span>}
                   <button 
                     type="button" 
-                    onClick={handleForgotPasswordLogout} 
+                    onClick={() => setIsForgotConfirmOpen(true)} 
                     className="text-[10px] text-blue-400 hover:text-blue-300 underline ml-auto"
                   >
                     Forgot Password?
                   </button>
                 </div>
               }
+            />
+
+            <ConfirmationModal
+              isOpen={isForgotConfirmOpen}
+              onClose={() => setIsForgotConfirmOpen(false)}
+              onConfirm={handleForgotPasswordLogout}
+              title="Reset Password"
+              message="You will be signed out to reset your password. Continue?"
+              confirmText="Sign Out & Reset"
+              isDestructive={true}
             />
           </>
         ) : (

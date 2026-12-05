@@ -290,7 +290,7 @@ export const performSave = async () => {
         'isStatsOpen', 'isMobileCountdownsVisible', 'isCalendarBusy', 'expandedLeaderboardUserId',
         'pendingValue', 'saveTimeout', 'activeNoteId', 'activeCountdownIndex',
         'settingsActiveTab', 'connectInitialTab', 
-        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isQuotePopupOpen'
+        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isQuotePopupOpen', 'isHidden', 'isPanicHidden'
       ];
 
       Object.keys(newState).forEach(key => {
@@ -617,6 +617,8 @@ export const fileStorage = createJSONStorage(() => ({
             const cloudState = json.data.state;
             const mergedState = {
               ...cloudState,
+              isHidden: false,
+              isPanicHidden: false,
               isSettingsOpen: false, settingsActiveTab: 'preferences', connectInitialTab: undefined,
               history: { ...(cloudState.history || {}) },
               dailyTimes: mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {}),

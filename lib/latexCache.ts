@@ -148,10 +148,12 @@ export async function clearCompiledPdfCache(): Promise<void> {
 export async function getLatexOfflineStatus(): Promise<{
   wasmAssetsCount: number;
   wasmReady: boolean;
+  fullPackReady: boolean;
   cachedPdfsCount: number;
 }> {
   let wasmAssetsCount = 0;
   let wasmReady = false;
+  let fullPackReady = false;
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
       const cache = await caches.open(LATEX_WASM_CACHE_NAME);
@@ -161,7 +163,11 @@ export async function getLatexOfflineStatus(): Promise<{
       const hasWasm = urls.some((u) => /busytex\.wasm/i.test(u));
       const hasWorker = urls.some((u) => /busytex_worker\.js/i.test(u));
       const hasPipeline = urls.some((u) => /busytex_pipeline\.js/i.test(u));
-      wasmReady = hasWasm && hasWorker && hasPipeline;
+      const hasBasicData = urls.some((u) => /texlive-basic\.data/i.test(u));
+      const hasRecData = urls.some((u) => /texlive-recommended\.data/i.test(u));
+      const hasExtraData = urls.some((u) => /texlive-extra\.data/i.test(u));
+      wasmReady = hasWasm && hasWorker && hasPipeline && (hasBasicData || hasRecData || hasExtraData);
+      fullPackReady = hasWasm && hasWorker && hasPipeline && hasExtraData;
     } catch {
       /* ignore */
     }
@@ -182,7 +188,7 @@ export async function getLatexOfflineStatus(): Promise<{
     }
   }
 
-  return { wasmAssetsCount, wasmReady, cachedPdfsCount };
+  return { wasmAssetsCount, wasmReady, fullPackReady, cachedPdfsCount };
 }
 
 export async function clearAllOfflineWasmAssets(): Promise<void> {

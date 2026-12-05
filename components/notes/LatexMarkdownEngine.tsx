@@ -2,8 +2,10 @@
 
 import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import {
-  CheckCircle2, Copy, ClipboardCopy, Plus, Minus, Trash2
+  CheckCircle2, Copy, ClipboardCopy, Plus, Minus, Trash2, Sparkles, Loader2, Code2
 } from 'lucide-react';
+import { compileLatexDocument } from '@/lib/latexWasmEngine';
+import { getLatexOfflineStatus } from '@/lib/latexCache';
 
 /* ============================================================================
  * Utilities & Legacy HTML Normalizer
@@ -45,7 +47,7 @@ export function safeHref(url: string): string {
   return u;
 }
 
-// Safely converts legacy contentEditable HTML notes to clean Markdown while leaving raw Markdown/LaTeX untouched
+// Safely converts legacy contentEditable HTML notes to clean LaTeX while leaving raw LaTeX untouched
 export function normalizeEntryText(raw: string): string {
   if (!raw) return '';
   const hasLegacyHtml = /<(?:br\s*\/?|\/(?:div|p|b|strong|i|em|u|li|ul|ol|h1|h2|h3|span|font))>/i.test(raw);
@@ -58,15 +60,19 @@ export function normalizeEntryText(raw: string): string {
     .replace(/<\/div>/gi, '')
     .replace(/<p[^>]*>/gi, '')
     .replace(/<\/p>/gi, '\n\n')
-    .replace(/<h1[^>]*>(.*?)<\/h1>/gi, '# $1\n')
-    .replace(/<h2[^>]*>(.*?)<\/h2>/gi, '## $1\n')
-    .replace(/<h3[^>]*>(.*?)<\/h3>/gi, '### $1\n')
-    .replace(/<(?:b|strong)[^>]*>(.*?)<\/(?:b|strong)>/gi, '**$1**')
-    .replace(/<(?:i|em)[^>]*>(.*?)<\/(?:i|em)>/gi, '*$1*')
+    .replace(/<h1[^>]*>(.*?)<\/h1>/gi, '\\section*{$1}\n')
+    .replace(/<h2[^>]*>(.*?)<\/h2>/gi, '\\subsection*{$1}\n')
+    .replace(/<h3[^>]*>(.*?)<\/h3>/gi, '\\subsubsection*{$1}\n')
+    .replace(/<(?:b|strong)[^>]*>(.*?)<\/(?:b|strong)>/gi, '\\textbf{$1}')
+    .replace(/<(?:i|em)[^>]*>(.*?)<\/(?:i|em)>/gi, '\\textit{$1}')
     .replace(/<u[^>]*>(.*?)<\/u>/gi, '\\underline{$1}')
-    .replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n')
-    .replace(/<\/?(?:ul|ol|span|font)[^>]*>/gi, '')
-    .replace(/<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi, '[$2]($1)')
+    .replace(/<li[^>]*>(.*?)<\/li>/gi, '  \\item $1\n')
+    .replace(/<ul[^>]*>/gi, '\\begin{itemize}\n')
+    .replace(/<\/ul>/gi, '\\end{itemize}\n')
+    .replace(/<ol[^>]*>/gi, '\\begin{enumerate}\n')
+    .replace(/<\/ol>/gi, '\\end{enumerate}\n')
+    .replace(/<\/?(?:span|font)[^>]*>/gi, '')
+    .replace(/<a[^>]+href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi, '\\href{$1}{$2}')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -290,7 +296,8 @@ const SUBSUP = String.raw`(?:[_^](?:${BR}|\\[a-zA-Z]+|[A-Za-z0-9]))`;
 const TEXT_ONLY_CMDS =
   'textbf|textit|emph|texttt|underline|ul|sout|st|hl|href|url|textsc|textsf|textrm|textsl|mbox|fbox|textcolor|colorbox|footnote|cite|ref|eqref|pageref|textsuperscript|textsubscript|' +
   'part|chapter|section|subsection|subsubsection|paragraph|subparagraph|item|begin|end|label|caption|newline|today|textbackslash|textasciitilde|textasciicircum|textquotedblleft|textquotedblright|textbullet|checkmark|ldots|dots|par|' +
-  'noindent|maketitle|centering|vspace|hspace|smallskip|medskip|bigskip|hrule|hrulefill|newpage|clearpage|pagebreak|tableofcontents|includegraphics|title|author|date|usepackage|documentclass|newcommand|renewcommand|DeclareMathOperator|geometry|hypersetup|pagestyle|thispagestyle|definecolor|newtheorem|theoremstyle|setlength|linespread|numberwithin|hline|toprule|midrule|bottomrule|cmidrule|multirow|multicolumn|cline';
+  'noindent|maketitle|centering|vspace|hspace|smallskip|medskip|bigskip|hrule|hrulefill|newpage|clearpage|pagebreak|tableofcontents|includegraphics|title|author|date|usepackage|documentclass|newcommand|renewcommand|DeclareMathOperator|geometry|hypersetup|pagestyle|thispagestyle|definecolor|newtheorem|theoremstyle|setlength|linespread|numberwithin|hline|toprule|midrule|bottomrule|cmidrule|multirow|multicolumn|cline|' +
+  'node|nodepart|draw|fill|path|coordinate|foreach|matrix|pgflinewidth|Stealth|tikzstyle|usetikzlibrary|LARGE|Large|large|small|normalsize|footnotesize|scriptsize|tiny|huge|Huge|ttfamily|bfseries|itshape|sffamily|rmfamily|mdseries|color|hfill|vfill';
 const TOKEN_A = String.raw`(?<![\w\\/.:@#~%])(?:[A-Za-z]|\d+(?:\.\d+)?)(?:${SUBSUP})+`;
 const TOKEN_B = String.raw`\\(?!(?:${TEXT_ONLY_CMDS})(?![a-zA-Z]))[a-zA-Z]+(?:${BR})*(?:${SUBSUP})*`;
 const START = String.raw`(?:${TOKEN_A}|${TOKEN_B})`;
@@ -304,7 +311,7 @@ const MATH_FUNCS = new Set(['sin', 'cos', 'tan', 'log', 'exp', 'max', 'min', 'li
 function isBareMathLine(line: string): boolean {
   const t = line.trim();
   if (!t || t.length > 400) return false;
-  if (/^(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|\||\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph|item|begin|end|textbf|textit|emph|texttt|textcolor|colorbox|footnote|caption|label|title|author|date|href|url))/.test(t)) return false;
+  if (/^(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|\||\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph|item|begin|end|textbf|textit|emph|texttt|textcolor|colorbox|footnote|caption|label|title|author|date|href|url|node|draw|fill|path|coordinate|foreach|tikzstyle|usetikzlibrary|LARGE|Large|large|small|normalsize|footnotesize|scriptsize|tiny|huge|Huge))/.test(t)) return false;
   if (/\$|\\\(|\\\[|\*\*|`|https?:\/\//.test(t)) return false;
   if (!/\\[a-zA-Z]+|[A-Za-z0-9][_^]/.test(t)) return false;
 
@@ -553,9 +560,223 @@ const PREAMBLE_SKIP_CMDS = [
   'bibliographystyle', 'bibliography', 'newcommand', 'renewcommand',
   'providecommand', 'DeclareMathOperator'
 ];
+function cleanTikzSource(block: string): string {
+  return block
+    .replace(/font=([^\]$,\n]*)\$([^$\n]+)\$/g, 'font=$1$2')
+    .replace(/(column\s+sep|row\s+sep|minimum\s+\w+|x|y|s\s+sep|l\s+sep)=\s*(-?)\$([^$\n]+)\$/g, '$1=$2$3')
+    .replace(/\$\$\s*(\\(?:matrix|foreach|node|draw|path|fill|coordinate)\b[\s\S]*?)\s*\$\$/g, '$1')
+    .replace(/\$(\\(?:node|draw|path|fill|coordinate|foreach|matrix|pgflinewidth|ttfamily|bfseries|scriptsize|small))\$/g, '$1')
+    .replace(/\$(\\i)\$/g, '$1')
+    .replace(/\\nodeparttwo\b/g, '\\nodepart{two}')
+    .replace(/\u2219/g, '$\\bullet$')
+    .replace(/\s\u2013\s/g, ' -- ')
+    .replace(/\u2013/g, '--')
+    .replace(/\u2014/g, '---');
+}
+
+function TikzDiagramBlock({
+  rawSource,
+  envName,
+  isLight,
+  forEditable = false,
+}: {
+  rawSource: string;
+  envName: string;
+  isLight: boolean;
+  forEditable?: boolean;
+}) {
+  const [imgUrl, setImgUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offlineAvailable, setOfflineAvailable] = useState<boolean | null>(null);
+
+  const compileDiagram = React.useCallback(async (forceRun = false) => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const cleaned = cleanTikzSource(rawSource.trim());
+      const doc = [
+        '\\documentclass[11pt]{article}',
+        '\\usepackage[margin=0.25in, paperwidth=24cm, paperheight=24cm]{geometry}',
+        '\\usepackage[utf8]{inputenc}',
+        '\\usepackage[T1]{fontenc}',
+        '\\usepackage{amsmath, amssymb, xcolor, tikz}',
+        ...(envName === 'forest' || /\\begin\{forest\}/.test(cleaned) ? ['\\usepackage{forest}'] : []),
+        '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix}',
+        '\\definecolor{primaryBlue}{HTML}{2563EB}',
+        '\\definecolor{accentTeal}{HTML}{0D9488}',
+        '\\definecolor{dangerRed}{HTML}{DC2626}',
+        '\\definecolor{warnAmber}{HTML}{D97706}',
+        '\\definecolor{bgLight}{HTML}{F8FAFC}',
+        '\\definecolor{bgc}{HTML}{F8FAFC}',
+        '\\pagestyle{empty}',
+        '\\begin{document}',
+        '\\noindent',
+        cleaned,
+        '\\end{document}',
+      ].join('\n');
+
+      const res = await compileLatexDocument(doc, {
+        engine: 'pdflatex',
+      });
+
+      if (!res.success || !res.pdf) {
+        setErrorMsg(res.offlineBlocked ? 'offline-blocked' : (res.error || 'Could not compile diagram'));
+        setLoading(false);
+        return;
+      }
+
+      const pdfjsLib = await import('pdfjs-dist');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/latex-worker/pdf.worker.min.mjs';
+      const loadingTask = pdfjsLib.getDocument({ data: res.pdf.slice() });
+      const pdfDoc = await loadingTask.promise;
+      const page = await pdfDoc.getPage(1);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+      // Auto-crop white margins around the drawn TikZ/Forest bounding box
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      let minX = canvas.width, minY = canvas.height, maxX = -1, maxY = -1;
+      for (let y = 0; y < canvas.height; y += 2) {
+        const rowOffset = y * canvas.width * 4;
+        for (let x = 0; x < canvas.width; x += 2) {
+          const i = rowOffset + x * 4;
+          if (d[i + 3] > 10 && (d[i] < 248 || d[i + 1] < 248 || d[i + 2] < 248)) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      let finalUrl: string;
+      if (maxX > minX && maxY > minY) {
+        const pad = 20;
+        const sx = Math.max(0, minX - pad);
+        const sy = Math.max(0, minY - pad);
+        const sw = Math.min(canvas.width - sx, maxX - minX + pad * 2);
+        const sh = Math.min(canvas.height - sy, maxY - minY + pad * 2);
+        const cropped = document.createElement('canvas');
+        cropped.width = sw;
+        cropped.height = sh;
+        const cctx = cropped.getContext('2d');
+        if (cctx) {
+          cctx.fillStyle = '#ffffff';
+          cctx.fillRect(0, 0, sw, sh);
+          cctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          finalUrl = cropped.toDataURL('image/png');
+        } else {
+          finalUrl = canvas.toDataURL('image/png');
+        }
+      } else {
+        finalUrl = canvas.toDataURL('image/png');
+      }
+
+      setImgUrl(finalUrl);
+      await (pdfDoc as { destroy?: () => Promise<void> }).destroy?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Diagram render failed');
+    } finally {
+      setLoading(false);
+    }
+  }, [rawSource, envName]);
+
+  useEffect(() => {
+    if (forEditable) return;
+    let cancelled = false;
+    getLatexOfflineStatus().then((st) => {
+      if (cancelled) return;
+      const ready = st.fullPackReady || st.wasmReady;
+      setOfflineAvailable(ready);
+      if (ready) {
+        void compileDiagram(false);
+      }
+    }).catch(() => {
+      if (!cancelled) setOfflineAvailable(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [forEditable, compileDiagram]);
+
+  return (
+    <div
+      data-raw-latex={rawSource}
+      contentEditable={forEditable ? false : undefined}
+      className={`my-2.5 rounded-xl border overflow-hidden ${
+        isLight ? 'bg-slate-50 border-slate-200 text-slate-700' : 'bg-slate-900/70 border-slate-700 text-slate-300'
+      }`}
+    >
+      <div
+        data-ui-only="true"
+        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b text-xs ${
+          isLight ? 'bg-white/70 border-slate-200' : 'bg-slate-950/50 border-slate-800'
+        }`}
+      >
+        <span className="flex items-center gap-2 font-bold">
+          <span className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${isLight ? 'bg-indigo-100 text-indigo-700' : 'bg-indigo-500/20 text-indigo-300'}`}>
+            {envName}
+          </span>
+          <span>LaTeX Vector Diagram</span>
+        </span>
+
+        {!forEditable && (
+          <div className="flex items-center gap-2">
+            {loading && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-500">
+                <Loader2 className="w-3 h-3 animate-spin" /> Rendering diagram...
+              </span>
+            )}
+            {!loading && !imgUrl && offlineAvailable === false && (
+              <button
+                type="button"
+                onClick={() => void compileDiagram(true)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold transition-colors"
+              >
+                <Sparkles className="w-3 h-3" /> Render Diagram
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {imgUrl && !forEditable && (
+        <div data-ui-only="true" className="p-3 bg-white flex justify-center overflow-x-auto">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={imgUrl} alt={`${envName} diagram`} className="max-w-full h-auto" />
+        </div>
+      )}
+
+      {!forEditable && errorMsg && errorMsg !== 'offline-blocked' && !imgUrl && (
+        <div data-ui-only="true" className={`px-3 py-2 text-[11px] font-medium ${isLight ? 'text-amber-700 bg-amber-50/70' : 'text-amber-300 bg-amber-500/10'}`}>
+          Could not render diagram inline ({errorMsg}). Use <b>Export → PDF</b> for full compilation log.
+        </div>
+      )}
+
+      <details data-ui-only="true" className="px-3 py-2 text-xs">
+        <summary className="cursor-pointer font-semibold opacity-75 hover:opacity-100 inline-flex items-center gap-1.5 select-none">
+          <Code2 className="w-3.5 h-3.5" />
+          <span>{imgUrl ? 'View diagram TeX source' : forEditable ? 'Diagram preserved in Visual Edit (inspect source)' : 'Inspect TeX source'}</span>
+        </summary>
+        <pre className={`mt-2 p-2.5 rounded-lg text-[11px] font-mono overflow-x-auto ${isLight ? 'bg-slate-900 text-slate-100' : 'bg-black/50 text-slate-300'}`}>
+          {rawSource}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
 const BLOCK_LATEX_RE = new RegExp(
   `\\\\(maketitle|tableofcontents|newpage|clearpage|pagebreak|centering|noindent|smallskip|medskip|bigskip|hrulefill|hrule|part\\*?|chapter\\*?|section\\*?|subsection\\*?|subsubsection\\*?|paragraph\\*?|subparagraph\\*?|vspace\\*?|hspace\\*?|includegraphics|caption|${PREAMBLE_SKIP_CMDS.join('|')})(?![a-zA-Z])` +
-    '|\\\\begin\\{(itemize|enumerate|description|table\\*?|longtable|figure\\*?|tabular\\*?|tabularx|tabulary|tblr|' +
+    '|\\\\begin\\{(itemize|enumerate|description|table\\*?|longtable|figure\\*?|tabular\\*?|tabularx|tabulary|tblr|tikzpicture|forest|pgfpicture|[a-zA-Z]+box|' +
     MATH_ENV_SRC +
     '|' +
     THEOREM_ENVS.join('|') +
@@ -586,6 +807,7 @@ function unescapeLatexText(str: string): string {
     .replace(/``/g, '“')
     .replace(/''/g, '”')
     .replace(/\\(?:qquad|quad)/g, '  ')
+    .replace(/\\(?:Huge|huge|LARGE|Large|large|normalsize|small|footnotesize|scriptsize|tiny|hfill|vfill)(?![a-zA-Z])\s*/g, '')
     .replace(/\\([ ,;!])/g, ' ')
     .replace(/(^|[^~])~(?!~)/g, '$1 ');
 }
@@ -1397,11 +1619,39 @@ export function FormattedNoteReader({
         if (isBareMathLine(clean)) {
           pushDisplayMath(clean.trim().replace(/[.,;]+$/, ''));
         } else if (clean.trim()) {
-          blocks.push(
-            <div key={`${keyPrefix}-p-${blockIdx++}`} className="break-words">
-              {renderInline(clean.trim(), `${keyPrefix}-p-${blockIdx}`, macros)}
-            </div>
-          );
+          const lineSizeCls = /\\(?:Huge|huge|LARGE)\b/.test(clean)
+            ? 'text-lg sm:text-xl font-bold'
+            : /\\(?:Large|large)\b/.test(clean)
+            ? 'text-base sm:text-lg font-bold'
+            : /\\(?:small|footnotesize)\b/.test(clean)
+            ? 'text-xs sm:text-sm opacity-80'
+            : /\\(?:scriptsize|tiny)\b/.test(clean)
+            ? 'text-[11px] opacity-75'
+            : '';
+
+          if (/\\hfill(?![a-zA-Z])/.test(clean)) {
+            const parts = clean.split(/\\hfill(?![a-zA-Z])/);
+            blocks.push(
+              <div key={`${keyPrefix}-hfill-${blockIdx++}`} className={`flex flex-wrap items-baseline justify-between gap-2 break-words ${lineSizeCls}`}>
+                {parts.map((part, pIdx) => {
+                  const partSizeCls = pIdx > 0 && /\\normalsize(?![a-zA-Z])/.test(part)
+                    ? 'text-xs sm:text-sm font-medium opacity-75'
+                    : '';
+                  return (
+                    <span key={`${keyPrefix}-hf-${blockIdx}-${pIdx}`} className={partSizeCls}>
+                      {renderInline(part.trim(), `${keyPrefix}-hf-${blockIdx}-${pIdx}`, macros)}
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          } else {
+            blocks.push(
+              <div key={`${keyPrefix}-p-${blockIdx++}`} className={`break-words ${lineSizeCls}`}>
+                {renderInline(clean.trim(), `${keyPrefix}-p-${blockIdx}`, macros)}
+              </div>
+            );
+          }
         }
         i++;
       }
@@ -1630,7 +1880,7 @@ export function FormattedNoteReader({
             }
           }
           blocks.push(<CodeBlock key={k} code={codeBody.replace(/^\n/, '')} isLight={isLight} forEditable={forEditable} lang={codeLang} />);
-        } else if (THEOREM_ENVS.includes(baseEnv)) {
+        } else if (THEOREM_ENVS.includes(baseEnv) || /box$/i.test(baseEnv)) {
           const titleArg = readBracketArg(innerRaw, 0);
           let boxTitle = titleArg ? titleArg.value : '';
           if (baseEnv === 'tcolorbox' && boxTitle) {
@@ -1638,24 +1888,50 @@ export function FormattedNoteReader({
             boxTitle = tm ? (tm[1] || tm[2] || '').trim() : '';
           }
           const rest = titleArg ? innerRaw.slice(titleArg.nextIndex) : innerRaw;
-          const displayLabel = baseEnv === 'tcolorbox' ? boxTitle || 'Note' : baseEnv;
+          const prettyEnv = baseEnv === 'tcolorbox' ? boxTitle || 'Note' : baseEnv.replace(/box$/i, ' Box').replace(/^([a-z])/, c => c.toUpperCase());
+          const isDangerBox = /pitfall|warning|caution|error/i.test(baseEnv);
+          const isTealBox = /complex|summary|theorem/i.test(baseEnv);
+          const isNeutralBox = /proof|dryrun|trace/i.test(baseEnv);
           blocks.push(
             <div
               key={k}
+              data-latex-env={baseEnv}
+              data-latex-title={boxTitle || ''}
               className={`my-2.5 px-3.5 py-2.5 rounded-xl border-l-4 space-y-1.5 ${
-                baseEnv === 'proof'
+                isNeutralBox
                   ? isLight ? 'border-slate-400 bg-slate-50' : 'border-slate-500 bg-slate-900/50'
-                  : baseEnv === 'warning'
-                  ? isLight ? 'border-amber-500 bg-amber-50/70' : 'border-amber-500 bg-amber-500/10'
+                  : isDangerBox
+                  ? isLight ? 'border-rose-500 bg-rose-50/70' : 'border-rose-500 bg-rose-500/10'
+                  : isTealBox
+                  ? isLight ? 'border-teal-500 bg-teal-50/70' : 'border-teal-500 bg-teal-500/10'
                   : isLight ? 'border-indigo-500 bg-indigo-50/60' : 'border-indigo-500 bg-indigo-500/10'
               }`}
             >
-              <div className={`text-xs font-black uppercase tracking-wide ${isLight ? 'text-indigo-700' : 'text-indigo-300'}`}>
-                {displayLabel}
-                {baseEnv !== 'tcolorbox' && boxTitle ? ` (${boxTitle})` : ''}
+              <div
+                data-ui-only="true"
+                className={`text-xs font-black uppercase tracking-wide ${
+                  isDangerBox
+                    ? isLight ? 'text-rose-700' : 'text-rose-300'
+                    : isTealBox
+                    ? isLight ? 'text-teal-700' : 'text-teal-300'
+                    : isLight ? 'text-indigo-700' : 'text-indigo-300'
+                }`}
+              >
+                {prettyEnv}
+                {baseEnv !== 'tcolorbox' && boxTitle ? ` — ${boxTitle}` : ''}
               </div>
               {renderBlocks(rest.trim(), depth + 1, k, macros)}
             </div>
+          );
+        } else if (['tikzpicture', 'forest', 'pgfpicture'].includes(baseEnv)) {
+          blocks.push(
+            <TikzDiagramBlock
+              key={k}
+              rawSource={`\\begin{${env}}${innerRaw}\\end{${env}}`}
+              envName={baseEnv}
+              isLight={isLight}
+              forEditable={forEditable}
+            />
           );
         } else if (baseEnv === 'abstract' || baseEnv === 'quote' || baseEnv === 'quotation' || baseEnv === 'verse') {
           blocks.push(
@@ -1696,27 +1972,6 @@ export function FormattedNoteReader({
 /* ============================================================================
  * Compact Inline LaTeX / Markdown Preview (for Roadmap node cards)
  * ========================================================================== */
-
-export type ReadEngineMode = 'auto' | 'rich' | 'true-latex';
-
-/**
- * Detects whether a note requires the full client-side WASM TeX compiler
- * (\documentclass, custom TeX macros, tikz, forest, tcolorbox, listings, tabularx)
- * vs. fast Rich Markdown + KaTeX rendering.
- */
-export function detectNoteFormat(raw: string): 'latex-doc' | 'markdown' {
-  if (!raw || !raw.trim()) return 'markdown';
-  if (/\\documentclass\b|\\begin\{document\}|\\usepackage\b|\\tableofcontents\b/.test(raw)) {
-    return 'latex-doc';
-  }
-  if (/\\newtcolorbox\b|\\lstdefinestyle\b|\\definecolor\b|\\usetikzlibrary\b|\\newcommand\b|\\renewenvironment\b/.test(raw)) {
-    return 'latex-doc';
-  }
-  if (/\\begin\{(?:tikzpicture|forest|pgfpicture|tcolorbox|lstlisting|tabularx|longtable)\}/.test(raw)) {
-    return 'latex-doc';
-  }
-  return 'markdown';
-}
 
 export function InlineLatexPreview({
   text,
@@ -1856,25 +2111,25 @@ function serializeInlineNode(node: Node): string {
   switch (el.tagName) {
     case 'STRONG':
     case 'B':
-      return childrenText.trim() ? `**${childrenText}**` : '';
+      return childrenText.trim() ? `\\textbf{${childrenText}}` : '';
     case 'EM':
     case 'I':
-      return childrenText.trim() ? `*${childrenText}*` : '';
+      return childrenText.trim() ? `\\textit{${childrenText}}` : '';
     case 'DEL':
     case 'S':
     case 'STRIKE':
-      return childrenText.trim() ? `~~${childrenText}~~` : '';
+      return childrenText.trim() ? `\\sout{${childrenText}}` : '';
     case 'U':
       return childrenText.trim() ? `\\underline{${childrenText}}` : '';
     case 'CODE':
-      return childrenText ? `\`${childrenText}\`` : '';
+      return childrenText ? `\\texttt{${childrenText}}` : '';
     case 'SUP':
       return childrenText ? `\\textsuperscript{${childrenText}}` : '';
     case 'SUB':
       return childrenText ? `\\textsubscript{${childrenText}}` : '';
     case 'A': {
       const href = el.getAttribute('href') || '';
-      return href ? `[${childrenText}](${href})` : childrenText;
+      return href ? `\\href{${href}}{${childrenText}}` : childrenText;
     }
     default:
       return childrenText;
@@ -1890,17 +2145,22 @@ function serializeTableElement(tableEl: HTMLTableElement): string {
         .map(serializeInlineNode)
         .join('')
         .replace(/\r?\n+/g, ' ')
-        .replace(/\|/g, '\\|')
         .trim()
     )
   );
   const colCount = Math.max(...matrix.map(r => r.length), 1);
   const padRow = (r: string[]) => Array.from({ length: colCount }, (_, i) => r[i] ?? '');
-  const header = padRow(matrix[0]);
+  const colSpec = `|${Array.from({ length: colCount }, () => 'l').join('|')}|`;
+  const header = padRow(matrix[0]).map(cell => (/^\\textbf\{[\s\S]*\}$/.test(cell) ? cell : `\\textbf{${cell}}`));
   const lines = [
-    `| ${header.join(' | ')} |`,
-    `|${header.map(() => '---').join('|')}|`,
-    ...matrix.slice(1).map(r => `| ${padRow(r).join(' | ')} |`)
+    '\\begin{center}',
+    `\\begin{tabular}{${colSpec}}`,
+    '\\hline',
+    `${header.join(' & ')} \\\\`,
+    '\\hline',
+    ...matrix.slice(1).map(r => `${padRow(r).join(' & ')} \\\\\n\\hline`),
+    '\\end{tabular}',
+    '\\end{center}',
   ];
   return lines.join('\n');
 }
@@ -1918,6 +2178,21 @@ export function htmlToMarkdownLatex(root: HTMLElement): string {
     const el = node as HTMLElement;
     if (el.getAttribute('data-ui-only') === 'true') return;
 
+    const rawLatexBlock = el.getAttribute('data-raw-latex');
+    if (rawLatexBlock !== null) {
+      out.push(rawLatexBlock);
+      return;
+    }
+
+    const latexEnv = el.getAttribute('data-latex-env');
+    if (latexEnv) {
+      const envTitle = el.getAttribute('data-latex-title');
+      const inner = htmlToMarkdownLatex(el);
+      const bracket = envTitle ? `[${envTitle}]` : '';
+      out.push(`\\begin{${latexEnv}}${bracket}\n${inner}\n\\end{${latexEnv}}`);
+      return;
+    }
+
     const latexAttr = el.getAttribute('data-latex');
     if (latexAttr !== null) {
       const isDisplay = el.getAttribute('data-display') === 'true';
@@ -1927,14 +2202,13 @@ export function htmlToMarkdownLatex(root: HTMLElement): string {
 
     if (el.getAttribute('data-code-block') === 'true') {
       const code = el.getAttribute('data-code') ?? el.querySelector('code')?.textContent ?? '';
-      const lang = el.getAttribute('data-lang') || '';
-      out.push(`\`\`\`${lang}\n${code}\n\`\`\``);
+      out.push(`\\begin{lstlisting}\n${code}\n\\end{lstlisting}`);
       return;
     }
 
     if (el.tagName === 'PRE') {
       const code = el.textContent || '';
-      out.push(`\`\`\`\n${code}\n\`\`\``);
+      out.push(`\\begin{lstlisting}\n${code}\n\\end{lstlisting}`);
       return;
     }
 
@@ -1948,7 +2222,7 @@ export function htmlToMarkdownLatex(root: HTMLElement): string {
     }
 
     if (el.tagName === 'HR') {
-      out.push('---');
+      out.push('\\hrule');
       return;
     }
 
@@ -1958,67 +2232,64 @@ export function htmlToMarkdownLatex(root: HTMLElement): string {
         ? Math.min(6, Math.max(1, parseInt(el.getAttribute('aria-level') || '2', 10) || 2))
         : parseInt(el.tagName[1], 10);
       const txt = Array.from(el.childNodes).map(serializeInlineNode).join('').trim();
-      if (txt) out.push(`${'#'.repeat(level)} ${txt}`);
+      if (txt) {
+        const cmd = level === 1 ? '\\section*' : level === 2 ? '\\subsection*' : '\\subsubsection*';
+        out.push(`${cmd}{${txt}}`);
+      }
       return;
     }
 
     if (el.tagName === 'BLOCKQUOTE') {
       const inner = htmlToMarkdownLatex(el);
       if (inner) {
-        out.push(
-          inner
-            .split('\n')
-            .map(l => `> ${l}`)
-            .join('\n')
-        );
+        out.push(`\\begin{quote}\n${inner}\n\\end{quote}`);
       }
       return;
     }
 
     if (el.getAttribute('data-md-list') === 'true') {
       const items = Array.from(el.children).filter(c => (c as HTMLElement).getAttribute?.('data-md-list-item') === 'true') as HTMLElement[];
-      const lines = items.map((item, idx) => {
-        const indent = '  '.repeat(parseInt(item.getAttribute('data-indent') || '0', 10) || 0);
-        const ordered = item.getAttribute('data-ordered') === 'true';
+      const ordered = items.some(item => item.getAttribute('data-ordered') === 'true');
+      const env = ordered ? 'enumerate' : 'itemize';
+      const lines = items.map((item) => {
         const isTask = item.getAttribute('data-task') === 'true';
         const checked = item.getAttribute('data-checked') === 'true';
-        const prefix = isTask ? `- [${checked ? 'x' : ' '}] ` : ordered ? `${idx + 1}. ` : '- ';
+        const taskTag = isTask ? `[${checked ? '$\\boxtimes$' : '$\\square$'}] ` : '';
         const bodyClone = Array.from(item.childNodes)
           .filter(n => (n as HTMLElement).getAttribute?.('data-list-marker') !== 'true')
           .map(serializeInlineNode)
           .join('')
           .trim();
-        return `${indent}${prefix}${bodyClone}`;
+        return `  \\item ${taskTag}${bodyClone}`;
       });
-      if (lines.length) out.push(lines.join('\n'));
+      if (lines.length) out.push(`\\begin{${env}}\n${lines.join('\n')}\n\\end{${env}}`);
       return;
     }
 
     if (el.getAttribute('data-latex-list')) {
       const kind = el.getAttribute('data-latex-list');
+      const env = kind === 'enumerate' ? 'enumerate' : 'itemize';
       const items = Array.from(el.children).filter(c => (c as HTMLElement).getAttribute?.('data-latex-list-item') === 'true') as HTMLElement[];
-      const lines = items.map((item, idx) => {
-        const prefix = kind === 'enumerate' ? `${idx + 1}. ` : '- ';
+      const lines = items.map((item) => {
         const contentNodes = Array.from(item.childNodes).filter(n => (n as HTMLElement).getAttribute?.('data-list-marker') !== 'true');
         const bodyTxt = contentNodes
           .map(n => (n.nodeType === Node.ELEMENT_NODE ? htmlToMarkdownLatex(n as HTMLElement) : serializeInlineNode(n)))
           .join(' ')
           .replace(/\n+/g, ' ')
           .trim();
-        return `${prefix}${bodyTxt}`;
+        return `  \\item ${bodyTxt}`;
       });
-      if (lines.length) out.push(lines.join('\n'));
+      if (lines.length) out.push(`\\begin{${env}}\n${lines.join('\n')}\n\\end{${env}}`);
       return;
     }
 
     if (el.tagName === 'UL' || el.tagName === 'OL') {
-      const ordered = el.tagName === 'OL';
+      const env = el.tagName === 'OL' ? 'enumerate' : 'itemize';
       const items = Array.from(el.children).filter(c => c.tagName === 'LI');
-      const lines = items.map((li, idx) => {
-        const prefix = ordered ? `${idx + 1}. ` : '- ';
-        return `${prefix}${Array.from(li.childNodes).map(serializeInlineNode).join('').trim()}`;
+      const lines = items.map((li) => {
+        return `  \\item ${Array.from(li.childNodes).map(serializeInlineNode).join('').trim()}`;
       });
-      if (lines.length) out.push(lines.join('\n'));
+      if (lines.length) out.push(`\\begin{${env}}\n${lines.join('\n')}\n\\end{${env}}`);
       return;
     }
 
@@ -2030,6 +2301,8 @@ export function htmlToMarkdownLatex(root: HTMLElement): string {
         ce.getAttribute('data-code-block') === 'true' ||
         ce.getAttribute('data-md-list') === 'true' ||
         ce.getAttribute('data-latex-list') !== null ||
+        ce.getAttribute('data-raw-latex') !== null ||
+        ce.getAttribute('data-latex-env') !== null ||
         ce.getAttribute('data-display') === 'true'
       );
     });
@@ -2082,8 +2355,22 @@ export function VisualNoteEditor({
     el: HTMLElement;
     latex: string;
     isDisplay: boolean;
+    selStart?: number;
+    selEnd?: number;
   } | null>(null);
+  const mathInputRef = useRef<HTMLTextAreaElement>(null);
   const [activeTableEl, setActiveTableEl] = useState<HTMLTableElement | null>(null);
+
+  useEffect(() => {
+    if (!editingMath || !mathInputRef.current) return;
+    const inp = mathInputRef.current;
+    inp.focus();
+    const s = editingMath.selStart ?? 0;
+    const e = editingMath.selEnd ?? inp.value.length;
+    inp.setSelectionRange(s, e);
+    // Re-select only when a new element/prompt opens, not on every typed char
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingMath?.el]);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -2159,17 +2446,18 @@ export function VisualNoteEditor({
     onHistoryStateChange?.();
   };
 
-  const createMathNodeHtml = (latex: string, displayMode: boolean) => {
+  const createMathNodeHtml = (latex: string, displayMode: boolean, pendingMark = false) => {
     const clean = latex.replace(/[‹›]/g, '').trim() || 'x';
     const rendered = renderKatexString(clean, displayMode);
     const safeAttr = clean.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const pendingAttr = pendingMark ? ' data-math-pending="1"' : '';
     const body = rendered || `<code class="font-mono text-xs">${clean.replace(/</g, '&lt;')}</code>`;
     if (displayMode) {
-      return `<div data-latex="${safeAttr}" data-display="true" contenteditable="false" class="my-2.5 px-3.5 py-2.5 rounded-xl border text-center cursor-pointer ${
+      return `<div data-latex="${safeAttr}" data-display="true"${pendingAttr} contenteditable="false" class="my-2.5 px-3.5 py-2.5 rounded-xl border text-center cursor-pointer ${
         isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-900/90 border-slate-800 text-slate-100'
       }">${body}</div><p><br></p>`;
     }
-    return `<span data-latex="${safeAttr}" data-display="false" contenteditable="false" class="inline-block align-baseline px-1 rounded cursor-pointer ${
+    return `<span data-latex="${safeAttr}" data-display="false"${pendingAttr} contenteditable="false" class="inline-block align-baseline px-1 rounded cursor-pointer ${
       isLight ? 'text-indigo-900 bg-indigo-50/70' : 'text-indigo-200 bg-indigo-500/15'
     }">${body}</span>&nbsp;`;
   };
@@ -2183,10 +2471,10 @@ export function VisualNoteEditor({
     canUndo: () => true,
     canRedo: () => true,
     wrapSelection: (before, _after, placeholderText = 'text') => {
-      if (before === '**') return execCmd('bold');
-      if (before === '*') return execCmd('italic');
-      if (before === '~~') return execCmd('strikeThrough');
-      if (before === '`') {
+      if (before === '**' || before === '\\textbf{') return execCmd('bold');
+      if (before === '*' || before === '\\textit{') return execCmd('italic');
+      if (before === '~~' || before === '\\sout{') return execCmd('strikeThrough');
+      if (before === '`' || before === '\\texttt{') {
         const sel = window.getSelection()?.toString() || placeholderText;
         return insertHtmlAtSelection(
           `<code class="px-1.5 py-0.5 rounded font-mono text-xs ${isLight ? 'bg-slate-100 text-pink-600' : 'bg-slate-800 text-pink-400'}">${sel.replace(/</g, '&lt;')}</code>&nbsp;`
@@ -2196,12 +2484,41 @@ export function VisualNoteEditor({
     },
     toggleLinePrefix: (stripRe, makePrefix) => {
       const sample = makePrefix(1);
-      if (sample.startsWith('1.')) return execCmd('insertOrderedList');
-      if (sample.startsWith('- [ ]')) {
+      if (sample.startsWith('1.') || sample.includes('enumerate')) return execCmd('insertOrderedList');
+      if (sample.startsWith('- [ ]') || sample.includes('\\square')) {
         return insertHtmlAtSelection(`<div data-md-list="true"><div data-md-list-item="true" data-task="true" data-checked="false" class="flex items-start gap-2"><span data-list-marker="true">☐</span><span>Task item</span></div></div>`);
       }
-      if (sample.startsWith('>')) {
-        return execCmd('formatBlock', 'blockquote');
+      if (sample.startsWith('>') || sample.includes('quote')) {
+        const sel = window.getSelection();
+        let node: Node | null = sel?.anchorNode || null;
+        let existingQuote: HTMLElement | null = null;
+        while (node && node !== editorRef.current) {
+          if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === 'BLOCKQUOTE') {
+            existingQuote = node as HTMLElement;
+            break;
+          }
+          node = node.parentNode;
+        }
+        if (existingQuote) {
+          return execCmd('formatBlock', 'p');
+        }
+        execCmd('formatBlock', 'blockquote');
+        // Fallback if browser selection was collapsed on empty surface
+        const anchorEl = window.getSelection()?.anchorNode;
+        let cur: Node | null = anchorEl || null;
+        let createdQuote = false;
+        while (cur && cur !== editorRef.current) {
+          if (cur.nodeType === Node.ELEMENT_NODE && (cur as HTMLElement).tagName === 'BLOCKQUOTE') {
+            createdQuote = true;
+            break;
+          }
+          cur = cur.parentNode;
+        }
+        if (!createdQuote && editorRef.current) {
+          const selText = sel?.toString()?.trim() || 'Highlighted quote';
+          insertHtmlAtSelection(`<blockquote>${selText.replace(/</g, '&lt;')}</blockquote><p><br></p>`);
+        }
+        return;
       }
       void stripRe;
       return execCmd('insertUnorderedList');
@@ -2231,17 +2548,34 @@ export function VisualNoteEditor({
     indentLines: (dir) => execCmd(dir === 1 ? 'indent' : 'outdent'),
     insertSnippet: (snippet, block = false) => {
       const trimmed = snippet.trim();
-      if (trimmed.startsWith('|')) {
+      if (trimmed.startsWith('|') || /\\begin\{(?:tabular|tabularx)\}/.test(trimmed)) {
         // Insert a real directly-editable HTML table!
         const tblHtml = `<div data-table-shell="true" class="my-3 overflow-x-auto rounded-xl border ${isLight ? 'border-slate-200' : 'border-slate-800'}"><table class="w-full text-xs sm:text-sm border-collapse"><thead><tr class="${isLight ? 'bg-slate-100 text-slate-900' : 'bg-slate-900 text-white'}"><th class="px-3 py-2 font-bold border-b text-left ${isLight ? 'border-slate-200' : 'border-slate-800'}">Header 1</th><th class="px-3 py-2 font-bold border-b text-left ${isLight ? 'border-slate-200' : 'border-slate-800'}">Header 2</th><th class="px-3 py-2 font-bold border-b text-left ${isLight ? 'border-slate-200' : 'border-slate-800'}">Header 3</th></tr></thead><tbody><tr class="${isLight ? 'border-b border-slate-100' : 'border-b border-slate-800/60'}"><td class="px-3 py-2 align-top text-left">Cell 1</td><td class="px-3 py-2 align-top text-left">Cell 2</td><td class="px-3 py-2 align-top text-left">Cell 3</td></tr></tbody></table></div><p><br></p>`;
         return insertHtmlAtSelection(tblHtml);
       }
-      if (trimmed === '---') {
+      if (trimmed === '---' || trimmed === '\\hrule') {
         return insertHtmlAtSelection(`<hr class="my-3 ${isLight ? 'border-slate-200' : 'border-slate-800'}" /><p><br></p>`);
       }
       const isDisplay = trimmed.startsWith('$$') || block;
-      const innerLatex = trimmed.replace(/^\$\$|\$\$$/g, '').replace(/^\$|\$$/g, '').trim();
-      insertHtmlAtSelection(createMathNodeHtml(innerLatex, isDisplay));
+      const rawInner = trimmed.replace(/^\$\$|\$\$$/g, '').replace(/^\$|\$$/g, '').trim();
+      const hasVar = rawInner.includes('‹') && rawInner.includes('›');
+      const aIdx = rawInner.indexOf('‹');
+      const bIdx = rawInner.indexOf('›');
+      const innerLatex = rawInner.replace(/[‹›]/g, '').trim() || 'x';
+      insertHtmlAtSelection(createMathNodeHtml(innerLatex, isDisplay, hasVar));
+      if (hasVar) {
+        const inserted = editorRef.current?.querySelector('[data-math-pending="1"]') as HTMLElement | null;
+        if (inserted) {
+          inserted.removeAttribute('data-math-pending');
+          setEditingMath({
+            el: inserted,
+            latex: innerLatex,
+            isDisplay,
+            selStart: aIdx !== -1 ? aIdx : 0,
+            selEnd: bIdx !== -1 ? Math.max(0, bIdx - 1) : innerLatex.length,
+          });
+        }
+      }
     },
     insertLink: () => {
       const sel = window.getSelection()?.toString() || 'link';
@@ -2357,10 +2691,10 @@ export function VisualNoteEditor({
         <FormattedNoteReader content={initialContent} isLight={isLight} katexReady={katexReady} forEditable />
       </div>
 
-      {/* Contextual Table Controls when cursor is inside a rendered table */}
+      {/* Contextual Table Controls when cursor is inside a rendered table (overlay so body never jumps) */}
       {activeTableEl && !scrollMode && (
         <div
-          className={`sticky top-1 z-20 mb-2 inline-flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl border text-[10px] font-bold shadow-md backdrop-blur-md ${
+          className={`absolute top-1 left-2 z-20 inline-flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl border text-[10px] font-bold shadow-md backdrop-blur-md ${
             isLight ? 'bg-white/95 border-slate-200 text-slate-700' : 'bg-slate-900/95 border-slate-700 text-slate-200'
           }`}
         >
@@ -2425,7 +2759,7 @@ export function VisualNoteEditor({
             }
           }
         }}
-        className={`visual-editor-surface space-y-2 text-sm sm:text-base leading-relaxed outline-none rounded-xl p-2 sm:p-3 border transition-colors ${
+        className={`visual-editor-surface ${isLight ? 'visual-editor-light' : ''} space-y-2 text-sm sm:text-base leading-relaxed outline-none rounded-xl p-2 sm:p-3 border transition-colors ${
           scrollMode ? 'cursor-grab active:cursor-grabbing select-none' : 'cursor-text select-text'
         } ${
           isLight
@@ -2455,23 +2789,36 @@ export function VisualNoteEditor({
               <Trash2 className="w-3 h-3" /> Remove
             </button>
           </div>
-          <input
-            type="text"
-            autoFocus
+          <textarea
+            ref={mathInputRef}
+            rows={editingMath.latex.includes('\n') ? 4 : 2}
             value={editingMath.latex}
             onChange={e => setEditingMath({ ...editingMath, latex: e.target.value })}
             onKeyDown={e => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 applyMathEdit();
               } else if (e.key === 'Escape') {
                 setEditingMath(null);
               }
             }}
-            className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none ${
+            placeholder="Enter LaTeX variables or equation..."
+            className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none resize-y ${
               isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-100'
             }`}
           />
+          {katexReady && editingMath.latex.trim() && (
+            <div
+              className={`px-3 py-2 rounded-lg border text-center overflow-x-auto ${
+                isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950/70 border-slate-800 text-slate-100'
+              }`}
+              dangerouslySetInnerHTML={{
+                __html:
+                  renderKatexString(editingMath.latex.trim(), editingMath.isDisplay) ||
+                  `<span class="text-[11px] font-mono opacity-60">Preview unavailable</span>`,
+              }}
+            />
+          )}
           <div className="flex justify-end gap-1.5">
             <button
               type="button"
@@ -2535,4 +2882,115 @@ export const MATH_SNIPPETS: { l: string; t: string; title: string }[] = [
   { l: '±', t: '\\pm', title: 'Plus-minus' }
 ];
 
-export const TABLE_SNIPPET = '\n| Header 1 | Header 2 | Header 3 |\n|---|---|---|\n| ‹cell› |  |  |\n|  |  |  |\n';
+export const TABLE_SNIPPET =
+  '\n\\begin{center}\n\\begin{tabular}{|l|l|l|}\n\\hline\n\\textbf{Header 1} & \\textbf{Header 2} & \\textbf{Header 3} \\\\\n\\hline\n‹Cell 1› & Cell 2 & Cell 3 \\\\\n\\hline\n\\end{tabular}\n\\end{center}\n';
+
+export function MathQuickPromptPopover({
+  snippet,
+  isLight,
+  katexReady,
+  onInsert,
+  onCancel,
+}: {
+  snippet: { l: string; t: string; title: string };
+  isLight: boolean;
+  katexReady: boolean;
+  onInsert: (expr: string, isDisplay: boolean) => void;
+  onCancel: () => void;
+}) {
+  const trimmed = snippet.t.trim();
+  const isDisplay = trimmed.startsWith('$$');
+  const rawInner = trimmed.replace(/^\$\$|\$\$$/g, '').replace(/^\$|\$$/g, '').trim();
+  const aIdx = rawInner.indexOf('‹');
+  const bIdx = rawInner.indexOf('›');
+  const initialExpr = rawInner.replace(/[‹›]/g, '');
+
+  const [expr, setExpr] = useState(initialExpr);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setExpr(initialExpr);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      if (aIdx !== -1 && bIdx !== -1) {
+        el.setSelectionRange(aIdx, Math.max(aIdx, bIdx - 1));
+      } else {
+        el.select();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snippet.t, snippet.title]);
+
+  const submit = () => {
+    const clean = expr.trim();
+    if (!clean) {
+      onCancel();
+      return;
+    }
+    onInsert(clean, isDisplay);
+  };
+
+  return (
+    <div
+      className={`pointer-events-auto w-full max-w-md p-2.5 rounded-2xl border shadow-2xl backdrop-blur-xl space-y-2 ${
+        isLight ? 'bg-white/95 border-indigo-200 text-slate-800' : 'bg-slate-900/95 border-indigo-500/40 text-slate-100'
+      }`}
+    >
+      <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-indigo-400">
+        <span>Insert {snippet.title}</span>
+        <span className="font-normal normal-case opacity-70">Enter to insert • Shift+Enter newline</span>
+      </div>
+      <textarea
+        ref={inputRef}
+        rows={expr.includes('\n') ? 4 : 2}
+        value={expr}
+        onChange={e => setExpr(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            submit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+        placeholder="Enter formula variables..."
+        className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none resize-y ${
+          isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-100'
+        }`}
+      />
+      {katexReady && expr.trim() && (
+        <div
+          className={`px-3 py-1.5 rounded-lg border text-center overflow-x-auto ${
+            isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950/70 border-slate-800 text-slate-100'
+          }`}
+          dangerouslySetInnerHTML={{
+            __html:
+              renderKatexString(expr.trim(), isDisplay) ||
+              `<span class="text-[11px] font-mono opacity-60">Preview unavailable</span>`,
+          }}
+        />
+      )}
+      <div className="flex justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={onCancel}
+          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+            isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300'
+          }`}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={submit}
+          className="px-3 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white"
+        >
+          Insert Math
+        </button>
+      </div>
+    </div>
+  );
+}

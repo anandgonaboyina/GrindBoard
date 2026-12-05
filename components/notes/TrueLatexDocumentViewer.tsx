@@ -17,8 +17,10 @@ import {
   Gauge,
   Clock,
   HardDrive,
+  Copy,
 } from 'lucide-react';
-import { FormattedNoteReader } from './LatexMarkdownEngine';
+import ScrollableWithArrows from '@/components/ScrollableWithArrows';
+import { copyText } from './LatexMarkdownEngine';
 import {
   compileLatexDocument,
   precacheOfflineLatexPack,
@@ -33,21 +35,133 @@ import {
 } from '@/lib/latexWasmEngine';
 import { getLatexOfflineStatus, clearAllOfflineWasmAssets } from '@/lib/latexCache';
 
-function ensureCompleteLatexDocument(source: string): string {
+function cleanTikzOrForestBlock(block: string): string {
+  return block
+    .replace(/font=([^\]$,\n]*)\$([^$\n]+)\$/g, 'font=$1$2')
+    .replace(/(column\s+sep|row\s+sep|minimum\s+\w+|x|y|s\s+sep|l\s+sep)=\s*(-?)\$([^$\n]+)\$/g, '$1=$2$3')
+    .replace(/\$\$\s*(\\(?:matrix|foreach|node|draw|path|fill|coordinate)\b[\s\S]*?)\s*\$\$/g, '$1')
+    .replace(/\$(\\(?:node|draw|path|fill|coordinate|foreach|matrix|pgflinewidth|ttfamily|bfseries|scriptsize|small))\$/g, '$1')
+    .replace(/\$(\\i)\$/g, '$1')
+    .replace(/\\nodeparttwo\b/g, '\\nodepart{two}')
+    .replace(/\u2219/g, '$\\bullet$')
+    .replace(/\s\u2013\s/g, ' -- ')
+    .replace(/\u2013/g, '--')
+    .replace(/\u2014/g, '---');
+}
+
+function normalizePureLatexBody(source: string): string {
+  let text = source;
+
+  // Unwrap accidental $$ \begin{equation*}...\end{equation*} $$
+  text = text.replace(
+    /\$\$\s*(\\begin\{(?:equation|align|gather|multline|flalign|alignat)\*?\}[\s\S]*?\\end\{(?:equation|align|gather|multline|flalign|alignat)\*?\})\s*\$\$/g,
+    '$1'
+  );
+
+  // Clean accidental KaTeX math wrappers around layout/tikz commands
+  text = text.replace(
+    /\\begin\{(tikzpicture|forest|pgfpicture)\}([\s\S]*?)\\end\{\1\}/g,
+    (full) => cleanTikzOrForestBlock(full)
+  );
+
+  return text
+    .replace(/\u2014/g, '---')
+    .replace(/\u2013/g, '--')
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'");
+}
+
+function ensureCompleteLatexDocument(source: string, engine: LatexEngineType = 'pdflatex'): string {
   const trimmed = source.trim();
   if (/\\documentclass\b/.test(trimmed) && /\\begin\{document\}/.test(trimmed)) {
     return trimmed;
   }
+
   const hasDocEnv = /\\begin\{document\}/.test(trimmed);
-  const body = hasDocEnv ? trimmed : `\\begin{document}\n${trimmed}\n\\end{document}`;
-  return [
+  const normalized = hasDocEnv ? trimmed : normalizePureLatexBody(trimmed);
+  const body = hasDocEnv ? normalized : `\\begin{document}\n${normalized}\n\\end{document}`;
+
+  const usesTikz = /\\begin\{(?:tikzpicture|pgfpicture)\}|\\tikz\b|\\usetikzlibrary\b/.test(body);
+  const usesForest = /\\begin\{forest\}/.test(body);
+  const usesListings = /\\begin\{lstlisting\}|\\lstdefinestyle\b/.test(body);
+  const usesUlem = /\\(?:sout|st)\b/.test(body);
+  const usesHyperref = /\\(?:href|url)\b/.test(body);
+  const customBoxNames = new Set<string>();
+  const boxMatches = body.matchAll(/\\begin\{([a-zA-Z]+box)\}/g);
+  for (const m of boxMatches) {
+    if (m[1] !== 'tcolorbox' && !new RegExp(`\\\\(?:newtcolorbox|newenvironment)\\{${m[1]}\\}`).test(body)) {
+      customBoxNames.add(m[1]);
+    }
+  }
+  const usesBoxes = customBoxNames.size > 0 || /\\begin\{tcolorbox\}|\\newtcolorbox\b/.test(body);
+
+  const preamble = [
     '\\documentclass[11pt, a4paper]{article}',
-    '\\usepackage[margin=0.75in]{geometry}',
-    '\\usepackage[utf8]{inputenc}',
-    '\\usepackage[T1]{fontenc}',
-    '\\usepackage{amsmath, amssymb, booktabs, xcolor}',
-    body,
-  ].join('\n');
+    '\\usepackage[margin=0.7in]{geometry}',
+    ...(engine === 'pdflatex' ? ['\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}'] : []),
+    '\\usepackage{amsmath, amssymb, booktabs, tabularx, xcolor, enumitem}',
+  ];
+
+  if (usesUlem) {
+    preamble.push('\\usepackage[normalem]{ulem}');
+  }
+  if (usesHyperref) {
+    preamble.push('\\usepackage[hidelinks]{hyperref}');
+  }
+  if (usesListings) {
+    preamble.push('\\usepackage{listings}');
+    preamble.push(
+      '\\lstset{basicstyle=\\ttfamily\\footnotesize,breaklines=true,frame=single,columns=fullflexible,keepspaces=true}'
+    );
+  }
+  if (usesTikz || usesForest) {
+    preamble.push('\\usepackage{tikz}');
+    preamble.push(
+      '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix}'
+    );
+  }
+  if (usesForest) {
+    preamble.push('\\usepackage{forest}');
+  }
+  if (usesBoxes) {
+    preamble.push('\\usepackage{tcolorbox}');
+    preamble.push('\\tcbuselibrary{breakable,skins}');
+  }
+
+  // Fallback theme color definitions commonly used in AI-generated TikZ/tcolorbox notes
+  if (usesTikz || usesForest || usesBoxes) {
+    preamble.push(
+      '\\definecolor{primaryBlue}{HTML}{2563EB}',
+      '\\definecolor{accentTeal}{HTML}{0D9488}',
+      '\\definecolor{dangerRed}{HTML}{DC2626}',
+      '\\definecolor{warnAmber}{HTML}{D97706}',
+      '\\definecolor{bgLight}{HTML}{F8FAFC}',
+      '\\definecolor{bgc}{HTML}{F8FAFC}'
+    );
+  }
+
+  customBoxNames.forEach((name) => {
+    const palette =
+      /pitfall|warn|danger/i.test(name)
+        ? 'colback=red!4!white,colframe=dangerRed'
+        : /complex/i.test(name)
+        ? 'colback=teal!4!white,colframe=accentTeal'
+        : /dryrun|trace|example/i.test(name)
+        ? 'colback=black!3!white,colframe=gray!70!black'
+        : 'colback=blue!4!white,colframe=primaryBlue';
+    preamble.push(
+      `\\newenvironment{${name}}[1][]{%`,
+      `  \\if\\relax\\detokenize{#1}\\relax`,
+      `    \\begin{tcolorbox}[${palette},boxrule=0.8pt,arc=3pt,breakable]`,
+      `  \\else`,
+      `    \\begin{tcolorbox}[${palette},boxrule=0.8pt,arc=3pt,breakable,fonttitle=\\bfseries\\small,title={#1}]`,
+      `  \\fi`,
+      `}{\\end{tcolorbox}}`
+    );
+  });
+
+  preamble.push(body);
+  return preamble.join('\n');
 }
 
 function PdfCanvasViewer({
@@ -161,14 +275,10 @@ export function TrueLatexDocumentViewer({
   content,
   title = 'latex-notes',
   isLight,
-  katexReady,
-  onSwitchToRich,
 }: {
   content: string;
   title?: string;
   isLight: boolean;
-  katexReady: boolean;
-  onSwitchToRich?: () => void;
 }) {
   const defaultEngine: LatexEngineType = /\\usepackage\{(?:fontspec|unicode-math)\}/.test(content)
     ? 'xelatex'
@@ -178,23 +288,26 @@ export function TrueLatexDocumentViewer({
   const [engine, setEngine] = useState<LatexEngineType>(defaultEngine);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [compileLog, setCompileLog] = useState('');
+  const [copiedLog, setCopiedLog] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offlineBlocked, setOfflineBlocked] = useState(false);
   const [fromCache, setFromCache] = useState(false);
   const [status, setStatus] = useState<LatexCompileStatus>({
-    phase: 'checking-cache',
-    message: 'Preparing LaTeX document...',
+    phase: 'done',
+    message: 'Idle',
   });
   const [zoom, setZoom] = useState(1);
   const [showLog, setShowLog] = useState(false);
   const [showR2Config, setShowR2Config] = useState(false);
-  const [showFallbackPreview, setShowFallbackPreview] = useState(false);
   const [r2Input, setR2Input] = useState(() => getConfiguredLatexWasmBaseUrl());
   const [offlineStats, setOfflineStats] = useState<{
     wasmReady: boolean;
+    fullPackReady: boolean;
     wasmAssetsCount: number;
     cachedPdfsCount: number;
-  }>({ wasmReady: false, wasmAssetsCount: 0, cachedPdfsCount: 0 });
+  }>({ wasmReady: false, fullPackReady: false, wasmAssetsCount: 0, cachedPdfsCount: 0 });
+
+  const compileReqIdRef = useRef(0);
 
   const refreshOfflineStats = async () => {
     const s = await getLatexOfflineStatus();
@@ -206,26 +319,36 @@ export function TrueLatexDocumentViewer({
   }, [downloadState.active]);
 
   const runCompile = async (forceRecompile = false) => {
-    const doc = ensureCompleteLatexDocument(content);
+    const reqId = ++compileReqIdRef.current;
+    const doc = ensureCompleteLatexDocument(content, engine);
     setErrorMsg(null);
     setOfflineBlocked(false);
+    setStatus({ phase: 'checking-cache', message: 'Preparing LaTeX document...' });
 
     const res = await compileLatexDocument(doc, {
       engine,
       forceRecompile,
-      onStatus: setStatus,
+      onStatus: (nextStatus) => {
+        if (compileReqIdRef.current === reqId) {
+          setStatus(nextStatus);
+        }
+      },
     });
+
+    if (compileReqIdRef.current !== reqId) return;
 
     setCompileLog(res.log || '');
     if (res.success && res.pdf) {
       setPdfBytes(res.pdf);
       setFromCache(Boolean(res.fromCache));
       setErrorMsg(null);
+      setStatus({ phase: 'done', message: 'Compiled cleanly', percent: 100 });
       refreshOfflineStats();
     } else {
       if (res.pdf) setPdfBytes(res.pdf);
       setOfflineBlocked(Boolean(res.offlineBlocked));
       setErrorMsg(res.error || 'Compilation failed');
+      setStatus({ phase: 'error', message: res.error || 'Compilation failed' });
     }
   };
 
@@ -249,14 +372,24 @@ export function TrueLatexDocumentViewer({
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   };
 
+  const handleCopyLog = async () => {
+    const logText = compileLog || errorMsg || 'No compiler log output yet.';
+    if (await copyText(logText)) {
+      setCopiedLog(true);
+      setTimeout(() => setCopiedLog(false), 1800);
+    }
+  };
+
   const handleCacheOfflinePack = async () => {
     setErrorMsg(null);
     const res = await precacheOfflineLatexPack();
     await refreshOfflineStats();
     if (res.ok) {
       runCompile(false);
-    } else if (res.error && res.error !== 'OFFLINE_NO_WASM') {
-      setErrorMsg(res.error);
+    } else if (res.error) {
+      setStatus({ phase: 'error', message: res.error });
+      if (res.error !== 'OFFLINE_NO_WASM') setErrorMsg(res.error);
+      else setOfflineBlocked(true);
     }
   };
 
@@ -292,32 +425,47 @@ export function TrueLatexDocumentViewer({
           <select
             value={engine}
             onChange={(e) => setEngine(e.target.value as LatexEngineType)}
-            title="TeX Engine"
+            title="Select LaTeX PDF Compiler Engine"
             className={`px-2 py-1 rounded-lg text-[10px] sm:text-xs font-bold border outline-none ${
               isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-slate-800 border-slate-700 text-slate-200'
             }`}
           >
-            <option value="pdflatex">pdfLaTeX</option>
-            <option value="xelatex">XeLaTeX</option>
-            <option value="lualatex">LuaLaTeX</option>
+            <option value="pdflatex">pdfLaTeX (Recommended — Best for Diagrams &amp; Math)</option>
+            <option value="xelatex">XeLaTeX (Unicode &amp; Custom Fonts)</option>
           </select>
 
           <span
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold ${
-              offlineStats.wasmReady
+              offlineStats.fullPackReady
                 ? isLight
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                : offlineStats.wasmReady
+                ? isLight
+                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                  : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                 : isLight
                 ? 'bg-amber-50 text-amber-700 border border-amber-200'
                 : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
             }`}
           >
-            {offlineStats.wasmReady ? <CheckCircle2 className="w-3 h-3" /> : <CloudDownload className="w-3 h-3" />}
-            <span>{offlineStats.wasmReady ? 'Offline Ready' : downloadState.active ? 'Downloading...' : 'First-Time Setup'}</span>
+            {offlineStats.fullPackReady || offlineStats.wasmReady ? (
+              <CheckCircle2 className="w-3 h-3" />
+            ) : (
+              <CloudDownload className="w-3 h-3" />
+            )}
+            <span>
+              {offlineStats.fullPackReady
+                ? 'Offline Ready (Full)'
+                : offlineStats.wasmReady
+                ? 'Basic TeX Ready'
+                : downloadState.active
+                ? 'Downloading...'
+                : 'First-Time Setup'}
+            </span>
           </span>
 
-          {!offlineStats.wasmReady && !downloadState.active && (
+          {!offlineStats.fullPackReady && !downloadState.active && (
             <button
               type="button"
               onClick={handleCacheOfflinePack}
@@ -394,6 +542,20 @@ export function TrueLatexDocumentViewer({
 
           <button
             type="button"
+            onClick={handleCopyLog}
+            title="Copy TeX compiler log"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors ${
+              copiedLog
+                ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                : isLight ? 'bg-white border-slate-200 hover:bg-slate-100 text-slate-600' : 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-300'
+            }`}
+          >
+            {copiedLog ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+            <span className="hidden sm:inline">{copiedLog ? 'Copied Log' : 'Copy Log'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowR2Config((s) => !s)}
             title="CDN Source & Offline Cache Settings"
             className={`p-1.5 rounded-lg border text-[10px] font-bold ${
@@ -453,7 +615,7 @@ export function TrueLatexDocumentViewer({
             </button>
           </div>
           <p className="text-[10px] opacity-75">
-            First-time download resumes automatically per chunk if interrupted and persists cleanly in background if you close this modal or switch notes.
+            First-time download retries dropped chunks automatically and resumes per chunk if interrupted without restarting.
           </p>
         </div>
       )}
@@ -496,7 +658,6 @@ export function TrueLatexDocumentViewer({
             )}
           </div>
 
-          {/* Progress Track */}
           <div className={`w-full h-2.5 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`}>
             <div
               className={`h-full rounded-full transition-all duration-200 ${
@@ -508,7 +669,6 @@ export function TrueLatexDocumentViewer({
             />
           </div>
 
-          {/* Telemetry Pills: Size Downloaded / Speed / ETA / File */}
           {downloadState.active && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
               <div className="flex flex-wrap items-center gap-2">
@@ -541,27 +701,6 @@ export function TrueLatexDocumentViewer({
               </span>
             </div>
           )}
-
-          {!pdfBytes && (
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={() => setShowFallbackPreview((v) => !v)}
-                className={`text-[10px] font-bold underline opacity-75 hover:opacity-100 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}
-              >
-                {showFallbackPreview ? 'Hide interim preview' : 'Show interim text preview while loading'}
-              </button>
-              {onSwitchToRich && (
-                <button
-                  type="button"
-                  onClick={onSwitchToRich}
-                  className={`text-[10px] font-bold underline opacity-75 hover:opacity-100 ${isLight ? 'text-indigo-600' : 'text-indigo-300'}`}
-                >
-                  Switch to Rich View
-                </button>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -572,12 +711,20 @@ export function TrueLatexDocumentViewer({
             ? isLight ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
             : isLight ? 'bg-red-50 border-red-200 text-red-700' : 'bg-red-950/30 border-red-500/30 text-red-300'
         }`}>
-          <div className="flex items-center justify-between gap-2 font-bold">
-            <span className="flex items-center gap-1.5">
+          <div className="flex items-center justify-between gap-2 font-bold flex-wrap">
+            <span className="flex items-center gap-1.5 min-w-0">
               {offlineBlocked ? <WifiOff className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
-              <span>{errorMsg || downloadState.error}</span>
+              <span className="break-words">{errorMsg || downloadState.error}</span>
             </span>
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyLog}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/15 hover:bg-black/25 text-[10px] font-bold"
+              >
+                {copiedLog ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedLog ? 'Copied!' : 'Copy Log'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => runCompile(false)}
@@ -585,30 +732,42 @@ export function TrueLatexDocumentViewer({
               >
                 Retry
               </button>
-              {onSwitchToRich && (
-                <button
-                  type="button"
-                  onClick={onSwitchToRich}
-                  className="underline font-black text-[11px]"
-                >
-                  Rich View
-                </button>
-              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* TeX Log Output */}
+      {/* TeX Log Output with Copy Button & ScrollableWithArrows */}
       {showLog && (
-        <pre className={`p-3 rounded-xl border text-[10px] font-mono max-h-56 overflow-auto whitespace-pre-wrap ${
-          isLight ? 'bg-slate-900 text-slate-200 border-slate-700' : 'bg-black/60 text-slate-300 border-slate-800'
-        }`}>
-          {compileLog || 'No compiler log output yet.'}
-        </pre>
+        <div
+          className={`rounded-xl border overflow-hidden flex flex-col ${
+            isLight ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-black/70 border-slate-800 text-slate-300'
+          }`}
+        >
+          <div className="px-3 py-1.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-black/30">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <Terminal className="w-3 h-3" /> TeX Compiler Log
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyLog}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold transition-colors"
+            >
+              {copiedLog ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedLog ? 'Copied!' : 'Copy Log'}</span>
+            </button>
+          </div>
+          <div className="h-56 flex flex-col overflow-hidden">
+            <ScrollableWithArrows enableRightClickDrag className="p-3">
+              <pre className="text-[10px] font-mono whitespace-pre-wrap break-words leading-relaxed">
+                {compileLog || errorMsg || 'No compiler log output yet.'}
+              </pre>
+            </ScrollableWithArrows>
+          </div>
+        </div>
       )}
 
-      {/* Compiled True LaTeX PDF Pages (no raw LaTeX dump during first-time download unless explicitly toggled) */}
+      {/* Compiled True LaTeX PDF Pages */}
       {pdfBytes ? (
         <div className="space-y-2">
           {fromCache && !isBusy && (
@@ -617,10 +776,6 @@ export function TrueLatexDocumentViewer({
             </div>
           )}
           <PdfCanvasViewer pdfBytes={pdfBytes} zoom={zoom} isLight={isLight} />
-        </div>
-      ) : (showFallbackPreview || (errorMsg && !isBusy)) ? (
-        <div className="pt-1">
-          <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} />
         </div>
       ) : null}
     </div>

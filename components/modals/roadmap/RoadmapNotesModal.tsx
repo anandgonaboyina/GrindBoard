@@ -5,22 +5,23 @@ import {
   X, CheckCircle2, Copy, Edit3, Eye, Sparkles, Undo2, Redo2, List, ListOrdered,
   Bold, Italic, Strikethrough, Code, Code2, Heading2, Quote, Link2, Minus, Table2,
   ListChecks, Indent, Outdent, Sigma, Sun, Moon, ClipboardCopy, Hand, PenLine,
-  PanelLeftClose, PanelLeftOpen, Menu, ChevronDown, ChevronRight, FileText, Layers
+  PanelLeftClose, PanelLeftOpen, Menu, ChevronDown, ChevronRight, FileText, Layers,
+  Maximize2, Minimize2
 } from 'lucide-react';
 import { RoadmapItem } from '@/store/dashboardStore';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import {
   copyText,
   useKatex,
-  detectNoteFormat,
-  ReadEngineMode,
   FormattedNoteReader,
   VisualNoteEditor,
   EditorImperativeHandle,
   MATH_SNIPPETS,
-  TABLE_SNIPPET
+  TABLE_SNIPPET,
+  MathQuickPromptPopover,
 } from '@/components/notes/LatexMarkdownEngine';
-import { TrueLatexDocumentViewer } from '@/components/notes/TrueLatexDocumentViewer';
+import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/LatexEngineControl';
+import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 
 interface RoadmapNotesModalProps {
@@ -67,6 +68,37 @@ const countSubtreeNotes = (node: RoadmapItem): number => {
   return count;
 };
 
+const findAncestorPathIds = (nodes: RoadmapItem[] | undefined, targetId: string, path: string[] = []): string[] | null => {
+  if (!nodes) return null;
+  for (const n of nodes) {
+    const nextPath = [...path, n.id];
+    if (n.id === targetId) return nextPath;
+    if (n.subItems) {
+      const found = findAncestorPathIds(n.subItems, targetId, nextPath);
+      if (found) return found;
+    }
+  }
+  return null;
+};
+
+// Default-collapse every parent node except ancestors leading to the active note (so only its branch & siblings expand)
+const computeDefaultCollapsedIds = (roots: RoadmapItem[], activeId: string): Set<string> => {
+  const collapsed = new Set<string>();
+  const pathIds = new Set(findAncestorPathIds(roots, activeId) || []);
+  const walk = (items: RoadmapItem[]) => {
+    for (const it of items) {
+      if (it.subItems && it.subItems.length > 0) {
+        if (!pathIds.has(it.id)) {
+          collapsed.add(it.id);
+        }
+        walk(it.subItems);
+      }
+    }
+  };
+  walk(roots);
+  return collapsed;
+};
+
 export default function RoadmapNotesModal({
   note,
   roadmapNodes = [],
@@ -80,13 +112,16 @@ export default function RoadmapNotesModal({
   const initialText = liveNote.description || '';
   const [content, setContent] = useState(initialText);
   const [view, setView] = useState<'write' | 'read'>(initialText.trim() ? 'read' : 'write');
-  const [readEngineMode, setReadEngineMode] = useState<ReadEngineMode>('auto');
   const [isVisualEdit, setIsVisualEdit] = useState(false);
   const [scrollMode, setScrollMode] = useState(false);
   const [showEditScrollHint, setShowEditScrollHint] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedNote, setCopiedNote] = useState(false);
   const [mathPanel, setMathPanel] = useState(false);
+  const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
+  const [showLatexPanel, setShowLatexPanel] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [noteTheme, setNoteTheme] = useState<'dark' | 'light'>('dark');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
 
@@ -96,7 +131,12 @@ export default function RoadmapNotesModal({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [selectedMainNodeId, setSelectedMainNodeId] = useState<string>(() => findOwningMainNodeId(roadmapNodes, note.id));
   const [isMainNodeMenuOpen, setIsMainNodeMenuOpen] = useState(false);
-  const [collapsedSidebarIds, setCollapsedSidebarIds] = useState<Set<string>>(new Set());
+  const [collapsedSidebarIds, setCollapsedSidebarIds] = useState<Set<string>>(() => {
+    const ownerId = findOwningMainNodeId(roadmapNodes, note.id);
+    const ownerObj = ownerId !== 'all' ? roadmapNodes.find(m => m.id === ownerId) : null;
+    const roots = ownerObj ? [ownerObj] : roadmapNodes;
+    return computeDefaultCollapsedIds(roots, note.id);
+  });
 
   const katexReady = useKatex();
   const latexDownload = useLatexDownloadState();
@@ -151,13 +191,22 @@ export default function RoadmapNotesModal({
     stackRef.current = [nextText];
     idxRef.current = 0;
     setView(nextText.trim() ? 'read' : 'write');
-    setReadEngineMode('auto');
     setIsVisualEdit(false);
     setMathPanel(false);
     setSaveStatus('idle');
     hideEditScrollHint();
     if (roadmapNodes.length > 0) {
-      setSelectedMainNodeId(findOwningMainNodeId(roadmapNodes, note.id));
+      const nextMainId = findOwningMainNodeId(roadmapNodes, note.id);
+      setSelectedMainNodeId(nextMainId);
+      // Ensure ancestors of newly selected node are expanded without expanding unrelated branches
+      const pathIds = findAncestorPathIds(roadmapNodes, note.id) || [];
+      if (pathIds.length > 0) {
+        setCollapsedSidebarIds(prev => {
+          const next = new Set(prev);
+          pathIds.forEach(id => next.delete(id));
+          return next;
+        });
+      }
     }
     setIsMainNodeMenuOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -264,8 +313,11 @@ export default function RoadmapNotesModal({
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
-        el.focus();
+        const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+        const savedTop = scroller ? scroller.scrollTop : null;
+        el.focus({ preventScroll: true });
         el.setSelectionRange(val.length, val.length);
+        if (scroller && savedTop !== null) scroller.scrollTop = savedTop;
       }
     });
   };
@@ -299,8 +351,11 @@ export default function RoadmapNotesModal({
     commit(r.text);
     scheduleAutoSave(r.text);
     requestAnimationFrame(() => {
-      el.focus();
+      const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+      const savedTop = scroller ? scroller.scrollTop : null;
+      el.focus({ preventScroll: true });
       el.setSelectionRange(r.start, r.end);
+      if (scroller && savedTop !== null) scroller.scrollTop = savedTop;
     });
   };
 
@@ -332,9 +387,44 @@ export default function RoadmapNotesModal({
     }
     edit((v, s, e) => {
       const { ls, le } = lineBounds(v, s, e);
-      const lines = v.slice(ls, le).split('\n');
+      const blockText = v.slice(ls, le);
       const probe = makePrefix(1);
-      const probeRe = probe.startsWith('1.') ? /^\d+\.\s+/ : new RegExp('^' + probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+      if (probe.includes('quote')) {
+        const trimmed = blockText.trim();
+        const m = trimmed.match(/^\\begin\{quote\}\n?([\s\S]*?)\n?\\end\{quote\}$/);
+        if (m) {
+          const inner = m[1];
+          return { text: v.slice(0, ls) + inner + v.slice(le), start: ls, end: ls + inner.length };
+        }
+        const out = `\\begin{quote}\n${blockText || 'Highlighted quote'}\n\\end{quote}`;
+        return { text: v.slice(0, ls) + out + v.slice(le), start: ls, end: ls + out.length };
+      }
+
+      if (probe.includes('itemize') || probe.includes('enumerate') || probe.includes('\\item')) {
+        const env = probe.includes('enumerate') ? 'enumerate' : 'itemize';
+        const isTask = probe.includes('\\square');
+        const trimmed = blockText.trim();
+        const envRe = new RegExp(`^\\\\begin\\{${env}\\}\\n?([\\s\\S]*?)\\n?\\\\end\\{${env}\\}$`);
+        const wrappedMatch = trimmed.match(envRe);
+        if (wrappedMatch) {
+          const innerLines = wrappedMatch[1]
+            .split('\n')
+            .map(l => l.replace(/^\s*\\item\s+(?:\[\$\\square\$\]\s+|\[\$\\boxtimes\$\]\s+)?/, ''))
+            .join('\n');
+          return { text: v.slice(0, ls) + innerLines + v.slice(le), start: ls, end: ls + innerLines.length };
+        }
+        const rawLines = blockText.split('\n');
+        const itemLines = rawLines.map(l => {
+          const stripped = l.replace(stripRe, '').replace(/^\s*\\item\s+(?:\[\$\\square\$\]\s+|\[\$\\boxtimes\$\]\s+)?/, '').trim();
+          return `  \\item ${isTask ? '[$\\square$] ' : ''}${stripped}`;
+        });
+        const out = `\\begin{${env}}\n${itemLines.join('\n')}\n\\end{${env}}`;
+        return { text: v.slice(0, ls) + out + v.slice(le), start: ls, end: ls + out.length };
+      }
+
+      const lines = blockText.split('\n');
+      const probeRe = new RegExp('^' + probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       const allHave = lines.every(l => !l.trim() || probeRe.test(l));
       let n = 1;
       const out = lines
@@ -357,11 +447,12 @@ export default function RoadmapNotesModal({
     edit((v, s) => {
       const { ls, le } = lineBounds(v, s, s);
       const line = v.slice(ls, le);
-      const m = line.match(/^(#{1,6})\s+/);
+      const secMatch = line.match(/^\\(sub){0,2}section\*?\{([\s\S]*)\}$/);
       let out: string;
-      if (!m) out = `## ${line}`;
-      else if (m[1].length < 3) out = `${m[1]}# ${line.slice(m[0].length)}`;
-      else out = line.slice(m[0].length);
+      if (!secMatch) out = `\\section*{${line || 'Section Title'}}`;
+      else if (line.startsWith('\\section')) out = `\\subsection*{${secMatch[2]}}`;
+      else if (line.startsWith('\\subsection')) out = `\\subsubsection*{${secMatch[2]}}`;
+      else out = secMatch[2];
       return { text: v.slice(0, ls) + out + v.slice(le), start: ls + out.length, end: ls + out.length };
     });
   };
@@ -410,8 +501,8 @@ export default function RoadmapNotesModal({
     }
     edit((v, s, e) => {
       const sel = v.slice(s, e) || 'link text';
-      const out = `[${sel}](https://)`;
-      const urlStart = s + sel.length + 3;
+      const out = `\\href{https://}{${sel}}`;
+      const urlStart = s + 6;
       return { text: v.slice(0, s) + out + v.slice(e), start: urlStart, end: urlStart + 8 };
     });
   };
@@ -424,8 +515,9 @@ export default function RoadmapNotesModal({
     edit((v, s, e) => {
       const sel = v.slice(s, e) || 'code';
       const pre = s > 0 && v[s - 1] !== '\n' ? '\n' : '';
-      const block = `${pre}\`\`\`\n${sel}\n\`\`\`\n`;
-      const st = s + pre.length + 4;
+      const openTag = '\\begin{lstlisting}\n';
+      const block = `${pre}${openTag}${sel}\n\\end{lstlisting}\n`;
+      const st = s + pre.length + openTag.length;
       return { text: v.slice(0, s) + block + v.slice(e), start: st, end: st + sel.length };
     });
   };
@@ -447,12 +539,12 @@ export default function RoadmapNotesModal({
     }
     if (mod && k === 'b') {
       e.preventDefault();
-      wrapSelection('**');
+      wrapSelection('\\textbf{', '}', 'bold');
       return;
     }
     if (mod && k === 'i') {
       e.preventDefault();
-      wrapSelection('*');
+      wrapSelection('\\textit{', '}', 'italic');
       return;
     }
     if (mod && k === 'k') {
@@ -484,15 +576,13 @@ export default function RoadmapNotesModal({
       const s = el.selectionStart;
       const { ls, le } = lineBounds(v, s, s);
       const line = v.slice(ls, le);
-      const m = line.match(/^(\s*)([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?(.*)$/);
-      if (m && s === le) {
+      const latexItemMatch = line.match(/^(\s*)\\item\s+(\[\$\\square\$\]\s+)?(.*)$/);
+      if (latexItemMatch && s === le) {
         e.preventDefault();
-        if (!m[4].trim()) {
-          edit((val) => ({ text: val.slice(0, ls) + m[1] + val.slice(le), start: ls + m[1].length, end: ls + m[1].length }));
+        if (!latexItemMatch[3].trim()) {
+          edit((val) => ({ text: val.slice(0, ls) + latexItemMatch[1] + val.slice(le), start: ls + latexItemMatch[1].length, end: ls + latexItemMatch[1].length }));
         } else {
-          const next = /\d/.test(m[2]) ? `${parseInt(m[2], 10) + 1}.` : m[2];
-          const task = m[3] ? '[ ] ' : '';
-          const ins = `\n${m[1]}${next} ${task}`;
+          const ins = `\n${latexItemMatch[1]}\\item ${latexItemMatch[2] || ''}`;
           edit((val) => ({ text: val.slice(0, s) + ins + val.slice(s), start: s + ins.length, end: s + ins.length }));
         }
       }
@@ -503,13 +593,18 @@ export default function RoadmapNotesModal({
   useIsoLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el || view !== 'write') return;
+    const scroller = el.closest('[data-scroll-container="true"]') as HTMLElement | null;
+    const savedTop = scroller ? scroller.scrollTop : null;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
+    if (scroller && savedTop !== null && scroller.scrollTop !== savedTop) {
+      scroller.scrollTop = savedTop;
+    }
   }, [content, view]);
 
   const copyPrompt = async () => {
     const ok = await copyText(
-      `Provide clean, structured study notes for "${note.title}" using Markdown headings (##, ###), bullet points, tables where helpful, bold key terms, and LaTeX ($...$ for inline and $$...$$ for display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$) for all formulas and symbols.`
+      `Provide clean, pure LaTeX study notes (without Markdown syntax like #, **, or |---|) for "${note.title}" using \\section*{...}, \\subsection*{...}, \\begin{itemize} / \\begin{enumerate} with \\item, \\begin{tabular} tables, \\textbf{...} for key terms, \\begin{lstlisting} for code blocks, and LaTeX math ($...$ inline and $$...$$ display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$).`
     );
     if (ok) {
       setCopiedPrompt(true);
@@ -709,76 +804,77 @@ export default function RoadmapNotesModal({
 
           {isMainNodeMenuOpen && (
             <div
-              className={`absolute left-2.5 right-2.5 top-[calc(100%-4px)] z-30 mt-1 rounded-xl border shadow-2xl overflow-hidden max-h-64 overflow-y-auto custom-scrollbar ${
+              className={`absolute left-2.5 right-2.5 top-[calc(100%-4px)] z-30 mt-1 rounded-xl border shadow-2xl overflow-hidden max-h-64 flex flex-col ${
                 isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedMainNodeId('all');
-                  setIsMainNodeMenuOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-bold border-b transition-colors ${
-                  selectedMainNodeId === 'all'
-                    ? isLight ? 'bg-indigo-50 text-indigo-700 border-slate-100' : 'bg-indigo-500/20 text-indigo-300 border-slate-800'
-                    : isLight ? 'text-slate-700 hover:bg-slate-50 border-slate-100' : 'text-slate-300 hover:bg-slate-800 border-slate-800'
-                }`}
-              >
-                <span className="truncate">All Main Topics</span>
-                <span className="text-[9px] opacity-60">{roadmapNodes.length}</span>
-              </button>
-              {roadmapNodes.map((main, idx) => {
-                const isSel = selectedMainNodeId === main.id;
-                const notesInMain = countSubtreeNotes(main);
-                return (
+              <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <ScrollableWithArrows enableRightClickDrag>
                   <button
-                    key={main.id}
                     type="button"
                     onClick={() => {
-                      setSelectedMainNodeId(main.id);
+                      setSelectedMainNodeId('all');
+                      setCollapsedSidebarIds(computeDefaultCollapsedIds(roadmapNodes, note.id));
                       setIsMainNodeMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-bold transition-colors ${
-                      isSel
-                        ? isLight ? 'bg-blue-50 text-blue-700' : 'bg-blue-500/20 text-blue-300'
-                        : isLight ? 'text-slate-700 hover:bg-slate-50' : 'text-slate-300 hover:bg-slate-800'
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-bold border-b transition-colors ${
+                      selectedMainNodeId === 'all'
+                        ? isLight ? 'bg-indigo-50 text-indigo-700 border-slate-100' : 'bg-indigo-500/20 text-indigo-300 border-slate-800'
+                        : isLight ? 'text-slate-700 hover:bg-slate-50 border-slate-100' : 'text-slate-300 hover:bg-slate-800 border-slate-800'
                     }`}
                   >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span className={`text-[9px] font-black w-4 text-center shrink-0 opacity-60`}>{idx + 1}.</span>
-                      <span className="truncate">{main.title}</span>
-                    </span>
-                    {notesInMain > 0 && (
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded-full shrink-0 ${isLight ? 'bg-blue-100 text-blue-700' : 'bg-blue-500/20 text-blue-300'}`}>
-                        {notesInMain}
-                      </span>
-                    )}
+                    <span className="truncate">All Main Topics</span>
+                    <span className="text-[9px] opacity-60">{roadmapNodes.length}</span>
                   </button>
-                );
-              })}
+                  {roadmapNodes.map((main, idx) => {
+                    const isSel = selectedMainNodeId === main.id;
+                    const notesInMain = countSubtreeNotes(main);
+                    return (
+                      <button
+                        key={main.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedMainNodeId(main.id);
+                          setCollapsedSidebarIds(computeDefaultCollapsedIds([main], note.id));
+                          setIsMainNodeMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-bold transition-colors ${
+                          isSel
+                            ? isLight ? 'bg-blue-50 text-blue-700' : 'bg-blue-500/20 text-blue-300'
+                            : isLight ? 'text-slate-700 hover:bg-slate-50' : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[9px] font-black w-4 text-center shrink-0 opacity-60">{idx + 1}.</span>
+                          <span className="truncate">{main.title}</span>
+                        </span>
+                        {notesInMain > 0 && (
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded-full shrink-0 ${isLight ? 'bg-blue-100 text-blue-700' : 'bg-blue-500/20 text-blue-300'}`}>
+                            {notesInMain}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </ScrollableWithArrows>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Hierarchical Node Tree List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-2.5 space-y-1">
-          {sidebarTreeRoots.length > 0 ? (
-            renderSidebarTreeItems(sidebarTreeRoots, 0, isMobile)
-          ) : (
-            <div className="text-[11px] opacity-50 text-center py-6 italic">No topics found</div>
-          )}
+        {/* Hierarchical Node Tree List with Custom Scroll Arrows */}
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <ScrollableWithArrows enableRightClickDrag className="p-2.5 space-y-1">
+            {sidebarTreeRoots.length > 0 ? (
+              renderSidebarTreeItems(sidebarTreeRoots, 0, isMobile)
+            ) : (
+              <div className="text-[11px] opacity-50 text-center py-6 italic">No topics found</div>
+            )}
+          </ScrollableWithArrows>
         </div>
       </div>
     );
   };
-
-  const detectedFormat = detectNoteFormat(content);
-  const useTrueLatex =
-    view === 'read' &&
-    !isVisualEdit &&
-    Boolean(content.trim()) &&
-    (readEngineMode === 'true-latex' || (readEngineMode === 'auto' && detectedFormat === 'latex-doc'));
 
   const showFloatingPill = view === 'write' || (view === 'read' && isVisualEdit);
   const toolBtn = `p-1.5 rounded-full transition-colors disabled:opacity-30 ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`;
@@ -790,7 +886,7 @@ export default function RoadmapNotesModal({
   );
 
   return (
-    <div className="fixed inset-0 z-[3000] flex items-center justify-center p-0 sm:p-4 pointer-events-none animate-in fade-in zoom-in-95 duration-200">
+    <div className={`fixed inset-0 z-[3000] flex items-center justify-center ${isFullscreen ? 'p-0' : 'p-0 sm:p-4'} pointer-events-none animate-in fade-in zoom-in-95 duration-200`}>
       <style>{`
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -798,7 +894,11 @@ export default function RoadmapNotesModal({
         .notes-scope .katex { font-size: 1.08em; }
       `}</style>
 
-      <div className={`pointer-events-auto relative w-full h-full sm:h-[90vh] max-w-7xl sm:rounded-2xl flex flex-col md:flex-row shadow-2xl overflow-hidden ${isLight ? 'bg-white' : 'bg-[#0f172a] sm:border sm:border-slate-700'}`}>
+      <div className={`pointer-events-auto relative flex flex-col md:flex-row shadow-2xl overflow-hidden ${
+        isFullscreen
+          ? 'w-screen h-screen max-w-none sm:h-screen sm:rounded-none border-0'
+          : 'w-full h-full sm:h-[90vh] max-w-7xl sm:rounded-2xl sm:border'
+      } ${isLight ? 'bg-white sm:border-slate-200' : 'bg-[#0f172a] sm:border-slate-700'}`}>
         {/* Desktop Collapsible Tree Sidebar */}
         {hasSidebarTree && (
           <div
@@ -885,6 +985,18 @@ export default function RoadmapNotesModal({
               {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
             <button
+              type="button"
+              onClick={() => setIsFullscreen(f => !f)}
+              title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+              className={`p-1.5 rounded-lg transition-colors ${
+                isFullscreen
+                  ? isLight ? 'bg-blue-50 text-blue-600' : 'bg-blue-500/20 text-blue-300'
+                  : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
               onClick={() => {
                 flushAutoSave();
                 onClose();
@@ -898,7 +1010,7 @@ export default function RoadmapNotesModal({
 
         {/* SUB-HEADER */}
         <div className={`px-3 sm:px-5 py-1.5 border-b flex items-center justify-between gap-2 flex-wrap shrink-0 ${isLight ? 'bg-slate-50/90 border-slate-200' : 'bg-slate-900/80 border-slate-800'}`}>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <div className={`flex items-center p-0.5 rounded-lg border shadow-inner ${isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'}`}>
               <button
                 onClick={() => {
@@ -934,78 +1046,34 @@ export default function RoadmapNotesModal({
             </div>
 
             {view === 'read' && (
-              <>
-                <div
-                  title="Auto uses True WASM LaTeX for full LaTeX documents and Rich View for Markdown/equations"
-                  className={`flex items-center p-0.5 rounded-lg border text-[10px] font-bold ${
-                    isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'
-                  }`}
-                >
-                  {(['auto', 'rich', 'true-latex'] as ReadEngineMode[]).map((mode) => {
-                    const active = readEngineMode === mode;
-                    const label =
-                      mode === 'auto'
-                        ? `Auto${detectedFormat === 'latex-doc' ? ' (TeX)' : ''}`
-                        : mode === 'rich'
-                        ? 'Rich'
-                        : 'True LaTeX';
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => {
-                          if (mode === 'true-latex' && isVisualEdit) {
-                            visualHandleRef.current?.flushSave();
-                            setIsVisualEdit(false);
-                            hideEditScrollHint();
-                          }
-                          setReadEngineMode(mode);
-                        }}
-                        className={`px-2 py-1 rounded-md transition-all ${
-                          active
-                            ? mode === 'true-latex' || (mode === 'auto' && detectedFormat === 'latex-doc')
-                              ? isLight
-                                ? 'bg-white shadow-sm text-indigo-600'
-                                : 'bg-slate-800 text-indigo-300 shadow-sm'
-                              : isLight
-                              ? 'bg-white shadow-sm text-emerald-600'
-                              : 'bg-slate-800 text-emerald-400 shadow-sm'
-                            : isLight
-                            ? 'text-slate-500 hover:text-slate-700'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {!useTrueLatex && (
-                  <button
-                    onClick={() => {
-                      if (isVisualEdit) {
-                        visualHandleRef.current?.flushSave();
-                        setIsVisualEdit(false);
-                        hideEditScrollHint();
-                      } else {
-                        setIsVisualEdit(true);
-                        triggerEditScrollHint();
-                      }
-                    }}
-                    title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
-                      isVisualEdit
-                        ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                        : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <PenLine className="w-3 h-3" />
-                    <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
-                  </button>
-                )}
-              </>
+              <button
+                onClick={() => {
+                  if (isVisualEdit) {
+                    visualHandleRef.current?.flushSave();
+                    setIsVisualEdit(false);
+                    hideEditScrollHint();
+                  } else {
+                    setIsVisualEdit(true);
+                    triggerEditScrollHint();
+                  }
+                }}
+                title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
+                  isVisualEdit
+                    ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                    : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+                }`}
+              >
+                <PenLine className="w-3 h-3" />
+                <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
+              </button>
             )}
+
+            <LatexEngineToolbarButton
+              isOpen={showLatexPanel}
+              onToggle={() => setShowLatexPanel((s) => !s)}
+              isLight={isLight}
+            />
 
             <button
               onClick={() => setScrollMode(s => !s)}
@@ -1022,21 +1090,16 @@ export default function RoadmapNotesModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={copyWholeNote}
-              title="Copy the whole note (raw Markdown / LaTeX source)"
-              className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 ${
-                copiedNote
-                  ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
-                  : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/60 hover:bg-slate-800 border-slate-700 text-slate-300'
-              }`}
-            >
-              {copiedNote ? <CheckCircle2 className="w-3 h-3" /> : <ClipboardCopy className="w-3 h-3" />}
-              <span className="hidden sm:inline">{copiedNote ? 'Copied' : 'Copy note'}</span>
-            </button>
+            <CopyExportDropdown
+              title={liveNote.title}
+              getContent={() => contentRef.current}
+              isLight={isLight}
+              label="Copy / Export"
+              onOpenPdfExport={(txt, t) => setExportTarget({ title: t, content: txt })}
+            />
             <button
               onClick={copyPrompt}
-              title="Copy AI prompt to generate formatted Markdown/LaTeX notes"
+              title="Copy AI prompt to generate pure LaTeX notes"
               className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 ${
                 copiedPrompt
                   ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
@@ -1049,8 +1112,22 @@ export default function RoadmapNotesModal({
           </div>
         </div>
 
+        {showLatexPanel && (
+          <LatexEngineDrawer
+            isLight={isLight}
+            onClose={() => setShowLatexPanel(false)}
+            canCompileActiveNote={view === 'write'}
+            onCompileActiveNote={() => {
+              flushTyping();
+              setIsVisualEdit(false);
+              setView('read');
+              setShowLatexPanel(false);
+            }}
+          />
+        )}
+
         {/* Persistent background download bar (remains visible across note switches & modal reopens) */}
-        {latexDownload.active && (
+        {latexDownload.active && !showLatexPanel && (
           <div className={`px-3 sm:px-5 py-1.5 border-b flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold shrink-0 ${
             isLight ? 'bg-blue-50/90 border-blue-200 text-blue-800' : 'bg-blue-950/35 border-blue-500/30 text-blue-200'
           }`}>
@@ -1073,6 +1150,23 @@ export default function RoadmapNotesModal({
 
         {/* EDITOR / READER BODY */}
         <div className={`notes-scope relative flex-1 min-h-0 overflow-hidden flex flex-col ${view === 'read' && !isLight ? 'bg-[#0b1120]' : ''}`}>
+          {/* Top-middle Exit Full Screen button right below the header */}
+          {isFullscreen && (
+            <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-40">
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(false)}
+                className={`pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold shadow-lg backdrop-blur-md transition-all active:scale-95 ${
+                  isLight
+                    ? 'bg-white/95 border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'bg-slate-900/95 border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Exit Full Screen</span>
+              </button>
+            </div>
+          )}
           {/* 4-second non-blocking subtext hint when Edit Mode is enabled */}
           {showEditScrollHint && (view === 'write' || isVisualEdit) && (
             <div className="pointer-events-none absolute top-2 left-3 sm:left-5 z-20 max-w-[calc(100%-1.5rem)] animate-in fade-in duration-150">
@@ -1125,14 +1219,6 @@ export default function RoadmapNotesModal({
                   <div className="flex min-h-[40vh] items-center justify-center opacity-40 italic text-xs sm:text-sm">
                     No notes to read yet. Switch to Write or click Edit Output to add notes.
                   </div>
-                ) : useTrueLatex ? (
-                  <TrueLatexDocumentViewer
-                    content={content}
-                    title={liveNote.title}
-                    isLight={isLight}
-                    katexReady={katexReady}
-                    onSwitchToRich={() => setReadEngineMode('rich')}
-                  />
                 ) : (
                   <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} />
                 )}
@@ -1143,6 +1229,19 @@ export default function RoadmapNotesModal({
           {/* FLOATING TOOL PILL (Write Mode & Visual Edit Mode) */}
           {showFloatingPill && (
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none w-[96%] flex flex-col items-center gap-1.5">
+              {pendingWriteMath && view === 'write' && (
+                <MathQuickPromptPopover
+                  snippet={pendingWriteMath}
+                  isLight={isLight}
+                  katexReady={katexReady}
+                  onCancel={() => setPendingWriteMath(null)}
+                  onInsert={(expr, isDisplay) => {
+                    const wrapped = isDisplay ? `\n$$\n${expr}\n$$\n` : `$${expr}$`;
+                    insertSnippet(wrapped, isDisplay);
+                    setPendingWriteMath(null);
+                  }}
+                />
+              )}
               {mathPanel && (
                 <div
                   className={`pointer-events-auto flex flex-wrap items-center justify-center gap-1 px-2 py-2 rounded-2xl border shadow-xl backdrop-blur-xl max-w-full ${
@@ -1155,7 +1254,13 @@ export default function RoadmapNotesModal({
                       type="button"
                       title={s.title}
                       onMouseDown={e => e.preventDefault()}
-                      onClick={() => insertSnippet(s.t, s.t.startsWith('\n'))}
+                      onClick={() => {
+                        if (view === 'write' && s.t.includes('‹')) {
+                          setPendingWriteMath(s);
+                        } else {
+                          insertSnippet(s.t, s.t.startsWith('\n'));
+                        }
+                      }}
                       className={`min-w-[1.9rem] px-2 py-1 rounded-lg text-[11px] font-bold font-mono transition-colors ${
                         isLight ? 'hover:bg-indigo-50 text-indigo-700' : 'hover:bg-indigo-500/20 text-indigo-300'
                       }`}
@@ -1180,27 +1285,27 @@ export default function RoadmapNotesModal({
 
                 {divider}
 
-                {tb('Bold (Ctrl+B)', () => wrapSelection('**'), <Bold className="w-3.5 h-3.5" />)}
-                {tb('Italic (Ctrl+I)', () => wrapSelection('*'), <Italic className="w-3.5 h-3.5" />)}
-                {tb('Strikethrough', () => wrapSelection('~~'), <Strikethrough className="w-3.5 h-3.5" />)}
-                {tb('Inline code', () => wrapSelection('`', '`', 'code'), <Code className="w-3.5 h-3.5" />)}
-                {tb('Heading (cycles ## → ### → none)', applyHeading, <Heading2 className="w-3.5 h-3.5" />)}
+                {tb('Bold (Ctrl+B)', () => wrapSelection('\\textbf{', '}', 'bold'), <Bold className="w-3.5 h-3.5" />)}
+                {tb('Italic (Ctrl+I)', () => wrapSelection('\\textit{', '}', 'italic'), <Italic className="w-3.5 h-3.5" />)}
+                {tb('Strikethrough', () => wrapSelection('\\sout{', '}', 'text'), <Strikethrough className="w-3.5 h-3.5" />)}
+                {tb('Inline code', () => wrapSelection('\\texttt{', '}', 'code'), <Code className="w-3.5 h-3.5" />)}
+                {tb('Heading (cycles section → subsection → plain)', applyHeading, <Heading2 className="w-3.5 h-3.5" />)}
 
                 {divider}
 
                 <button
                   type="button"
                   onMouseDown={e => e.preventDefault()}
-                  onClick={() => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '- ')}
-                  title="Bullet list"
+                  onClick={() => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\begin{itemize}')}
+                  title="Bullet list (itemize)"
                   className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold transition-colors ${isLight ? 'hover:bg-blue-50 text-blue-600' : 'hover:bg-blue-500/20 text-blue-400'}`}
                 >
                   <List className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">List</span>
                 </button>
-                {tb('Numbered list', () => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, n => `${n}. `), <ListOrdered className="w-3.5 h-3.5" />)}
-                {tb('Task list', () => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '- [ ] '), <ListChecks className="w-3.5 h-3.5" />)}
-                {tb('Quote', () => toggleLinePrefix(/^\s*>\s?/, () => '> '), <Quote className="w-3.5 h-3.5" />)}
+                {tb('Numbered list (enumerate)', () => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\begin{enumerate}'), <ListOrdered className="w-3.5 h-3.5" />)}
+                {tb('Checklist (itemize)', () => toggleLinePrefix(/^\s*([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?/, () => '\\item [$\\square$] '), <ListChecks className="w-3.5 h-3.5" />)}
+                {tb('Quote', () => toggleLinePrefix(/^\s*>\s?/, () => '\\begin{quote}'), <Quote className="w-3.5 h-3.5" />)}
                 {tb('Indent (Tab)', () => indentLines(1), <Indent className="w-3.5 h-3.5" />)}
                 {tb('Outdent (Shift+Tab)', () => indentLines(-1), <Outdent className="w-3.5 h-3.5" />)}
 
@@ -1209,7 +1314,7 @@ export default function RoadmapNotesModal({
                 {tb('Link (Ctrl+K)', insertLink, <Link2 className="w-3.5 h-3.5" />)}
                 {tb('Table', () => insertSnippet(TABLE_SNIPPET, true), <Table2 className="w-3.5 h-3.5" />)}
                 {tb('Code block', insertCodeBlock, <Code2 className="w-3.5 h-3.5" />)}
-                {tb('Divider', () => insertSnippet('\n\n---\n\n', true), <Minus className="w-3.5 h-3.5" />)}
+                {tb('Divider', () => insertSnippet('\n\n\\hrule\n\n', true), <Minus className="w-3.5 h-3.5" />)}
 
                 {divider}
 
@@ -1271,6 +1376,14 @@ export default function RoadmapNotesModal({
         </div>
         </div>
       </div>
+
+      <NoteExportModal
+        isOpen={Boolean(exportTarget)}
+        onClose={() => setExportTarget(null)}
+        title={exportTarget?.title || ''}
+        content={exportTarget?.content || ''}
+        isLight={isLight}
+      />
     </div>
   );
 }

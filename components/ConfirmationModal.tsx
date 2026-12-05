@@ -89,7 +89,7 @@ export default function ConfirmationModal({
   const needsInput = requireText || isPrompt;
 
   return createPortal(
-    <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
+    <div data-confirmation-modal="true" className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
         className={`absolute inset-0 bg-black/50 backdrop-blur-sm ${isLoading ? 'cursor-not-allowed' : ''}`}
