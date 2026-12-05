@@ -130,38 +130,23 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-// Normalize a note body so exported Markdown/LaTeX stays balanced and converts cleanly to PDF/Word
+// Normalize a note body so exported pure LaTeX stays balanced and compiles cleanly to PDF
 const normalizeDocumentSectionBody = (raw: string): string => {
-  let text = raw.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const text = raw.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   if (!text) return '';
 
-  const lines = text.split('\n');
-  let inFence = false;
-  let inDisplayMath = false;
-  for (const line of lines) {
-    const t = line.trim();
-    if (t.startsWith('```')) {
-      inFence = !inFence;
-    } else if (!inFence && t === '$$') {
-      inDisplayMath = !inDisplayMath;
-    }
-  }
-  if (inFence) text += '\n```';
-  if (inDisplayMath) text += '\n$$';
-
-  // Ensure blank lines around markdown headings and display blocks so page breaks / converters don't merge blocks
+  // Ensure blank lines around display blocks so sections & environments don't merge
   const padded = text
-    .replace(/([^\n])\n(#{1,6}\s)/g, '$1\n\n$2')
-    .replace(/([^\n])\n(\$\$|```|\\begin\{)/g, '$1\n\n$2')
-    .replace(/(\$\$|```|\\end\{[^}]+\})\n([^\n])/g, '$1\n\n$2');
+    .replace(/([^\n])\n(\$\$|\\begin\{)/g, '$1\n\n$2')
+    .replace(/(\$\$|\\end\{[^}]+\})\n([^\n])/g, '$1\n\n$2');
 
   return padded.replace(/\n{3,}/g, '\n\n').trim();
 };
 
 // Collect notes for a node and all descendants in exact Tree View pre-order
-// Formatted with clear heading levels, balanced blocks, and section dividers for clean PDF/Word layout
 const formatNodeTreeNotes = (node: RoadmapItem, depth = 0): string => {
-  const heading = `${'#'.repeat(Math.min(6, depth + 2))} ${node.title}`;
+  const cmd = depth === 0 ? '\\section*' : depth === 1 ? '\\subsection*' : '\\subsubsection*';
+  const heading = `${cmd}{${node.title}}`;
   const desc = normalizeDocumentSectionBody(node.description || '');
   const childSections = (node.subItems || [])
     .map((child) => formatNodeTreeNotes(child, depth + 1))
@@ -172,7 +157,7 @@ const formatNodeTreeNotes = (node: RoadmapItem, depth = 0): string => {
   const parts = [heading];
   if (desc) parts.push(desc);
   if (childSections.length > 0) {
-    const separator = depth === 0 ? '\n\n---\n\n' : '\n\n';
+    const separator = depth === 0 ? '\n\n\\hrule\n\n' : '\n\n';
     parts.push(childSections.join(separator));
   }
   return parts.join('\n\n');
@@ -183,7 +168,7 @@ const formatRoadmapTreeNotes = (roadmap: Roadmap): string => {
     .map((node) => formatNodeTreeNotes(node, 0))
     .filter(Boolean);
   if (nodeSections.length === 0) return '';
-  return `# ${roadmap.name}\n\n---\n\n${nodeSections.join('\n\n---\n\n')}`;
+  return `\\section*{${roadmap.name}}\n\n\\hrule\n\n${nodeSections.join('\n\n\\hrule\n\n')}`;
 };
 
 // --- Sub-Component 1: Vertical Timeline TreeNode ---

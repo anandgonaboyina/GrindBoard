@@ -18,9 +18,11 @@ import {
   Clock,
   HardDrive,
   Copy,
+  Sparkles,
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { copyText } from './LatexMarkdownEngine';
+import { buildLatexAiRepairPrompt } from '@/lib/latexAiPrompts';
 import {
   compileLatexDocument,
   precacheOfflineLatexPack,
@@ -49,6 +51,58 @@ function cleanTikzOrForestBlock(block: string): string {
     .replace(/\u2014/g, '---');
 }
 
+function extractTexErrorSummary(log: string): string | null {
+  if (!log) return null;
+  const lines = log.split('\n');
+  const idx = lines.findIndex((l) => l.startsWith('! '));
+  if (idx === -1) return null;
+  const slice: string[] = [lines[idx]];
+  for (let i = idx + 1; i < Math.min(lines.length, idx + 8); i++) {
+    const line = lines[i];
+    if (/^(Here is how much|No pages of output|==)/.test(line)) break;
+    if (line.trim()) slice.push(line);
+  }
+  return slice.join(' • ');
+}
+
+function escapeUnescapedAmpersandsInArg(arg: string): string {
+  return arg.replace(/(^|[^\\])&/g, '$1\\&');
+}
+
+function escapeAmpersandsInTextCommands(input: string): string {
+  const textCmdRe = /\\(?:textbf|textit|emph|texttt|underline|sout|st|section\*?|subsection\*?|subsubsection\*?|paragraph\*?)\s*\{/g;
+  let out = '';
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = textCmdRe.exec(input)) !== null) {
+    const braceStart = match.index + match[0].length - 1;
+    let depth = 0;
+    let braceEnd = -1;
+    for (let i = braceStart; i < input.length; i++) {
+      if (input[i] === '\\' && (input[i + 1] === '{' || input[i + 1] === '}' || input[i + 1] === '\\')) {
+        i++;
+        continue;
+      }
+      if (input[i] === '{') depth++;
+      else if (input[i] === '}') {
+        depth--;
+        if (depth === 0) {
+          braceEnd = i;
+          break;
+        }
+      }
+    }
+    if (braceEnd === -1) continue;
+    out += input.slice(last, braceStart + 1);
+    out += escapeUnescapedAmpersandsInArg(input.slice(braceStart + 1, braceEnd));
+    out += '}';
+    last = braceEnd + 1;
+    textCmdRe.lastIndex = last;
+  }
+  out += input.slice(last);
+  return out;
+}
+
 function normalizePureLatexBody(source: string): string {
   let text = source;
 
@@ -63,6 +117,40 @@ function normalizePureLatexBody(source: string): string {
     /\\begin\{(tikzpicture|forest|pgfpicture)\}([\s\S]*?)\\end\{\1\}/g,
     (full) => cleanTikzOrForestBlock(full)
   );
+
+  // Protect code, math, tabular, and diagram environments before escaping prose ampersands
+  const protectedBlocks: string[] = [];
+  const stash = (val: string) => {
+    const idx = protectedBlocks.length;
+    protectedBlocks.push(val);
+    return `@@LATEXPROT${idx}@@`;
+  };
+
+  text = text.replace(
+    /\\begin\{(lstlisting|verbatim|tikzpicture|forest|pgfpicture|align\*?|aligned|equation\*?|gather\*?|gathered|multline\*?|eqnarray\*?|flalign\*?|alignat\*?|cases|dcases|matrix|pmatrix|bmatrix|vmatrix|array)\}([\s\S]*?)\\end\{\1\}/g,
+    (full) => stash(full)
+  );
+  text = text.replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(^|[^\\])\$(?:\\.|[^$\n\\])+\$/g, (full, pfx = '') => {
+    if (pfx && full.startsWith(pfx)) {
+      return `${pfx}${stash(full.slice(pfx.length))}`;
+    }
+    return stash(full);
+  });
+
+  // Escape & inside inline text formatting commands everywhere (even inside tabular headers like \textbf{Space & Key Note})
+  text = escapeAmpersandsInTextCommands(text);
+
+  // Protect tabular environments so column & separators stay intact, then escape bare prose & outside tables
+  text = text.replace(
+    /\\begin\{(tabular\*?|tabularx|tabulary|longtable|tblr)\}([\s\S]*?)\\end\{\1\}/g,
+    (full) => stash(escapeAmpersandsInTextCommands(full))
+  );
+  text = text.replace(/(^|[^\\])&/g, '$1\\&');
+
+  // Restore protected blocks in reverse order
+  for (let i = protectedBlocks.length - 1; i >= 0; i--) {
+    text = text.replace(`@@LATEXPROT${i}@@`, () => protectedBlocks[i]);
+  }
 
   return text
     .replace(/\u2014/g, '---')
@@ -117,7 +205,7 @@ function ensureCompleteLatexDocument(source: string, engine: LatexEngineType = '
   if (usesTikz || usesForest) {
     preamble.push('\\usepackage{tikz}');
     preamble.push(
-      '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix}'
+      '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix,shadows}'
     );
   }
   if (usesForest) {
@@ -289,6 +377,7 @@ export function TrueLatexDocumentViewer({
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [compileLog, setCompileLog] = useState('');
   const [copiedLog, setCopiedLog] = useState(false);
+  const [copiedAiFix, setCopiedAiFix] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offlineBlocked, setOfflineBlocked] = useState(false);
   const [fromCache, setFromCache] = useState(false);
@@ -347,7 +436,9 @@ export function TrueLatexDocumentViewer({
     } else {
       if (res.pdf) setPdfBytes(res.pdf);
       setOfflineBlocked(Boolean(res.offlineBlocked));
-      setErrorMsg(res.error || 'Compilation failed');
+      const detail = extractTexErrorSummary(res.log || '');
+      setErrorMsg(detail || res.error || 'Compilation failed');
+      setShowLog(true);
       setStatus({ phase: 'error', message: res.error || 'Compilation failed' });
     }
   };
@@ -380,6 +471,18 @@ export function TrueLatexDocumentViewer({
     }
   };
 
+  const handleCopyAiFix = async () => {
+    const prompt = buildLatexAiRepairPrompt({
+      title,
+      source: content,
+      log: compileLog || errorMsg || 'TeX compilation failed.',
+    });
+    if (await copyText(prompt)) {
+      setCopiedAiFix(true);
+      setTimeout(() => setCopiedAiFix(false), 2000);
+    }
+  };
+
   const handleCacheOfflinePack = async () => {
     setErrorMsg(null);
     const res = await precacheOfflineLatexPack();
@@ -395,6 +498,7 @@ export function TrueLatexDocumentViewer({
 
   const handleSaveR2Url = async () => {
     await setCustomLatexWasmBaseUrl(r2Input);
+    setR2Input(getConfiguredLatexWasmBaseUrl());
     setShowR2Config(false);
     refreshOfflineStats();
     runCompile(false);
@@ -716,11 +820,26 @@ export function TrueLatexDocumentViewer({
               {offlineBlocked ? <WifiOff className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
               <span className="break-words">{errorMsg || downloadState.error}</span>
             </span>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+              {!offlineBlocked && (
+                <button
+                  type="button"
+                  onClick={handleCopyAiFix}
+                  title="Copy this failed note + error log as an AI repair prompt to get fixed pure LaTeX"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+                    copiedAiFix
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
+                  }`}
+                >
+                  {copiedAiFix ? <CheckCircle2 className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
+                  <span>{copiedAiFix ? 'Copied AI Fix!' : 'Copy AI Fix Prompt'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopyLog}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/15 hover:bg-black/25 text-[10px] font-bold"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/15 hover:bg-black/25 text-[10px] font-bold"
               >
                 {copiedLog ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 <span>{copiedLog ? 'Copied!' : 'Copy Log'}</span>
@@ -728,7 +847,7 @@ export function TrueLatexDocumentViewer({
               <button
                 type="button"
                 onClick={() => runCompile(false)}
-                className="underline font-black text-[11px]"
+                className="underline font-black text-[11px] px-1"
               >
                 Retry
               </button>

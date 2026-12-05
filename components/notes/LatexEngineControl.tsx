@@ -19,9 +19,11 @@ import {
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { copyText } from './LatexMarkdownEngine';
+import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
 import {
   compileLatexDocument,
   precacheOfflineLatexPack,
+  verifyOfflineLatexPack,
   getConfiguredLatexWasmBaseUrl,
   setCustomLatexWasmBaseUrl,
   useLatexDownloadState,
@@ -156,6 +158,8 @@ export function LatexEngineDrawer({
   const [showAdvanced, setShowAdvanced] = useState(variant === 'settings');
   const [r2Input, setR2Input] = useState(() => getConfiguredLatexWasmBaseUrl());
   const [urlSaved, setUrlSaved] = useState(false);
+  const [packBusy, setPackBusy] = useState(false);
+  const [packNotice, setPackNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [testRunning, setTestRunning] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -164,6 +168,7 @@ export function LatexEngineDrawer({
   } | null>(null);
   const [showTestLog, setShowTestLog] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
 
   const refreshStats = async () => {
     const s = await getLatexOfflineStatus();
@@ -175,20 +180,60 @@ export function LatexEngineDrawer({
   }, [downloadState.active, compileState.active]);
 
   const handleDownloadFullPack = async () => {
+    if (packBusy || downloadState.active) return;
     setTestResult(null);
-    await precacheOfflineLatexPack();
-    await refreshStats();
+    setPackNotice(null);
+    setPackBusy(true);
+    try {
+      if (offlineStats.fullPackReady) {
+        const res = await verifyOfflineLatexPack();
+        await refreshStats();
+        if (res.ok) {
+          setPackNotice({
+            ok: true,
+            text:
+              res.repairedCount > 0
+                ? `Verified & repaired ${res.repairedCount} file(s). All ${res.totalCount} offline LaTeX assets are ready.`
+                : `Verified! All ${res.verifiedCount}/${res.totalCount} offline LaTeX engine files are cached & intact.`,
+          });
+        } else {
+          setPackNotice({
+            ok: false,
+            text: res.error || 'Verification failed.',
+          });
+        }
+      } else {
+        const res = await precacheOfflineLatexPack();
+        await refreshStats();
+        if (res.ok) {
+          setPackNotice({
+            ok: true,
+            text: 'Full offline LaTeX pack cached and ready!',
+          });
+        } else if (res.error && res.error !== 'OFFLINE_NO_WASM') {
+          setPackNotice({ ok: false, text: res.error });
+        }
+      }
+    } finally {
+      setPackBusy(false);
+    }
   };
 
   const handleClearCache = async () => {
     await clearAllOfflineWasmAssets();
     setTestResult(null);
+    setPackNotice(null);
     await refreshStats();
   };
 
   const handleSaveUrl = async () => {
     await setCustomLatexWasmBaseUrl(r2Input);
+    setR2Input(getConfiguredLatexWasmBaseUrl());
     setUrlSaved(true);
+    setPackNotice({
+      ok: true,
+      text: 'CDN URL saved locally in your browser (preserved across sign-out).',
+    });
     setTimeout(() => setUrlSaved(false), 1800);
     await refreshStats();
   };
@@ -216,6 +261,13 @@ export function LatexEngineDrawer({
         log: res.log,
       });
       setShowTestLog(true);
+    }
+  };
+
+  const handleCopyRules = async () => {
+    if (await copyText(buildLatexAiRulesPrompt())) {
+      setCopiedRules(true);
+      setTimeout(() => setCopiedRules(false), 1800);
     }
   };
 
@@ -277,11 +329,29 @@ export function LatexEngineDrawer({
           {!downloadState.active && (
             <button
               type="button"
+              disabled={packBusy}
               onClick={handleDownloadFullPack}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[10px] sm:text-xs font-bold transition-colors"
+              title={
+                offlineStats.fullPackReady
+                  ? 'Check integrity of locally cached TeX engine files and repair any missing chunks'
+                  : 'Download the full offline LaTeX WebAssembly pack for PDF export'
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-[10px] sm:text-xs font-bold transition-colors cursor-pointer"
             >
-              <CloudDownload className="w-3 h-3" />
-              <span>{offlineStats.fullPackReady ? 'Verify Pack' : 'Download Full Pack'}</span>
+              {packBusy ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <CloudDownload className="w-3 h-3" />
+              )}
+              <span>
+                {packBusy
+                  ? offlineStats.fullPackReady
+                    ? 'Verifying...'
+                    : 'Downloading...'
+                  : offlineStats.fullPackReady
+                  ? 'Verify Pack'
+                  : 'Download Full Pack'}
+              </span>
             </button>
           )}
 
@@ -314,6 +384,24 @@ export function LatexEngineDrawer({
               <span>Compile Note</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleCopyRules}
+            title="Copy strict GrindBoard LaTeX rules to paste into ChatGPT / Claude / Cursor"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] sm:text-xs font-bold transition-colors ${
+              copiedRules
+                ? isLight
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                : isLight
+                ? 'bg-indigo-50 border-indigo-200 hover:bg-indigo-100 text-indigo-700'
+                : 'bg-indigo-500/15 border-indigo-500/30 hover:bg-indigo-500/25 text-indigo-300'
+            }`}
+          >
+            {copiedRules ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedRules ? 'Copied Rules!' : 'Copy LaTeX Rules'}</span>
+          </button>
 
           <button
             type="button"
@@ -421,6 +509,32 @@ export function LatexEngineDrawer({
         </div>
       )}
 
+      {packNotice && !downloadState.active && (
+        <div
+          className={`p-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+            packNotice.ok
+              ? isLight
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-emerald-950/30 border-emerald-500/30 text-emerald-200'
+              : isLight
+              ? 'bg-red-50 border-red-200 text-red-700'
+              : 'bg-red-950/30 border-red-500/30 text-red-300'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 font-semibold min-w-0">
+            {packNotice.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+            <span className="break-words">{packNotice.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPackNotice(null)}
+            className="text-[10px] font-bold opacity-70 hover:opacity-100 shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {testResult && !compileState.active && (
         <div
           className={`p-2.5 rounded-xl border space-y-2 text-xs ${
@@ -507,7 +621,7 @@ export function LatexEngineDrawer({
             </button>
           </div>
           <p className={`text-[10px] leading-snug ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-            Notes using <code className="font-mono">\documentclass</code> or <code className="font-mono">\begin&#123;document&#125;</code> auto-compile to PDF in Read mode; Markdown &amp; math notes render in Rich View automatically.
+            Read Mode renders pure LaTeX notes &amp; TikZ/Forest diagrams offline; use <span className="font-semibold">Copy / Export → PDF</span> to compile and download full TeX PDFs.
           </p>
         </div>
       )}

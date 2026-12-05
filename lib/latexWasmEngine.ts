@@ -635,8 +635,8 @@ export async function ensureAssetsCached(
 export async function precacheOfflineLatexPack(): Promise<{ ok: boolean; error?: string }> {
   const baseUrl = getConfiguredLatexWasmBaseUrl();
   const manifest = await fetchManifest(baseUrl);
-  // texlive-extra.data is a strict 100% superset of basic + recommended (~385 MB total vs ~634 MB if duplicated)
-  const fullFiles = determineNeededFilesForTier('extra', manifest, true);
+  // texlive-extra.data is a strict 100% superset of basic + recommended; skip optional biber until needed
+  const fullFiles = determineNeededFilesForTier('extra', manifest, false);
   const res = await ensureAssetsCached(fullFiles, 'full');
   if (!res.ok) return res;
   try {
@@ -645,6 +645,90 @@ export async function precacheOfflineLatexPack(): Promise<{ ok: boolean; error?:
     /* worker initializes on demand */
   }
   return { ok: true };
+}
+
+export async function verifyOfflineLatexPack(): Promise<{
+  ok: boolean;
+  verifiedCount: number;
+  totalCount: number;
+  repairedCount: number;
+  error?: string;
+}> {
+  if (typeof window === 'undefined' || !('caches' in window)) {
+    return {
+      ok: false,
+      verifiedCount: 0,
+      totalCount: 0,
+      repairedCount: 0,
+      error: 'Browser CacheStorage is not available.',
+    };
+  }
+
+  const baseUrl = getConfiguredLatexWasmBaseUrl();
+  await syncBaseUrlToWorkerConfig(baseUrl);
+  const manifest = await fetchManifest(baseUrl);
+  const requiredFiles = determineNeededFilesForTier('extra', manifest, false);
+  const wasmCache = await caches.open(LATEX_WASM_CACHE_NAME);
+
+  const missingOrCorrupt: string[] = [];
+  let verifiedCount = 0;
+
+  for (const name of requiredFiles) {
+    const url = joinAssetUrl(baseUrl, name);
+    const match = await wasmCache.match(url);
+    if (!match) {
+      missingOrCorrupt.push(name);
+      continue;
+    }
+    const lenHeader = Number(match.headers.get('content-length') || '0');
+    if (lenHeader > 0) {
+      verifiedCount++;
+    } else {
+      const buf = await match.clone().arrayBuffer();
+      if (buf.byteLength > 0) verifiedCount++;
+      else {
+        await wasmCache.delete(url);
+        missingOrCorrupt.push(name);
+      }
+    }
+  }
+
+  if (missingOrCorrupt.length === 0) {
+    return {
+      ok: true,
+      verifiedCount,
+      totalCount: requiredFiles.length,
+      repairedCount: 0,
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      verifiedCount,
+      totalCount: requiredFiles.length,
+      repairedCount: 0,
+      error: `${missingOrCorrupt.length} engine file(s) missing offline (${missingOrCorrupt.slice(0, 2).join(', ')}). Connect to internet and retry.`,
+    };
+  }
+
+  const repairRes = await ensureAssetsCached(missingOrCorrupt, 'full');
+  if (!repairRes.ok) {
+    return {
+      ok: false,
+      verifiedCount,
+      totalCount: requiredFiles.length,
+      repairedCount: 0,
+      error: repairRes.error || 'Failed to repair missing LaTeX engine files.',
+    };
+  }
+
+  return {
+    ok: true,
+    verifiedCount: requiredFiles.length,
+    totalCount: requiredFiles.length,
+    repairedCount: missingOrCorrupt.length,
+  };
 }
 
 // ============================================================================
@@ -745,6 +829,7 @@ export function compileLatexDocument(
     engine?: LatexEngineType;
     rerun?: boolean;
     forceRecompile?: boolean;
+    offlineOnly?: boolean;
     onStatus?: (status: LatexCompileStatus) => void;
   } = {}
 ): Promise<LatexCompileResponse> {
@@ -783,19 +868,34 @@ export function compileLatexDocument(
     }
 
     try {
+      if (options.offlineOnly) {
+        const offlineStatus = await getLatexOfflineStatus();
+        if (!offlineStatus.fullPackReady) {
+          return {
+            success: false,
+            log: '',
+            offlineBlocked: true,
+            error: 'Offline TeX pack not downloaded yet (open Export → PDF first to download).',
+          };
+        }
+      }
+
       const baseUrl = getConfiguredLatexWasmBaseUrl();
-      const manifest = await fetchManifest(baseUrl);
+      const manifest = options.offlineOnly ? null : await fetchManifest(baseUrl);
       const requiredTier = await resolveBestAvailableTier(detectRequiredTierForSource(source));
-      const neededFiles = determineNeededFilesForTier(requiredTier, manifest, false);
+      const needsBiber = /\\(?:bibliography|addbibresource|printbibliography)\b/.test(source);
+      const neededFiles = determineNeededFilesForTier(requiredTier, manifest, needsBiber);
 
-      reportStatus({
-        phase: 'downloading-engine',
-        message: 'Ensuring offline TeX packages are cached...',
-      });
+      if (!options.offlineOnly) {
+        reportStatus({
+          phase: 'downloading-engine',
+          message: 'Ensuring offline TeX packages are cached...',
+        });
 
-      const dlRes = await ensureAssetsCached(neededFiles, requiredTier === 'extra' ? 'full' : 'required');
-      if (!dlRes.ok) {
-        throw new Error(dlRes.error || 'Failed to cache TeX WASM assets');
+        const dlRes = await ensureAssetsCached(neededFiles, requiredTier === 'extra' ? 'full' : 'required');
+        if (!dlRes.ok) {
+          throw new Error(dlRes.error || 'Failed to cache TeX WASM assets');
+        }
       }
 
       const runner = await getOrInitRunner(requiredTier, reportStatus);

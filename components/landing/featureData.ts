@@ -87,9 +87,9 @@ export const CORE_FEATURES = [
     glow: 'from-cyan-500/20 to-transparent'
   },
   {
-    id: 'markdown-notes',
-    title: 'Markdown Knowledge Base',
-    description: 'Integrated rich-text note-taking. Document your journey, save code snippets, and organize your thoughts without leaving the dash.',
+    id: 'latex-notes',
+    title: 'True LaTeX Knowledge Base',
+    description: 'Integrated pure LaTeX study notes with offline KaTeX math, TikZ diagrams, code listings, and client-side TeX PDF export.',
     icon: BookOpen,
     color: 'text-indigo-500',
     bg: 'bg-indigo-500/10 border-indigo-500/20',

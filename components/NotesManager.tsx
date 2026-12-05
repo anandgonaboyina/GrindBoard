@@ -28,6 +28,7 @@ import {
 import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/LatexEngineControl';
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
+import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -48,6 +49,7 @@ interface DayEditorBlockProps {
   onCopyDate?: (date: string, text: string) => void;
   onExportDatePdf?: (date: string, text: string) => void;
   onChange: (val: string) => void;
+  onSaveStatusChange?: (status: 'pending' | 'saved') => void;
   onFocusDate: (date: string) => void;
   onHistoryStateChange: () => void;
   registerHandle: (date: string, handle: DayEditorHandle | null) => void;
@@ -64,6 +66,7 @@ function DayEditorBlock({
   onCopyDate,
   onExportDatePdf,
   onChange,
+  onSaveStatusChange,
   onFocusDate,
   onHistoryStateChange,
   registerHandle
@@ -74,6 +77,8 @@ function DayEditorBlock({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const contentRef = useRef(normalizedInitial);
   const onChangeRef = useRef(onChange);
+  const onSaveStatusRef = useRef(onSaveStatusChange);
+  const lastSavedRef = useRef(normalizedInitial);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stackRef = useRef<string[]>([normalizedInitial]);
@@ -83,10 +88,15 @@ function DayEditorBlock({
     onChangeRef.current = onChange;
   }, [onChange]);
 
+  useEffect(() => {
+    onSaveStatusRef.current = onSaveStatusChange;
+  }, [onSaveStatusChange]);
+
   // Sync incoming cloud updates when textarea is not actively focused
   useEffect(() => {
     if (normalizedInitial !== contentRef.current && document.activeElement !== textareaRef.current) {
       contentRef.current = normalizedInitial;
+      lastSavedRef.current = normalizedInitial;
       setContent(normalizedInitial);
       stackRef.current = [normalizedInitial];
       idxRef.current = 0;
@@ -96,9 +106,12 @@ function DayEditorBlock({
 
   const scheduleCloudSave = (val: string) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    onSaveStatusRef.current?.('pending');
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
+      lastSavedRef.current = val;
       onChangeRef.current(val);
+      onSaveStatusRef.current?.('saved');
     }, 1500);
   };
 
@@ -107,7 +120,11 @@ function DayEditorBlock({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    onChangeRef.current(contentRef.current);
+    if (contentRef.current !== lastSavedRef.current) {
+      lastSavedRef.current = contentRef.current;
+      onChangeRef.current(contentRef.current);
+      onSaveStatusRef.current?.('saved');
+    }
   };
 
   // Save cleanly on unmount
@@ -471,7 +488,7 @@ function DayEditorBlock({
         onChange={e => handleTextChange(e.target.value)}
         onKeyDown={handleKeyDown}
         spellCheck={false}
-        placeholder={isToday ? 'Write notes, paste full LaTeX documents or AI Markdown/LaTeX responses... (Hold right-click & drag to scroll)' : `Notes for ${date}...`}
+        placeholder={isToday ? 'Write pure LaTeX notes, formulas ($...$), tables, or TikZ diagrams... (Hold right-click & drag to scroll)' : `Pure LaTeX notes for ${date}...`}
         className={`block w-full resize-none overflow-hidden outline-none text-xs sm:text-sm font-medium leading-relaxed p-3 sm:p-4 rounded-xl sm:rounded-2xl border transition-all ${
           scrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''
         } ${
@@ -643,8 +660,10 @@ function NotepadModal({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
   const [copiedNote, setCopiedNote] = useState(false);
   const [copiedDateKey, setCopiedDateKey] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
   const [, forceToolbarUpdate] = useState(0);
 
   const editHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -727,6 +746,7 @@ function NotepadModal({
     setActiveDate(todayStr);
     setMathPanel(false);
     setPendingWriteMath(null);
+    setSaveStatus('idle');
     hideEditScrollHint();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeNote?.id]);
@@ -827,28 +847,36 @@ function NotepadModal({
 
   const copyPrompt = async () => {
     const title = activeNote?.title || "Today's Study Notes";
-    const ok = await copyText(
-      `Provide clean, pure LaTeX study notes (without Markdown syntax like #, **, or |---|) for "${title}" using \\section*{...}, \\subsection*{...}, \\begin{itemize} / \\begin{enumerate} with \\item, \\begin{tabular} tables, \\textbf{...} for key terms, \\begin{lstlisting} for code blocks, and LaTeX math ($...$ inline and $$...$$ display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$).`
-    );
+    const ok = await copyText(buildLatexAiRulesPrompt(title));
     if (ok) {
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 2000);
     }
   };
 
+  const copyLatexRules = async () => {
+    const ok = await copyText(buildLatexAiRulesPrompt());
+    if (ok) {
+      setCopiedRules(true);
+      setTimeout(() => setCopiedRules(false), 2000);
+    }
+  };
+
   const copyWholeNote = async () => {
-    const liveHandle = editorHandlesRef.current.get(activeDate);
-    const activeRaw = liveHandle ? liveHandle.getContent() : normalizeEntryText(entries[activeDate] || entries[todayStr] || '');
-    const fallbackAll = existingDates
+    const nonEmpty = existingDates
       .map(d => {
         const h = editorHandlesRef.current.get(d);
         const txt = h ? h.getContent() : normalizeEntryText(entries[d] || '');
-        return txt.trim() ? `## ${d}\n\n${txt.trim()}` : '';
+        return txt.trim() ? { d, txt: txt.trim() } : null;
       })
-      .filter(Boolean)
-      .join('\n\n---\n\n');
+      .filter((x): x is { d: string; txt: string } => Boolean(x));
 
-    const toCopy = activeRaw.trim() ? activeRaw : fallbackAll;
+    const fallbackAll =
+      nonEmpty.length <= 1
+        ? nonEmpty[0]?.txt || ''
+        : nonEmpty.map(({ d, txt }) => `\\section*{${d}}\n\n${txt}`).join('\n\n\\hrule\n\n');
+
+    const toCopy = fallbackAll;
     if (toCopy && (await copyText(toCopy))) {
       setCopiedNote(true);
       setTimeout(() => setCopiedNote(false), 1800);
@@ -1324,6 +1352,17 @@ function NotepadModal({
               </div>
 
               <div className="flex items-center gap-1 shrink-0 relative">
+                {saveStatus !== 'idle' && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full mr-0.5 shrink-0 ${
+                      saveStatus === 'pending'
+                        ? isLight ? 'bg-amber-50 text-amber-600' : 'bg-amber-500/15 text-amber-300'
+                        : isLight ? 'bg-emerald-50 text-emerald-600' : 'bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {saveStatus === 'pending' ? 'Saving...' : 'Auto-saved'}
+                  </span>
+                )}
                 <button
                   onClick={scrollToToday}
                   className={`px-2 py-1 rounded-lg transition-all flex items-center gap-1 text-[10px] sm:text-xs font-bold ${
@@ -1510,23 +1549,22 @@ function NotepadModal({
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                 <CopyExportDropdown
-                  title={`${activeNote.title || 'notes'}-${activeDate}`}
+                  title={activeNote.title || 'notes'}
                   getContent={() => {
-                    const liveHandle = editorHandlesRef.current.get(activeDate);
-                    const activeRaw = liveHandle
-                      ? liveHandle.getContent()
-                      : normalizeEntryText(entries[activeDate] || entries[todayStr] || '');
-                    if (activeRaw.trim()) return activeRaw;
-                    return existingDates
+                    const nonEmpty = existingDates
                       .map(d => {
-                        const h = editorHandlesRef.current.get(d);
+                        const h = (view === 'read' && isVisualEdit)
+                          ? visualHandlesRef.current.get(d)
+                          : editorHandlesRef.current.get(d);
                         const txt = h ? h.getContent() : normalizeEntryText(entries[d] || '');
-                        return txt.trim() ? `\\section*{${d}}\n\n${txt.trim()}` : '';
+                        return txt.trim() ? { d, txt: txt.trim() } : null;
                       })
-                      .filter(Boolean)
-                      .join('\n\n\\hrule\n\n');
+                      .filter((x): x is { d: string; txt: string } => Boolean(x));
+                    if (nonEmpty.length === 0) return '';
+                    if (nonEmpty.length === 1) return nonEmpty[0].txt;
+                    return nonEmpty.map(({ d, txt }) => `\\section*{${d}}\n\n${txt}`).join('\n\n\\hrule\n\n');
                   }}
                   isLight={isLight}
                   label="Copy / Export"
@@ -1534,8 +1572,32 @@ function NotepadModal({
                 />
 
                 <button
+                  onClick={copyLatexRules}
+                  title="Copy strict GrindBoard LaTeX rules to paste into any AI chat or custom instructions"
+                  className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 shrink-0 ${
+                    copiedRules
+                      ? isLight
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                      : isLight
+                      ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
+                      : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200'
+                  }`}
+                >
+                  {copiedRules ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3 shrink-0" /> Copied Rules
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 shrink-0" /> LaTeX Rules
+                    </>
+                  )}
+                </button>
+
+                <button
                   onClick={copyPrompt}
-                  title="Copy AI prompt to generate pure LaTeX notes"
+                  title="Copy AI prompt with strict LaTeX rules for this note"
                   className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 shrink-0 ${
                     copiedPrompt
                       ? isLight
@@ -1651,8 +1713,9 @@ function NotepadModal({
                       scrollMode={scrollMode}
                       copiedDateKey={copiedDateKey}
                       onCopyDate={handleCopyDateContent}
-                      onExportDatePdf={(d, txt) => setExportTarget({ title: `${activeNote.title || 'notes'}-${d}`, content: txt })}
+                      onExportDatePdf={(d, txt) => setExportTarget({ title: `${activeNote.title || 'notes'} - ${d}`, content: txt })}
                       onChange={val => updateNoteEntry(activeNote.id, date, val)}
+                      onSaveStatusChange={setSaveStatus}
                       onFocusDate={setActiveDate}
                       onHistoryStateChange={() => forceToolbarUpdate(n => n + 1)}
                       registerHandle={registerHandle}
@@ -1701,7 +1764,10 @@ function NotepadModal({
                               scrollMode={scrollMode}
                               minHeight={isToday ? 140 : 64}
                               placeholder={isToday ? 'Click here to edit directly in formatted view...' : `Edit notes for ${date}...`}
-                              onChange={val => updateNoteEntry(activeNote.id, date, val)}
+                              onChange={val => {
+                                updateNoteEntry(activeNote.id, date, val);
+                                setSaveStatus('saved');
+                              }}
                               onFocus={() => {
                                 setActiveDate(date);
                                 forceToolbarUpdate(n => n + 1);
@@ -1711,7 +1777,12 @@ function NotepadModal({
                             />
                           ) : dayText.trim() ? (
                             <div className={isLight ? 'text-slate-800' : 'text-slate-200'}>
-                              <FormattedNoteReader content={dayText} isLight={isLight} katexReady={katexReady} />
+                              <FormattedNoteReader
+                                content={dayText}
+                                isLight={isLight}
+                                katexReady={katexReady}
+                                noteTitle={`${activeNote.title || 'Notes'} - ${date}`}
+                              />
                             </div>
                           ) : (
                             <button

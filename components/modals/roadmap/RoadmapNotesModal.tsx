@@ -23,6 +23,7 @@ import {
 import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/LatexEngineControl';
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
+import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
 
 interface RoadmapNotesModalProps {
   note: RoadmapItem;
@@ -116,6 +117,7 @@ export default function RoadmapNotesModal({
   const [scrollMode, setScrollMode] = useState(false);
   const [showEditScrollHint, setShowEditScrollHint] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
   const [copiedNote, setCopiedNote] = useState(false);
   const [mathPanel, setMathPanel] = useState(false);
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
@@ -603,12 +605,18 @@ export default function RoadmapNotesModal({
   }, [content, view]);
 
   const copyPrompt = async () => {
-    const ok = await copyText(
-      `Provide clean, pure LaTeX study notes (without Markdown syntax like #, **, or |---|) for "${note.title}" using \\section*{...}, \\subsection*{...}, \\begin{itemize} / \\begin{enumerate} with \\item, \\begin{tabular} tables, \\textbf{...} for key terms, \\begin{lstlisting} for code blocks, and LaTeX math ($...$ inline and $$...$$ display formulas, e.g. $d_{nodal} = d_{proc} + d_{queue}$).`
-    );
+    const ok = await copyText(buildLatexAiRulesPrompt(note.title));
     if (ok) {
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 2000);
+    }
+  };
+
+  const copyLatexRules = async () => {
+    const ok = await copyText(buildLatexAiRulesPrompt());
+    if (ok) {
+      setCopiedRules(true);
+      setTimeout(() => setCopiedRules(false), 2000);
     }
   };
 
@@ -1089,7 +1097,7 @@ export default function RoadmapNotesModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
             <CopyExportDropdown
               title={liveNote.title}
               getContent={() => contentRef.current}
@@ -1098,8 +1106,19 @@ export default function RoadmapNotesModal({
               onOpenPdfExport={(txt, t) => setExportTarget({ title: t, content: txt })}
             />
             <button
+              onClick={copyLatexRules}
+              title="Copy strict GrindBoard LaTeX rules to paste into any AI chat or custom instructions"
+              className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 ${
+                copiedRules
+                  ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
+                  : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700' : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-slate-200'
+              }`}
+            >
+              {copiedRules ? <><CheckCircle2 className="w-3 h-3 shrink-0" /> Copied Rules</> : <><Copy className="w-3 h-3 shrink-0" /> LaTeX Rules</>}
+            </button>
+            <button
               onClick={copyPrompt}
-              title="Copy AI prompt to generate pure LaTeX notes"
+              title="Copy AI prompt with strict LaTeX rules for this node"
               className={`font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] border transition-all active:scale-95 ${
                 copiedPrompt
                   ? isLight ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
@@ -1191,7 +1210,7 @@ export default function RoadmapNotesModal({
                 onChange={e => handleTextChange(e.target.value)}
                 onKeyDown={handleKeyDown}
                 spellCheck={false}
-                placeholder="Write notes, paste full LaTeX documents or AI Markdown/LaTeX responses... (Hold right-click & drag to scroll)"
+                placeholder="Write pure LaTeX notes, formulas ($...$), tables, or TikZ diagrams... (Hold right-click & drag to scroll)"
                 className={`block w-full min-h-[60vh] p-3.5 sm:p-5 pb-32 resize-none overflow-hidden outline-none bg-transparent text-xs sm:text-sm font-medium leading-relaxed ${
                   scrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''
                 } ${
@@ -1220,7 +1239,7 @@ export default function RoadmapNotesModal({
                     No notes to read yet. Switch to Write or click Edit Output to add notes.
                   </div>
                 ) : (
-                  <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} />
+                  <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} noteTitle={liveNote.title} />
                 )}
               </div>
             </ScrollableWithArrows>

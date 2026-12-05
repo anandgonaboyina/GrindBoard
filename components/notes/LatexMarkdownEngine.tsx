@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { compileLatexDocument } from '@/lib/latexWasmEngine';
 import { getLatexOfflineStatus } from '@/lib/latexCache';
+import { buildLatexAiRepairPrompt } from '@/lib/latexAiPrompts';
 
 /* ============================================================================
  * Utilities & Legacy HTML Normalizer
@@ -514,7 +515,7 @@ function TableShell({
               setTimeout(() => setCopied(false), 1500);
             }
           }}
-          title="Copy table as Markdown"
+          title="Copy table as LaTeX"
           className={`absolute top-1 right-1 z-10 flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-md transition-opacity ${
             copied
               ? 'opacity-100 bg-emerald-500/20 text-emerald-500'
@@ -579,49 +580,82 @@ function TikzDiagramBlock({
   envName,
   isLight,
   forEditable = false,
+  docClassLine = '',
+  docPreamble = '',
+  noteTitle,
+  fullNoteSource,
 }: {
   rawSource: string;
   envName: string;
   isLight: boolean;
   forEditable?: boolean;
+  docClassLine?: string;
+  docPreamble?: string;
+  noteTitle?: string;
+  fullNoteSource?: string;
 }) {
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [compileLog, setCompileLog] = useState<string>('');
+  const [showLog, setShowLog] = useState(false);
+  const [copiedLog, setCopiedLog] = useState(false);
+  const [copiedAiFix, setCopiedAiFix] = useState(false);
   const [offlineAvailable, setOfflineAvailable] = useState<boolean | null>(null);
 
-  const compileDiagram = React.useCallback(async (forceRun = false) => {
+  const compileDiagram = React.useCallback(async (allowDownload = false) => {
     setLoading(true);
     setErrorMsg(null);
     try {
       const cleaned = cleanTikzSource(rawSource.trim());
-      const doc = [
-        '\\documentclass[11pt]{article}',
-        '\\usepackage[margin=0.25in, paperwidth=24cm, paperheight=24cm]{geometry}',
-        '\\usepackage[utf8]{inputenc}',
-        '\\usepackage[T1]{fontenc}',
-        '\\usepackage{amsmath, amssymb, xcolor, tikz}',
-        ...(envName === 'forest' || /\\begin\{forest\}/.test(cleaned) ? ['\\usepackage{forest}'] : []),
-        '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix}',
-        '\\definecolor{primaryBlue}{HTML}{2563EB}',
-        '\\definecolor{accentTeal}{HTML}{0D9488}',
-        '\\definecolor{dangerRed}{HTML}{DC2626}',
-        '\\definecolor{warnAmber}{HTML}{D97706}',
-        '\\definecolor{bgLight}{HTML}{F8FAFC}',
-        '\\definecolor{bgc}{HTML}{F8FAFC}',
-        '\\pagestyle{empty}',
-        '\\begin{document}',
-        '\\noindent',
-        cleaned,
-        '\\end{document}',
-      ].join('\n');
+      const usesStandalone = /\{standalone\}/.test(docClassLine);
+      const filteredPreamble = docPreamble
+        ? docPreamble
+            .replace(/\\usepackage(?:\[[^\]]*\])?\{(?:geometry|inputenc|fontenc|amsmath|amssymb|xcolor|tikz|forest)\}/g, '')
+            .trim()
+        : '';
+
+      const doc = usesStandalone
+        ? [
+            docClassLine,
+            docPreamble,
+            '\\begin{document}',
+            cleaned,
+            '\\end{document}',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : [
+            '\\documentclass[11pt]{article}',
+            '\\usepackage[margin=0.25in, paperwidth=28cm, paperheight=28cm]{geometry}',
+            '\\usepackage[utf8]{inputenc}',
+            '\\usepackage[T1]{fontenc}',
+            '\\usepackage{amsmath, amssymb, xcolor, tikz}',
+            ...(envName === 'forest' || /\\begin\{forest\}/.test(cleaned) ? ['\\usepackage{forest}'] : []),
+            '\\usetikzlibrary{arrows.meta,positioning,shapes.multipart,shapes.geometric,calc,fit,trees,matrix,shadows}',
+            '\\definecolor{primaryBlue}{HTML}{2563EB}',
+            '\\definecolor{accentTeal}{HTML}{0D9488}',
+            '\\definecolor{dangerRed}{HTML}{DC2626}',
+            '\\definecolor{warnAmber}{HTML}{D97706}',
+            '\\definecolor{bgLight}{HTML}{F8FAFC}',
+            '\\definecolor{bgc}{HTML}{F8FAFC}',
+            ...(filteredPreamble ? [filteredPreamble] : []),
+            '\\pagestyle{empty}',
+            '\\begin{document}',
+            '\\noindent',
+            cleaned,
+            '\\end{document}',
+          ].join('\n');
 
       const res = await compileLatexDocument(doc, {
         engine: 'pdflatex',
+        offlineOnly: !allowDownload,
       });
 
+      setCompileLog(res.log || '');
       if (!res.success || !res.pdf) {
-        setErrorMsg(res.offlineBlocked ? 'offline-blocked' : (res.error || 'Could not compile diagram'));
+        const logErr = (res.log || '').split('\n').find((l) => l.startsWith('! '));
+        setErrorMsg(res.offlineBlocked ? 'offline-blocked' : (logErr || res.error || 'Could not compile diagram'));
         setLoading(false);
         return;
       }
@@ -687,16 +721,16 @@ function TikzDiagramBlock({
     } finally {
       setLoading(false);
     }
-  }, [rawSource, envName]);
+  }, [rawSource, envName, docClassLine, docPreamble]);
 
   useEffect(() => {
     if (forEditable) return;
     let cancelled = false;
     getLatexOfflineStatus().then((st) => {
       if (cancelled) return;
-      const ready = st.fullPackReady || st.wasmReady;
-      setOfflineAvailable(ready);
-      if (ready) {
+      // Only auto-render inline diagrams if full TeX pack is already cached locally from Export -> PDF (never download on Read Mode)
+      setOfflineAvailable(st.fullPackReady);
+      if (st.fullPackReady) {
         void compileDiagram(false);
       }
     }).catch(() => {
@@ -739,6 +773,7 @@ function TikzDiagramBlock({
               <button
                 type="button"
                 onClick={() => void compileDiagram(true)}
+                title="Download PDF/TeX compiler assets & render this diagram (usually done via Export -> PDF)"
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold transition-colors"
               >
                 <Sparkles className="w-3 h-3" /> Render Diagram
@@ -756,8 +791,60 @@ function TikzDiagramBlock({
       )}
 
       {!forEditable && errorMsg && errorMsg !== 'offline-blocked' && !imgUrl && (
-        <div data-ui-only="true" className={`px-3 py-2 text-[11px] font-medium ${isLight ? 'text-amber-700 bg-amber-50/70' : 'text-amber-300 bg-amber-500/10'}`}>
-          Could not render diagram inline ({errorMsg}). Use <b>Export → PDF</b> for full compilation log.
+        <div data-ui-only="true" className={`px-3 py-2 text-[11px] space-y-2 ${isLight ? 'text-red-700 bg-red-50/80' : 'text-red-300 bg-red-950/30'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+            <span>Diagram error: {errorMsg}</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={async () => {
+                  const prompt = buildLatexAiRepairPrompt({
+                    title: noteTitle || 'Note Diagram',
+                    source: fullNoteSource || rawSource,
+                    log: compileLog || errorMsg || 'Diagram compilation failed.',
+                  });
+                  if (await copyText(prompt)) {
+                    setCopiedAiFix(true);
+                    setTimeout(() => setCopiedAiFix(false), 2000);
+                  }
+                }}
+                title="Copy this failed note + error log as an AI repair prompt"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${
+                  copiedAiFix ? 'bg-emerald-600 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                }`}
+              >
+                {copiedAiFix ? <CheckCircle2 className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
+                <span>{copiedAiFix ? 'Copied AI Fix!' : 'Copy AI Fix Prompt'}</span>
+              </button>
+              {compileLog && (
+                <button
+                  type="button"
+                  onClick={() => setShowLog((s) => !s)}
+                  className="px-2 py-0.5 rounded bg-black/15 hover:bg-black/25 text-[10px] font-bold"
+                >
+                  {showLog ? 'Hide Log' : 'Show Log'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  if (await copyText(compileLog || errorMsg)) {
+                    setCopiedLog(true);
+                    setTimeout(() => setCopiedLog(false), 1800);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/15 hover:bg-black/25 text-[10px] font-bold"
+              >
+                {copiedLog ? <CheckCircle2 className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedLog ? 'Copied!' : 'Copy Log'}</span>
+              </button>
+            </div>
+          </div>
+          {showLog && compileLog && (
+            <pre className="p-2.5 rounded-lg bg-black/70 text-slate-200 text-[10px] font-mono max-h-44 overflow-auto whitespace-pre-wrap">
+              {compileLog}
+            </pre>
+          )}
         </div>
       )}
 
@@ -852,12 +939,14 @@ export function FormattedNoteReader({
   content,
   isLight,
   katexReady,
-  forEditable = false
+  forEditable = false,
+  noteTitle,
 }: {
   content: string;
   isLight: boolean;
   katexReady: boolean;
   forEditable?: boolean;
+  noteTitle?: string;
 }) {
   const inlineCode = `px-1.5 py-0.5 rounded font-mono text-xs ${
     isLight ? 'bg-slate-100 text-pink-600 border border-slate-200/80' : 'bg-slate-800 text-pink-400 border border-slate-700/80'
@@ -898,10 +987,22 @@ export function FormattedNoteReader({
     const docAuthor = grab(/\\author(?![a-zA-Z])/);
     const docDate = grab(/\\date(?![a-zA-Z])/);
 
+    const docClassMatch = text.match(/\\documentclass(?:\[[^\]]*\])?\{[^}]+\}/);
+    const docClassLine = docClassMatch ? docClassMatch[0] : '';
+
     const beginDocIdx = text.indexOf('\\begin{document}');
-    if (beginDocIdx !== -1) text = text.slice(beginDocIdx + '\\begin{document}'.length);
+    let docPreamble = '';
+    if (beginDocIdx !== -1) {
+      docPreamble = text
+        .slice(0, beginDocIdx)
+        .replace(/\\documentclass(?:\[[^\]]*\])?\{[^}]+\}/g, '')
+        .replace(/\\usepackage(?:\[[^\]]*\])?\{geometry\}/g, '')
+        .replace(/\\geometry\{[^}]*\}/g, '')
+        .trim();
+      text = text.slice(beginDocIdx + '\\begin{document}'.length);
+    }
     text = text.replace(/\\end\{document\}/g, '');
-    return { body: text, docTitle, docAuthor, docDate, docMacros };
+    return { body: text, docTitle, docAuthor, docDate, docMacros, docClassLine, docPreamble };
   };
 
   const renderStashed = (item: string, key: string, macros: Record<string, string>): React.ReactNode => {
@@ -1278,19 +1379,19 @@ export function FormattedNoteReader({
       );
     });
 
-    const toMarkdown = () =>
-      copyRows
-        .map((r, i) => {
-          const line = `| ${r.join(' | ')} |`;
-          return i === 0 ? `${line}\n|${r.map(() => '---').join('|')}|` : line;
-        })
-        .join('\n');
+    const toLatexTable = () => {
+      const colCount = Math.max(...copyRows.map(r => r.length), 1);
+      const colSpecStr = `|${Array.from({ length: colCount }, () => 'l').join('|')}|`;
+      const headerLine = copyRows[0].map(c => (/^\\textbf\{/.test(c) ? c : `\\textbf{${c}}`)).join(' & ') + ' \\\\';
+      const bodyLines = copyRows.slice(1).map(r => `${r.join(' & ')} \\\\\n\\hline`);
+      return ['\\begin{center}', `\\begin{tabular}{${colSpecStr}}`, '\\hline', headerLine, '\\hline', ...bodyLines, '\\end{tabular}', '\\end{center}'].join('\n');
+    };
 
     return (
       <TableShell
         key={key}
         isLight={isLight}
-        getCopy={toMarkdown}
+        getCopy={toLatexTable}
         forEditable={forEditable}
         caption={
           caption ? (
@@ -1314,11 +1415,26 @@ export function FormattedNoteReader({
     source: string,
     depth = 0,
     keyPrefix = 'blk',
-    inheritedMacros: Record<string, string> = {}
+    inheritedMacros: Record<string, string> = {},
+    inheritedDocClass = '',
+    inheritedPreamble = ''
   ): React.ReactNode[] => {
-    const prep = depth === 0 ? preprocessDocument(source) : { body: source, docTitle: '', docAuthor: '', docDate: '', docMacros: inheritedMacros };
-    const { body, docTitle, docAuthor, docDate, docMacros } = prep;
+    const prep =
+      depth === 0
+        ? preprocessDocument(source)
+        : {
+            body: source,
+            docTitle: '',
+            docAuthor: '',
+            docDate: '',
+            docMacros: inheritedMacros,
+            docClassLine: inheritedDocClass,
+            docPreamble: inheritedPreamble,
+          };
+    const { body, docTitle, docAuthor, docDate, docMacros, docClassLine, docPreamble } = prep;
     const macros = depth === 0 ? docMacros : inheritedMacros;
+    const activeDocClass = depth === 0 ? docClassLine : inheritedDocClass;
+    const activePreamble = depth === 0 ? docPreamble : inheritedPreamble;
 
     const blocks: React.ReactNode[] = [];
     let blockIdx = 0;
@@ -1931,6 +2047,10 @@ export function FormattedNoteReader({
               envName={baseEnv}
               isLight={isLight}
               forEditable={forEditable}
+              docClassLine={activeDocClass}
+              docPreamble={activePreamble}
+              noteTitle={noteTitle}
+              fullNoteSource={content}
             />
           );
         } else if (baseEnv === 'abstract' || baseEnv === 'quote' || baseEnv === 'quotation' || baseEnv === 'verse') {
@@ -2087,7 +2207,9 @@ export interface EditorImperativeHandle {
 
 function serializeInlineNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    return (node.textContent || '').replace(/\u00A0/g, ' ');
+    return (node.textContent || '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/(^|[^\\])&/g, '$1\\&');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return '';
   const el = node as HTMLElement;
