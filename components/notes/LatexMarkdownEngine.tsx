@@ -1697,6 +1697,27 @@ export function FormattedNoteReader({
  * Compact Inline LaTeX / Markdown Preview (for Roadmap node cards)
  * ========================================================================== */
 
+export type ReadEngineMode = 'auto' | 'rich' | 'true-latex';
+
+/**
+ * Detects whether a note requires the full client-side WASM TeX compiler
+ * (\documentclass, custom TeX macros, tikz, forest, tcolorbox, listings, tabularx)
+ * vs. fast Rich Markdown + KaTeX rendering.
+ */
+export function detectNoteFormat(raw: string): 'latex-doc' | 'markdown' {
+  if (!raw || !raw.trim()) return 'markdown';
+  if (/\\documentclass\b|\\begin\{document\}|\\usepackage\b|\\tableofcontents\b/.test(raw)) {
+    return 'latex-doc';
+  }
+  if (/\\newtcolorbox\b|\\lstdefinestyle\b|\\definecolor\b|\\usetikzlibrary\b|\\newcommand\b|\\renewenvironment\b/.test(raw)) {
+    return 'latex-doc';
+  }
+  if (/\\begin\{(?:tikzpicture|forest|pgfpicture|tcolorbox|lstlisting|tabularx|longtable)\}/.test(raw)) {
+    return 'latex-doc';
+  }
+  return 'markdown';
+}
+
 export function InlineLatexPreview({
   text,
   katexReady,
@@ -1709,16 +1730,26 @@ export function InlineLatexPreview({
   className?: string;
 }) {
   const cleaned = React.useMemo(() => {
-    return text
+    let body = text;
+    const docStart = body.search(/\\begin\{document\}/);
+    if (docStart !== -1) {
+      body = body.slice(docStart + '\\begin{document}'.length);
+    }
+    body = body.replace(/\\end\{document\}[\s\S]*$/m, '');
+
+    return body
+      .replace(/(^|\n)\s*%[^\n]*/g, ' ')
       .replace(/\\documentclass(?:\[[^\]]*\])?\{[^}]*\}/g, '')
       .replace(/\\usepackage(?:\[[^\]]*\])?\{[^}]*\}/g, '')
-      .replace(/\\begin\{document\}|\\end\{document\}/g, '')
-      .replace(/\\begin\{(?:itemize|enumerate|description|center|quote)\}(?:\[[^\]]*\])?/g, '')
-      .replace(/\\end\{(?:itemize|enumerate|description|center|quote)\}/g, '')
+      .replace(/\\begin\{(?:tikzpicture|forest|pgfpicture)\}[\s\S]*?\\end\{(?:tikzpicture|forest|pgfpicture)\}/g, '[Diagram] ')
+      .replace(/\\(?:tableofcontents|maketitle|hrule|centering|raggedright|toprule|midrule|bottomrule|hfill)\b/g, ' ')
+      .replace(/\\vspace\*?\{[^}]*\}/g, ' ')
+      .replace(/\\begin\{(?:itemize|enumerate|description|center|quote|tcolorbox|lstlisting|tabularx|table|figure|intuitionbox|complexitybox|pitfallbox|dryrunbox)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?/g, '')
+      .replace(/\\end\{(?:itemize|enumerate|description|center|quote|tcolorbox|lstlisting|tabularx|table|figure|intuitionbox|complexitybox|pitfallbox|dryrunbox)\}/g, '')
       .replace(/\\item(?:\[([^\]]*)\])?\s*/g, (_, lbl) => (lbl ? `${lbl}: ` : '• '))
-      .replace(/\\(?:part|chapter|(?:sub)*section|paragraph)\*?\{([^{}]*)\}/g, '**$1** ')
-      .replace(/\\textbf\{([^{}]*)\}/g, '**$1**')
-      .replace(/\\(?:textit|emph)\{([^{}]*)\}/g, '*$1*')
+      .replace(/\\(?:part|chapter|(?:sub)*section|paragraph|caption|title)\*?\{([^{}]*)\}/g, '**$1** ')
+      .replace(/\\(?:textbf|LARGE|Large|large)\{([^{}]*)\}/g, '**$1**')
+      .replace(/\\(?:textit|emph|small)\{([^{}]*)\}/g, '*$1*')
       .replace(/\\texttt\{([^{}]*)\}/g, '`$1`')
       .replace(/\\underline\{([^{}]*)\}/g, '$1')
       .replace(/\\href\{[^{}]*\}\{([^{}]*)\}/g, '$1')

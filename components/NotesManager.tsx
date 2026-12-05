@@ -18,12 +18,16 @@ import {
   copyText,
   normalizeEntryText,
   useKatex,
+  detectNoteFormat,
+  ReadEngineMode,
   FormattedNoteReader,
   VisualNoteEditor,
   EditorImperativeHandle,
   MATH_SNIPPETS,
   TABLE_SNIPPET
 } from '@/components/notes/LatexMarkdownEngine';
+import { TrueLatexDocumentViewer } from '@/components/notes/TrueLatexDocumentViewer';
+import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -558,6 +562,7 @@ function NotepadModal({
   reorderNotes
 }: any) {
   const katexReady = useKatex();
+  const latexDownload = useLatexDownloadState();
   const modalCardRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -573,6 +578,7 @@ function NotepadModal({
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
+  const [readEngineMode, setReadEngineMode] = useState<ReadEngineMode>('auto');
   const [isVisualEdit, setIsVisualEdit] = useState(false);
   const [scrollMode, setScrollMode] = useState(false);
   const [showEditScrollHint, setShowEditScrollHint] = useState(false);
@@ -658,6 +664,7 @@ function NotepadModal({
     }
     const hasAnyContent = Object.values(entries).some(v => typeof v === 'string' && v.trim().length > 0);
     setView(hasAnyContent ? 'read' : 'write');
+    setReadEngineMode('auto');
     setIsVisualEdit(false);
     setActiveDate(todayStr);
     setMathPanel(false);
@@ -1384,27 +1391,72 @@ function NotepadModal({
                 </div>
 
                 {view === 'read' && (
-                  <button
-                    onClick={() => {
-                      if (isVisualEdit) {
-                        flushAllEditors();
-                        setIsVisualEdit(false);
-                        hideEditScrollHint();
-                      } else {
-                        setIsVisualEdit(true);
-                        triggerEditScrollHint();
-                      }
-                    }}
-                    title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
-                      isVisualEdit
-                        ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                        : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-                    }`}
-                  >
-                    <PenLine className="w-3 h-3" />
-                    <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
-                  </button>
+                  <>
+                    <div
+                      title="Auto uses True WASM LaTeX for full LaTeX documents and Rich View for Markdown/equations"
+                      className={`flex items-center p-0.5 rounded-lg border text-[10px] font-bold ${
+                        isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'
+                      }`}
+                    >
+                      {(['auto', 'rich', 'true-latex'] as ReadEngineMode[]).map((mode) => {
+                        const active = readEngineMode === mode;
+                        const label = mode === 'auto' ? 'Auto' : mode === 'rich' ? 'Rich' : 'True LaTeX';
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              if (mode === 'true-latex' && isVisualEdit) {
+                                flushAllEditors();
+                                setIsVisualEdit(false);
+                                hideEditScrollHint();
+                              }
+                              setReadEngineMode(mode);
+                            }}
+                            className={`px-2 py-1 rounded-md transition-all ${
+                              active
+                                ? mode === 'true-latex'
+                                  ? isLight
+                                    ? 'bg-white shadow-sm text-indigo-600'
+                                    : 'bg-slate-800 text-indigo-300 shadow-sm'
+                                  : isLight
+                                  ? 'bg-white shadow-sm text-emerald-600'
+                                  : 'bg-slate-800 text-emerald-400 shadow-sm'
+                                : isLight
+                                ? 'text-slate-500 hover:text-slate-700'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {readEngineMode !== 'true-latex' && (
+                      <button
+                        onClick={() => {
+                          if (isVisualEdit) {
+                            flushAllEditors();
+                            setIsVisualEdit(false);
+                            hideEditScrollHint();
+                          } else {
+                            setIsVisualEdit(true);
+                            triggerEditScrollHint();
+                          }
+                        }}
+                        title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
+                          isVisualEdit
+                            ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                            : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+                        }`}
+                      >
+                        <PenLine className="w-3 h-3" />
+                        <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
+                      </button>
+                    )}
+                  </>
                 )}
 
                 <button
@@ -1463,6 +1515,28 @@ function NotepadModal({
                     </>
                   )}
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Persistent background download bar (remains visible across note switches & modal reopens) */}
+          {latexDownload.active && (
+            <div className={`px-3 sm:px-5 py-1.5 border-b flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold shrink-0 ${
+              isLight ? 'bg-blue-50/90 border-blue-200 text-blue-800' : 'bg-blue-950/35 border-blue-500/30 text-blue-200'
+            }`}>
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="font-black shrink-0">LaTeX Offline Pack {latexDownload.percent}%</span>
+                <div className={`w-20 sm:w-32 h-1.5 rounded-full overflow-hidden shrink-0 ${isLight ? 'bg-blue-200' : 'bg-slate-800'}`}>
+                  <div className="h-full bg-blue-500 transition-all duration-200" style={{ width: `${Math.max(2, latexDownload.percent)}%` }} />
+                </div>
+                <span className="font-mono truncate hidden sm:inline">
+                  {formatBytes(latexDownload.loadedBytes)}/{formatBytes(latexDownload.totalBytes)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 font-mono">
+                <span>{formatSpeed(latexDownload.speedBytesPerSec)}</span>
+                <span>•</span>
+                <span>{formatEta(latexDownload.etaSeconds)}</span>
               </div>
             </div>
           )}
@@ -1572,7 +1646,18 @@ function NotepadModal({
                             />
                           ) : dayText.trim() ? (
                             <div className={isLight ? 'text-slate-800' : 'text-slate-200'}>
-                              <FormattedNoteReader content={dayText} isLight={isLight} katexReady={katexReady} />
+                              {readEngineMode === 'true-latex' ||
+                              (readEngineMode === 'auto' && detectNoteFormat(dayText) === 'latex-doc') ? (
+                                <TrueLatexDocumentViewer
+                                  content={dayText}
+                                  title={`${activeNote.title || 'notes'}-${date}`}
+                                  isLight={isLight}
+                                  katexReady={katexReady}
+                                  onSwitchToRich={() => setReadEngineMode('rich')}
+                                />
+                              ) : (
+                                <FormattedNoteReader content={dayText} isLight={isLight} katexReady={katexReady} />
+                              )}
                             </div>
                           ) : (
                             <button

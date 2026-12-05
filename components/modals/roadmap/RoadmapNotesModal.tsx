@@ -12,12 +12,16 @@ import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import {
   copyText,
   useKatex,
+  detectNoteFormat,
+  ReadEngineMode,
   FormattedNoteReader,
   VisualNoteEditor,
   EditorImperativeHandle,
   MATH_SNIPPETS,
   TABLE_SNIPPET
 } from '@/components/notes/LatexMarkdownEngine';
+import { TrueLatexDocumentViewer } from '@/components/notes/TrueLatexDocumentViewer';
+import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 
 interface RoadmapNotesModalProps {
   note: RoadmapItem;
@@ -76,6 +80,7 @@ export default function RoadmapNotesModal({
   const initialText = liveNote.description || '';
   const [content, setContent] = useState(initialText);
   const [view, setView] = useState<'write' | 'read'>(initialText.trim() ? 'read' : 'write');
+  const [readEngineMode, setReadEngineMode] = useState<ReadEngineMode>('auto');
   const [isVisualEdit, setIsVisualEdit] = useState(false);
   const [scrollMode, setScrollMode] = useState(false);
   const [showEditScrollHint, setShowEditScrollHint] = useState(false);
@@ -94,6 +99,7 @@ export default function RoadmapNotesModal({
   const [collapsedSidebarIds, setCollapsedSidebarIds] = useState<Set<string>>(new Set());
 
   const katexReady = useKatex();
+  const latexDownload = useLatexDownloadState();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const visualHandleRef = useRef<EditorImperativeHandle | null>(null);
@@ -145,6 +151,7 @@ export default function RoadmapNotesModal({
     stackRef.current = [nextText];
     idxRef.current = 0;
     setView(nextText.trim() ? 'read' : 'write');
+    setReadEngineMode('auto');
     setIsVisualEdit(false);
     setMathPanel(false);
     setSaveStatus('idle');
@@ -766,6 +773,13 @@ export default function RoadmapNotesModal({
     );
   };
 
+  const detectedFormat = detectNoteFormat(content);
+  const useTrueLatex =
+    view === 'read' &&
+    !isVisualEdit &&
+    Boolean(content.trim()) &&
+    (readEngineMode === 'true-latex' || (readEngineMode === 'auto' && detectedFormat === 'latex-doc'));
+
   const showFloatingPill = view === 'write' || (view === 'read' && isVisualEdit);
   const toolBtn = `p-1.5 rounded-full transition-colors disabled:opacity-30 ${isLight ? 'hover:bg-slate-100' : 'hover:bg-slate-800'}`;
   const divider = <div className={`w-[1px] h-4 mx-0.5 ${isLight ? 'bg-slate-200' : 'bg-slate-700'}`} />;
@@ -920,27 +934,77 @@ export default function RoadmapNotesModal({
             </div>
 
             {view === 'read' && (
-              <button
-                onClick={() => {
-                  if (isVisualEdit) {
-                    visualHandleRef.current?.flushSave();
-                    setIsVisualEdit(false);
-                    hideEditScrollHint();
-                  } else {
-                    setIsVisualEdit(true);
-                    triggerEditScrollHint();
-                  }
-                }}
-                title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
-                  isVisualEdit
-                    ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
-                    : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
-                }`}
-              >
-                <PenLine className="w-3 h-3" />
-                <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
-              </button>
+              <>
+                <div
+                  title="Auto uses True WASM LaTeX for full LaTeX documents and Rich View for Markdown/equations"
+                  className={`flex items-center p-0.5 rounded-lg border text-[10px] font-bold ${
+                    isLight ? 'bg-slate-200/70 border-slate-200' : 'bg-slate-950 border-slate-800'
+                  }`}
+                >
+                  {(['auto', 'rich', 'true-latex'] as ReadEngineMode[]).map((mode) => {
+                    const active = readEngineMode === mode;
+                    const label =
+                      mode === 'auto'
+                        ? `Auto${detectedFormat === 'latex-doc' ? ' (TeX)' : ''}`
+                        : mode === 'rich'
+                        ? 'Rich'
+                        : 'True LaTeX';
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          if (mode === 'true-latex' && isVisualEdit) {
+                            visualHandleRef.current?.flushSave();
+                            setIsVisualEdit(false);
+                            hideEditScrollHint();
+                          }
+                          setReadEngineMode(mode);
+                        }}
+                        className={`px-2 py-1 rounded-md transition-all ${
+                          active
+                            ? mode === 'true-latex' || (mode === 'auto' && detectedFormat === 'latex-doc')
+                              ? isLight
+                                ? 'bg-white shadow-sm text-indigo-600'
+                                : 'bg-slate-800 text-indigo-300 shadow-sm'
+                              : isLight
+                              ? 'bg-white shadow-sm text-emerald-600'
+                              : 'bg-slate-800 text-emerald-400 shadow-sm'
+                            : isLight
+                            ? 'text-slate-500 hover:text-slate-700'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!useTrueLatex && (
+                  <button
+                    onClick={() => {
+                      if (isVisualEdit) {
+                        visualHandleRef.current?.flushSave();
+                        setIsVisualEdit(false);
+                        hideEditScrollHint();
+                      } else {
+                        setIsVisualEdit(true);
+                        triggerEditScrollHint();
+                      }
+                    }}
+                    title={isVisualEdit ? 'Done editing formatted output' : 'Edit text, formatting & tables directly in Read mode'}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold border transition-all active:scale-95 ${
+                      isVisualEdit
+                        ? isLight ? 'bg-blue-600 border-blue-600 text-white shadow-sm' : 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                        : isLight ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600' : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <PenLine className="w-3 h-3" />
+                    <span>{isVisualEdit ? 'Editing Output' : 'Edit Output'}</span>
+                  </button>
+                )}
+              </>
             )}
 
             <button
@@ -984,6 +1048,28 @@ export default function RoadmapNotesModal({
             </button>
           </div>
         </div>
+
+        {/* Persistent background download bar (remains visible across note switches & modal reopens) */}
+        {latexDownload.active && (
+          <div className={`px-3 sm:px-5 py-1.5 border-b flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-semibold shrink-0 ${
+            isLight ? 'bg-blue-50/90 border-blue-200 text-blue-800' : 'bg-blue-950/35 border-blue-500/30 text-blue-200'
+          }`}>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="font-black shrink-0">LaTeX Offline Pack {latexDownload.percent}%</span>
+              <div className={`w-20 sm:w-32 h-1.5 rounded-full overflow-hidden shrink-0 ${isLight ? 'bg-blue-200' : 'bg-slate-800'}`}>
+                <div className="h-full bg-blue-500 transition-all duration-200" style={{ width: `${Math.max(2, latexDownload.percent)}%` }} />
+              </div>
+              <span className="font-mono truncate hidden sm:inline">
+                {formatBytes(latexDownload.loadedBytes)}/{formatBytes(latexDownload.totalBytes)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 font-mono">
+              <span>{formatSpeed(latexDownload.speedBytesPerSec)}</span>
+              <span>•</span>
+              <span>{formatEta(latexDownload.etaSeconds)}</span>
+            </div>
+          </div>
+        )}
 
         {/* EDITOR / READER BODY */}
         <div className={`notes-scope relative flex-1 min-h-0 overflow-hidden flex flex-col ${view === 'read' && !isLight ? 'bg-[#0b1120]' : ''}`}>
@@ -1035,12 +1121,20 @@ export default function RoadmapNotesModal({
           ) : (
             <ScrollableWithArrows enableRightClickDrag dragScrollMode={scrollMode}>
               <div className={`w-full p-4 sm:p-6 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
-                {content.trim() ? (
-                  <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} />
-                ) : (
+                {!content.trim() ? (
                   <div className="flex min-h-[40vh] items-center justify-center opacity-40 italic text-xs sm:text-sm">
                     No notes to read yet. Switch to Write or click Edit Output to add notes.
                   </div>
+                ) : useTrueLatex ? (
+                  <TrueLatexDocumentViewer
+                    content={content}
+                    title={liveNote.title}
+                    isLight={isLight}
+                    katexReady={katexReady}
+                    onSwitchToRich={() => setReadEngineMode('rich')}
+                  />
+                ) : (
+                  <FormattedNoteReader content={content} isLight={isLight} katexReady={katexReady} />
                 )}
               </div>
             </ScrollableWithArrows>

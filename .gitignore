@@ -54,3 +54,7 @@ public/sw.js.map
 public/workbox-*.js
 public/swe-worker-*.js
 public/fallback-*.js
+
+# Heavy downloaded Cloudflare R2 / GitHub Pages LaTeX WASM bundles (kept out of Git & Vercel)
+/latex-wasm-r2/dist/
+/latex-wasm-r2/github-pages-cdn/
