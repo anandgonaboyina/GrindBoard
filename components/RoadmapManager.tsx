@@ -13,9 +13,59 @@ import {
 import AIAssistantModal from '@/components/modals/roadmap/AIAssistantModal';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import RoadmapNotesModal from '@/components/modals/roadmap/RoadmapNotesModal';
+import { InlineLatexPreview, useKatex } from '@/components/notes/LatexMarkdownEngine';
 
 const ROADMAP_THEME_KEY = 'grindboard_roadmap_theme';
 const LAST_ROADMAP_ID_KEY = 'grindboard_last_active_roadmap_id';
+const ROADMAP_VIEW_STATE_KEY = 'grindboard_roadmap_view_states_v1';
+
+interface SavedRoadmapViewState {
+  viewMode: 'tree' | 'sections' | 'mindmap';
+  selectedSectionIndex: number;
+  mindMapFocusId: string | null;
+}
+
+const loadAllRoadmapViewStates = (): Record<string, SavedRoadmapViewState> => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(ROADMAP_VIEW_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const loadRoadmapViewState = (roadmapId: string): SavedRoadmapViewState | null => {
+  if (!roadmapId) return null;
+  const all = loadAllRoadmapViewStates();
+  const s = all[roadmapId];
+  if (!s || typeof s !== 'object') return null;
+  const viewMode: 'tree' | 'sections' | 'mindmap' =
+    s.viewMode === 'sections' || s.viewMode === 'mindmap' ? s.viewMode : 'tree';
+  const selectedSectionIndex = typeof s.selectedSectionIndex === 'number' && s.selectedSectionIndex >= 0
+    ? s.selectedSectionIndex
+    : 0;
+  const mindMapFocusId = typeof s.mindMapFocusId === 'string' && s.mindMapFocusId.trim()
+    ? s.mindMapFocusId
+    : null;
+  return { viewMode, selectedSectionIndex, mindMapFocusId };
+};
+
+const saveRoadmapViewState = (roadmapId: string, state: SavedRoadmapViewState) => {
+  if (typeof window === 'undefined' || !roadmapId) return;
+  try {
+    const all = loadAllRoadmapViewStates();
+    all[roadmapId] = state;
+    localStorage.setItem(ROADMAP_VIEW_STATE_KEY, JSON.stringify(all));
+  } catch {
+    /* ignore */
+  }
+};
+
+const hasNodeInTree = (nodes: RoadmapItem[], targetId: string): boolean =>
+  nodes.some(n => n.id === targetId || (n.subItems ? hasNodeInTree(n.subItems, targetId) : false));
 
 // --- Helper Functions ---
 const generateId = () =>
@@ -79,10 +129,39 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+// Normalize a note body so exported Markdown/LaTeX stays balanced and converts cleanly to PDF/Word
+const normalizeDocumentSectionBody = (raw: string): string => {
+  let text = raw.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!text) return '';
+
+  const lines = text.split('\n');
+  let inFence = false;
+  let inDisplayMath = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith('```')) {
+      inFence = !inFence;
+    } else if (!inFence && t === '$$') {
+      inDisplayMath = !inDisplayMath;
+    }
+  }
+  if (inFence) text += '\n```';
+  if (inDisplayMath) text += '\n$$';
+
+  // Ensure blank lines around markdown headings and display blocks so page breaks / converters don't merge blocks
+  const padded = text
+    .replace(/([^\n])\n(#{1,6}\s)/g, '$1\n\n$2')
+    .replace(/([^\n])\n(\$\$|```|\\begin\{)/g, '$1\n\n$2')
+    .replace(/(\$\$|```|\\end\{[^}]+\})\n([^\n])/g, '$1\n\n$2');
+
+  return padded.replace(/\n{3,}/g, '\n\n').trim();
+};
+
 // Collect notes for a node and all descendants in exact Tree View pre-order
+// Formatted with clear heading levels, balanced blocks, and section dividers for clean PDF/Word layout
 const formatNodeTreeNotes = (node: RoadmapItem, depth = 0): string => {
   const heading = `${'#'.repeat(Math.min(6, depth + 2))} ${node.title}`;
-  const desc = (node.description || '').trim();
+  const desc = normalizeDocumentSectionBody(node.description || '');
   const childSections = (node.subItems || [])
     .map((child) => formatNodeTreeNotes(child, depth + 1))
     .filter(Boolean);
@@ -91,7 +170,10 @@ const formatNodeTreeNotes = (node: RoadmapItem, depth = 0): string => {
 
   const parts = [heading];
   if (desc) parts.push(desc);
-  if (childSections.length > 0) parts.push(childSections.join('\n\n'));
+  if (childSections.length > 0) {
+    const separator = depth === 0 ? '\n\n---\n\n' : '\n\n';
+    parts.push(childSections.join(separator));
+  }
   return parts.join('\n\n');
 };
 
@@ -100,7 +182,7 @@ const formatRoadmapTreeNotes = (roadmap: Roadmap): string => {
     .map((node) => formatNodeTreeNotes(node, 0))
     .filter(Boolean);
   if (nodeSections.length === 0) return '';
-  return `# ${roadmap.name}\n\n${nodeSections.join('\n\n')}`;
+  return `# ${roadmap.name}\n\n---\n\n${nodeSections.join('\n\n---\n\n')}`;
 };
 
 // --- Sub-Component 1: Vertical Timeline TreeNode ---
@@ -121,11 +203,12 @@ interface TreeNodeProps {
   toggleStatus: (item: RoadmapItem, e: React.MouseEvent) => void;
   isLight?: boolean;
   isLast?: boolean;
+  katexReady?: boolean;
 }
 
 const TreeNode = ({
   item, depth = 0, expandedNodes, toggleExpand, activeMenuId,
-  setActiveMenuId, handleAdd, handleDeleteNode, setEditingNode, setFullScreenNote, onCopyNodeNotes, copiedNodeId, toggleStatus, isLight, isLast
+  setActiveMenuId, handleAdd, handleDeleteNode, setEditingNode, setFullScreenNote, onCopyNodeNotes, copiedNodeId, toggleStatus, isLight, isLast, katexReady
 }: TreeNodeProps) => {
   const isExpanded = expandedNodes.has(item.id);
   const hasChildren = item.subItems && item.subItems.length > 0;
@@ -204,13 +287,13 @@ const TreeNode = ({
                 {item.title}
               </h3>
               {item.description && (
-                <p
+                <div
                   onClick={(e) => { e.stopPropagation(); setFullScreenNote(item); }}
                   title="Click to open notes"
                   className={`mt-1 text-[10px] sm:text-xs leading-snug break-words font-medium line-clamp-2 cursor-pointer transition-colors ${isLight ? 'text-slate-500 hover:text-blue-600' : 'text-slate-400 hover:text-blue-300'}`}
                 >
-                  {item.description}
-                </p>
+                  <InlineLatexPreview text={item.description} katexReady={!!katexReady} isLight={!!isLight} />
+                </div>
               )}
             </div>
 
@@ -301,6 +384,7 @@ const TreeNode = ({
               onCopyNodeNotes={onCopyNodeNotes}
               copiedNodeId={copiedNodeId}
               toggleStatus={toggleStatus} isLight={isLight} isLast={i === item.subItems!.length - 1}
+              katexReady={katexReady}
             />
           ))}
         </div>
@@ -322,10 +406,11 @@ interface MindMapBranchProps {
   onFocusBranch: (item: RoadmapItem) => void;
   onAddSub: (parentId: string) => void;
   onEdit: (item: RoadmapItem) => void;
+  katexReady?: boolean;
 }
 
 const MindMapBranch = ({
-  node, depth, isLast, isLight, onToggleStatus, onOpenNote, onCopyNodeNotes, copiedNodeId, onFocusBranch, onAddSub, onEdit
+  node, depth, isLast, isLight, onToggleStatus, onOpenNote, onCopyNodeNotes, copiedNodeId, onFocusBranch, onAddSub, onEdit, katexReady
 }: MindMapBranchProps) => {
   const [collapsed, setCollapsed] = useState(false);
   const hasChildren = node.subItems && node.subItems.length > 0;
@@ -424,13 +509,13 @@ const MindMapBranch = ({
                 )}
               </div>
               {node.description && (
-                <p
+                <div
                   onClick={(e) => { e.stopPropagation(); onOpenNote(node); }}
                   title="Click to open notes"
-                  className={`text-[10px] truncate mt-0.5 cursor-pointer transition-colors ${isLight ? 'text-slate-500 hover:text-blue-600' : 'text-slate-400 hover:text-blue-300'}`}
+                  className={`text-[10px] line-clamp-2 mt-0.5 cursor-pointer transition-colors ${isLight ? 'text-slate-500 hover:text-blue-600' : 'text-slate-400 hover:text-blue-300'}`}
                 >
-                  {node.description.replace(/[#*$`\\]/g, '').slice(0, 90)}
-                </p>
+                  <InlineLatexPreview text={node.description} katexReady={!!katexReady} isLight={!!isLight} />
+                </div>
               )}
             </div>
           </div>
@@ -513,6 +598,7 @@ const MindMapBranch = ({
               onFocusBranch={onFocusBranch}
               onAddSub={onAddSub}
               onEdit={onEdit}
+              katexReady={katexReady}
             />
           ))}
         </div>
@@ -523,7 +609,8 @@ const MindMapBranch = ({
 
 // --- Main Layout Export ---
 export default function RoadmapManager() {
-  const { roadmaps, setRoadmaps, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans } = useDashboardStore();
+  const { roadmaps, setRoadmaps, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans, _hasHydrated } = useDashboardStore();
+  const katexReady = useKatex();
 
   // Theme state persisted in localStorage (default: 'dark')
   const [roadmapTheme, setRoadmapTheme] = useState<'dark' | 'light'>('dark');
@@ -531,10 +618,23 @@ export default function RoadmapManager() {
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const [showAIModal, setShowAIModal] = useState(false);
 
+  // Initialize activeRoadmapId from localStorage so last opened roadmap stays selected
+  const [activeRoadmapId, setActiveRoadmapId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const savedId = localStorage.getItem(LAST_ROADMAP_ID_KEY);
+      if (savedId) return savedId;
+    }
+    return roadmaps && roadmaps.length > 0 ? roadmaps[0].id : '';
+  });
+
   // 3-Way View Mode: 'tree' (All), 'sections' (1 Main Topic at a time), 'mindmap' (Visual Branch Map)
-  const [viewMode, setViewMode] = useState<'tree' | 'sections' | 'mindmap'>('tree');
-  const [selectedSectionIndex, setSelectedSectionIndex] = useState<number>(0);
-  const [mindMapFocusId, setMindMapFocusId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'tree' | 'sections' | 'mindmap'>(() => loadRoadmapViewState(activeRoadmapId)?.viewMode || 'tree');
+  const [selectedSectionIndex, setSelectedSectionIndex] = useState<number>(() => loadRoadmapViewState(activeRoadmapId)?.selectedSectionIndex ?? 0);
+  const [mindMapFocusId, setMindMapFocusId] = useState<string | null>(() => loadRoadmapViewState(activeRoadmapId)?.mindMapFocusId ?? null);
+
+  const restoredForIdRef = useRef<string | null>(null);
+  const skipNextViewSaveRef = useRef(false);
+  const wasPlansOpenRef = useRef(isPlansOpen);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -555,15 +655,6 @@ export default function RoadmapManager() {
   };
 
   const isLight = roadmapTheme === 'light';
-
-  // Initialize activeRoadmapId from localStorage so last opened roadmap stays selected
-  const [activeRoadmapId, setActiveRoadmapId] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      const savedId = localStorage.getItem(LAST_ROADMAP_ID_KEY);
-      if (savedId) return savedId;
-    }
-    return roadmaps && roadmaps.length > 0 ? roadmaps[0].id : '';
-  });
 
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
   const [editingNode, setEditingNode] = useState<RoadmapItem | null>(null);
@@ -602,18 +693,43 @@ export default function RoadmapManager() {
     scrollRef.current.scrollTop = scrollTop - ((e.pageY - scrollRef.current.offsetTop) * 1.5);
   };
 
-  // Sync activeRoadmapId with store & persist to localStorage
+  const applySavedViewForRoadmap = (targetRoadmap: Roadmap) => {
+    const saved = loadRoadmapViewState(targetRoadmap.id);
+    skipNextViewSaveRef.current = true;
+    restoredForIdRef.current = targetRoadmap.id;
+    if (saved) {
+      setViewMode(saved.viewMode);
+      const maxIdx = Math.max(0, targetRoadmap.nodes.length - 1);
+      setSelectedSectionIndex(Math.min(maxIdx, Math.max(0, saved.selectedSectionIndex)));
+      setMindMapFocusId(
+        saved.mindMapFocusId && hasNodeInTree(targetRoadmap.nodes, saved.mindMapFocusId)
+          ? saved.mindMapFocusId
+          : null
+      );
+    } else {
+      setViewMode('tree');
+      const firstActiveIdx = targetRoadmap.nodes.findIndex(n => n.status !== 'completed');
+      setSelectedSectionIndex(firstActiveIdx !== -1 ? firstActiveIdx : 0);
+      setMindMapFocusId(null);
+    }
+  };
+
+  // Sync activeRoadmapId & saved view state with store only after Zustand hydration
   useEffect(() => {
+    if (!_hasHydrated) return;
     if (!roadmaps || roadmaps.length === 0) {
       const defaultRoadmap: Roadmap = { id: 'default', name: 'Master Plan', nodes: [] };
       setRoadmaps([defaultRoadmap]);
       setActiveRoadmapId(defaultRoadmap.id);
+      restoredForIdRef.current = defaultRoadmap.id;
       if (typeof window !== 'undefined') localStorage.setItem(LAST_ROADMAP_ID_KEY, defaultRoadmap.id);
     } else {
       const savedId = typeof window !== 'undefined' ? localStorage.getItem(LAST_ROADMAP_ID_KEY) : null;
-      const targetId = roadmaps.find(r => r.id === activeRoadmapId)?.id
-        || (savedId && roadmaps.find(r => r.id === savedId)?.id)
-        || roadmaps[0].id;
+      const targetRoadmap =
+        (savedId && roadmaps.find(r => r.id === savedId))
+        || roadmaps.find(r => r.id === activeRoadmapId)
+        || roadmaps[0];
+      const targetId = targetRoadmap.id;
 
       if (targetId !== activeRoadmapId) {
         setActiveRoadmapId(targetId);
@@ -621,19 +737,47 @@ export default function RoadmapManager() {
       if (typeof window !== 'undefined' && targetId) {
         localStorage.setItem(LAST_ROADMAP_ID_KEY, targetId);
       }
+
+      const justOpened = !wasPlansOpenRef.current && isPlansOpen;
+      if (restoredForIdRef.current !== targetId || justOpened) {
+        applySavedViewForRoadmap(targetRoadmap);
+      }
     }
-  }, [roadmaps, activeRoadmapId, setRoadmaps]);
+    wasPlansOpenRef.current = isPlansOpen;
+  }, [_hasHydrated, isPlansOpen, roadmaps, activeRoadmapId, setRoadmaps]);
 
   const selectRoadmap = (id: string) => {
     setActiveRoadmapId(id);
-    setSelectedSectionIndex(0);
-    setMindMapFocusId(null);
     if (typeof window !== 'undefined') {
       localStorage.setItem(LAST_ROADMAP_ID_KEY, id);
+    }
+    const targetRoadmap = roadmaps?.find(r => r.id === id);
+    if (targetRoadmap) {
+      applySavedViewForRoadmap(targetRoadmap);
+    } else {
+      restoredForIdRef.current = id;
+      setViewMode('tree');
+      setSelectedSectionIndex(0);
+      setMindMapFocusId(null);
     }
   };
 
   const activeRoadmapRaw = roadmaps?.find(r => r.id === activeRoadmapId) || roadmaps?.[0];
+
+  // Persist current roadmap's view mode, selected section, and focused mind-map node
+  useEffect(() => {
+    if (!_hasHydrated || !activeRoadmapRaw) return;
+    if (restoredForIdRef.current !== activeRoadmapRaw.id) return;
+    if (skipNextViewSaveRef.current) {
+      skipNextViewSaveRef.current = false;
+      return;
+    }
+    saveRoadmapViewState(activeRoadmapRaw.id, {
+      viewMode,
+      selectedSectionIndex,
+      mindMapFocusId,
+    });
+  }, [_hasHydrated, activeRoadmapRaw?.id, viewMode, selectedSectionIndex, mindMapFocusId]);
 
   const displayedRoadmap = React.useMemo(() => {
     if (statusFilter) {
@@ -721,10 +865,12 @@ export default function RoadmapManager() {
     findActiveNode(displayedRoadmap.nodes);
     setExpandedNodes(expandPath);
 
-    // Automatically select the first active/pending main section in Section View
-    const firstActiveSectionIdx = displayedRoadmap.nodes.findIndex(n => n.status !== 'completed');
-    if (firstActiveSectionIdx !== -1) {
-      setSelectedSectionIndex(firstActiveSectionIdx);
+    // Only auto-select first active section when no saved view state exists for this roadmap
+    if (activeRoadmapRaw && !loadRoadmapViewState(activeRoadmapRaw.id)) {
+      const firstActiveSectionIdx = displayedRoadmap.nodes.findIndex(n => n.status !== 'completed');
+      if (firstActiveSectionIdx !== -1) {
+        setSelectedSectionIndex(firstActiveSectionIdx);
+      }
     }
 
     if (targetId && viewMode === 'tree') {
@@ -1021,7 +1167,21 @@ export default function RoadmapManager() {
               {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
 
-            <button onClick={togglePlans} title="Close" className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-800' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+            <button
+              onClick={() => {
+                if (typeof window !== 'undefined' && activeRoadmapId) {
+                  localStorage.setItem(LAST_ROADMAP_ID_KEY, activeRoadmapId);
+                  saveRoadmapViewState(activeRoadmapId, {
+                    viewMode,
+                    selectedSectionIndex,
+                    mindMapFocusId,
+                  });
+                }
+                togglePlans();
+              }}
+              title="Close"
+              className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-500 hover:bg-slate-100 hover:text-slate-800' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+            >
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -1155,6 +1315,7 @@ export default function RoadmapManager() {
                           toggleStatus={toggleStatus}
                           isLight={isLight}
                           isLast={index === displayedRoadmap.nodes.length - 1}
+                          katexReady={katexReady}
                         />
                       ))}
                     </div>
@@ -1258,6 +1419,7 @@ export default function RoadmapManager() {
                               toggleStatus={toggleStatus}
                               isLight={isLight}
                               isLast={true}
+                              katexReady={katexReady}
                             />
                           </div>
                         </>
@@ -1337,6 +1499,7 @@ export default function RoadmapManager() {
                             onFocusBranch={(item) => setMindMapFocusId(item.id)}
                             onAddSub={(parentId) => handleAdd(parentId)}
                             onEdit={(item) => setEditingNode(item)}
+                            katexReady={katexReady}
                           />
                         ))}
                       </div>
@@ -1422,6 +1585,9 @@ export default function RoadmapManager() {
       {fullScreenNote && (
         <RoadmapNotesModal
           note={fullScreenNote}
+          roadmapNodes={activeRoadmapRaw?.nodes || displayedRoadmap.nodes}
+          roadmapName={activeRoadmapRaw?.name || displayedRoadmap.name}
+          onSelectNote={(targetNode) => setFullScreenNote(targetNode)}
           isLight={isLight}
           onClose={() => setFullScreenNote(null)}
           onSave={handleSaveNode}

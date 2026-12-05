@@ -9,9 +9,11 @@ interface ScrollableWithArrowsProps {
   hideArrows?: boolean;
   downArrowOffset?: string;
   persistKey?: string;
+  dragScrollMode?: boolean;
+  enableRightClickDrag?: boolean;
 }
 
-export default function ScrollableWithArrows({ children, className = '', hideArrows = false, downArrowOffset = 'bottom-0', persistKey }: ScrollableWithArrowsProps) {
+export default function ScrollableWithArrows({ children, className = '', hideArrows = false, downArrowOffset = 'bottom-0', persistKey, dragScrollMode = false, enableRightClickDrag = false }: ScrollableWithArrowsProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
@@ -22,6 +24,8 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
   const startY = useRef(0);
   const startScrollTop = useRef(0);
   const dragMode = useRef<'content' | 'scrollbar'>('content');
+  const dragButton = useRef<number>(0);
+  const suppressContextMenu = useRef(false);
 
   useEffect(() => {
     if (persistKey && scrollRef.current) {
@@ -142,18 +146,36 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
     const target = e.target as HTMLElement;
     const currentTarget = e.currentTarget as HTMLElement;
 
-    if (e.button !== 0 || target.tagName.toLowerCase() === 'input' || target.tagName.toLowerCase() === 'textarea' || target.closest('button')) return;
+    const isRightClickDrag = enableRightClickDrag && e.button === 2;
+    const isLeftDrag = e.button === 0;
+
+    if (!isRightClickDrag && !isLeftDrag) return;
+    if (target.closest('button') || target.closest('a')) return;
+
+    if (isLeftDrag && !dragScrollMode) {
+      const tag = target.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target.isContentEditable || target.closest('[contenteditable="true"]')) {
+        return;
+      }
+    }
+
+    if (isLeftDrag && dragScrollMode) {
+      // Prevent textarea / contentEditable from grabbing focus or starting text selection in Scroll Mode
+      e.preventDefault();
+    }
 
     e.stopPropagation(); 
     isDragging.current = true;
     hasMoved.current = false;
+    dragButton.current = e.button;
+    if (isRightClickDrag) suppressContextMenu.current = false;
     
     if (scrollRef.current) {
       startY.current = e.pageY;
       startScrollTop.current = scrollRef.current.scrollTop;
 
       const scrollbarWidth = currentTarget.offsetWidth - currentTarget.clientWidth;
-      if (scrollbarWidth > 0 && e.clientX >= currentTarget.getBoundingClientRect().right - scrollbarWidth) {
+      if (isLeftDrag && scrollbarWidth > 0 && e.clientX >= currentTarget.getBoundingClientRect().right - scrollbarWidth) {
         dragMode.current = 'scrollbar';
         try {
           currentTarget.setPointerCapture(e.pointerId);
@@ -174,14 +196,18 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
       return;
     }
 
+    const y = e.pageY;
+    const walk = y - startY.current;
+    if (!hasMoved.current && Math.abs(walk) < 4) return;
+
     e.stopPropagation();
     e.preventDefault(); 
 
-    const y = e.pageY;
-    const walk = y - startY.current;
-
     if (!hasMoved.current) {
       hasMoved.current = true;
+      if (dragButton.current === 2) {
+        suppressContextMenu.current = true;
+      }
       if (dragMode.current === 'content') {
         scrollRef.current.style.cursor = 'grabbing';
         scrollRef.current.style.userSelect = 'none';
@@ -220,12 +246,18 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
         onPointerUp={handlePointerUpOrLeave}
         onPointerLeave={handlePointerUpOrLeave}
         onPointerCancel={handlePointerUpOrLeave}
+        onContextMenu={(e) => {
+          if (suppressContextMenu.current) {
+            e.preventDefault();
+            suppressContextMenu.current = false;
+          }
+        }}
         onWheel={(e) => {
           e.stopPropagation();
           e.currentTarget.scrollTop += e.deltaY;
           checkScroll();
         }}
-        className={`flex-1 overflow-y-auto hidden-scrollbar ${className}`}
+        className={`flex-1 overflow-y-auto hidden-scrollbar ${dragScrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${className}`}
       >
         {children}
       </div>

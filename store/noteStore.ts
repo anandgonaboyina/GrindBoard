@@ -106,12 +106,16 @@ export const useNoteStore = create<NoteState>()(
 
             addNote: () => set((state) => {
                 const emptyNote = state.notes.find(n => n.title === 'New Note' && Object.values(n.entries).every(e => !e || e.trim() === '' || e === '<br>'));
-                if (emptyNote) return { activeNoteId: emptyNote.id };
+                if (emptyNote) {
+                    if (typeof window !== 'undefined') localStorage.setItem('grindboard_last_active_note_id', emptyNote.id);
+                    return { activeNoteId: emptyNote.id };
+                }
 
                 const newNote = { id: Date.now().toString(), title: 'New Note', entries: {} };
                 const newNotes = [newNote, ...state.notes];
                 const now = Date.now();
 
+                if (typeof window !== 'undefined') localStorage.setItem('grindboard_last_active_note_id', newNote.id);
                 queueNoteAction({ type: 'ADD_NOTE', note: newNote });
                 return { notes: newNotes, activeNoteId: newNote.id, lastModified: now };
             }),
@@ -164,7 +168,12 @@ export const useNoteStore = create<NoteState>()(
                 };
             }),
 
-            setActiveNote: (id) => set({ activeNoteId: id }),
+            setActiveNote: (id) => {
+                if (typeof window !== 'undefined' && id) {
+                    localStorage.setItem('grindboard_last_active_note_id', id);
+                }
+                set({ activeNoteId: id });
+            },
 
             reorderNotes: (fromIndex, toIndex) => set((state) => {
                 if (fromIndex < 0 || fromIndex >= state.notes.length || toIndex < 0 || toIndex >= state.notes.length) return state;
@@ -211,17 +220,24 @@ export const useNoteStore = create<NoteState>()(
                             set((state) => {
                                 const currentLocalLastMod = state.lastModified || 0;
 
+                                const savedLastId = typeof window !== 'undefined' ? localStorage.getItem('grindboard_last_active_note_id') : null;
+                                const pickActiveId = (list: Note[]) => {
+                                    if (savedLastId && list.some(n => n.id === savedLastId)) return savedLastId;
+                                    if (state.activeNoteId && list.some(n => n.id === state.activeNoteId)) return state.activeNoteId;
+                                    return list[0]?.id || null;
+                                };
+
                                 // Prevent empty defaults from wiping real cloud data
                                 const isLocalEmptyDefault = currentLocalLastMod === 0 ||
                                     (state.notes.length === 1 && state.notes[0].id === 'default' && Object.keys(state.notes[0].entries).length === 0);
 
                                 if (isLocalEmptyDefault && cloudNotes.length > 0) {
-                                    return { notes: cloudNotes, lastModified: cloudLastModified };
+                                    return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
                                 }
 
                                 // Strict Overwrite using exact timestamps
                                 if (cloudLastModified > currentLocalLastMod) {
-                                    return { notes: cloudNotes, lastModified: cloudLastModified };
+                                    return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
                                 } else if (currentLocalLastMod > cloudLastModified) {
                                     // Local is newer. Push up to cloud.
                                     queueNoteAction({ type: 'REPLACE_ALL', notes: state.notes });
@@ -240,7 +256,15 @@ export const useNoteStore = create<NoteState>()(
         {
             name: 'notes-storage',
             onRehydrateStorage: () => (state) => {
-                if (state) state.setHasHydrated(true);
+                if (state) {
+                    if (typeof window !== 'undefined') {
+                        const savedLastId = localStorage.getItem('grindboard_last_active_note_id');
+                        if (savedLastId && state.notes?.some(n => n.id === savedLastId)) {
+                            state.setActiveNote(savedLastId);
+                        }
+                    }
+                    state.setHasHydrated(true);
+                }
             }
         }
     )
