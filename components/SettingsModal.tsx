@@ -439,13 +439,14 @@ export default function SettingsModal() {
             <img
               src="/branding/author.jpeg"
               alt="Developer"
-              className="w-9 h-9 rounded-full object-cover shadow-sm border border-white/30 shrink-0"
+              className="w-12 h-12 md:w-16 md:h-16 rounded-full object-cover shadow-sm border border-white/30 shrink-0"
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
               }}
             />
             <div className="flex flex-col items-start text-left min-w-0">
-              <span className="text-xs font-bold text-white/95 truncate">Anand Kumar</span>
+              <p className="text-[9px] md:text-[12px] text-yellow-300 font-bold">[Suggestions / Bugs?]</p>
+              <span className="text-xs md:text-[16px] font-bold text-white/95 truncate">Anand Kumar </span>
               <span className="text-[9px] text-blue-300 font-bold uppercase tracking-wider">About Developer</span>
             </div>
           </button>

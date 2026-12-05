@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { Info, Music, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
+import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
 import { saveAudioToDB, deleteAudioFromDB } from '@/lib/indexedDB';
 import { getResolvedAudioUrl } from '@/hooks';
 import ScrollableWithArrows from '../ScrollableWithArrows';
@@ -128,6 +128,33 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
             </h4>
             <span className="text-[8px] md:text-[9px] text-white/30 italic break-words text-right">Drag to scroll</span>
           </div>
+
+        {/* =========================================
+          4. AUDIO & MUSIC CREDITS
+      ========================================= */}
+      <div className="bg-[#090b16] border border-sky-500/20 rounded-3xl p-1 md:p-2 mt-1 shadow-lg relative overflow-hidden">
+        <div className="absolute -top-10 -right-10 w-36 h-36 bg-sky-500/10 blur-[50px] rounded-full pointer-events-none" />
+
+        <div className="flex items-center gap-2 mb-2.5 relative z-10">
+          <Music2 className="text-sky-400 w-5 h-5 drop-shadow-[0_0_8px_rgba(56,189,248,0.5)]" />
+          <h3 className="text-sm md:text-base font-black text-white/90 uppercase tracking-wider">
+            Audio &amp; Music Credits
+          </h3>
+        </div>
+        <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 relative z-10">
+          <p className="text-[9px] md:text-[10px] text-amber-100/90 leading-snug">
+            <strong className="text-amber-300">Notice for Creators &amp; Rights Holders:</strong> If any track needs updated attribution or removal, please reach out and it will be taken down promptly. Thank you for creating such motivating music!
+          </p>
+          <a
+            href="mailto:anandgonaboyina@gmail.com?subject=Grind%20Board%20Audio%20Credit%20/%20Removal%20Request"
+            className="inline-flex items-center gap-1.5 text-[9.5px] font-mono font-bold text-amber-200 hover:text-white bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/35 px-2.5 py-1.5 rounded-lg shrink-0 w-fit transition-colors"
+          >
+            <Mail className="w-3.5 h-3.5 text-amber-300" />
+            <span>anandgonaboyina@gmail.com</span>
+          </a>
+        </div>
+        
+      </div>
 
           <div className="h-[26vh] md:h-48 rounded-lg bg-black/30 border border-white/5 overflow-hidden relative mt-0.5">
             <ScrollableWithArrows className="p-1.5 flex flex-col gap-1" downArrowOffset="bottom-2">
@@ -426,6 +453,31 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
         </div>
 
       </div>
+
+                    <p className="text-[9.5px] md:text-[10.5px] text-white/75 leading-relaxed mb-3 relative z-10">
+          None of the built-in alarm tracks belong to me — they are included purely for non-commercial app implementation &amp; focus experience. Heartfelt thanks and full appreciation to all original artists, composers, and rights holders whose music inspires daily productivity:
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mb-3 relative z-10">
+          {[
+            { title: 'Naruto BGM', credit: 'Naruto OST • Original Composers' },
+            { title: 'Demon Slayer', credit: 'Kimetsu no Yaiba OST • Original Composers' },
+            { title: 'Fight Song', credit: 'Rachel Platten • Original Artist' },
+            { title: 'Heart Broken', credit: 'Ambient Track • Original Creator' },
+            { title: 'Money Heist', credit: 'La Casa de Papel OST • Original Artists' },
+            { title: 'On My Way', credit: 'Alan Walker, Sabrina Carpenter & Farruko' },
+            { title: 'Unstoppable', credit: 'Sia • Original Artist' },
+          ].map((track) => (
+            <div
+              key={track.title}
+              className="flex flex-col bg-black/40 border border-white/10 rounded-xl px-2.5 py-2"
+            >
+              <span className="text-[10.5px] font-extrabold text-sky-100">{track.title}</span>
+              <span className="text-[8.5px] text-white/50 font-medium">{track.credit}</span>
+            </div>
+          ))}
+        </div>
+
     </div>
   );
 });

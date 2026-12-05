@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { MonitorPlay, Monitor, Smartphone, Trash2, Plus, LinkIcon, X, RefreshCw, Clock } from 'lucide-react';
+import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock } from 'lucide-react';
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
@@ -42,7 +42,7 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
           <p className="text-white/50 text-[10px] md:text-[11px] leading-snug break-words mt-0.5">Customize backgrounds for desktop and mobile layouts.</p>
         </div>
       </div>
-
+    
       {/* PC Wallpaper Tutorial Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-blue-900/30 to-indigo-900/20 border border-blue-500/20 gap-2 shadow-sm shrink-0">
         <div className="flex items-start gap-2.5 min-w-0">
@@ -65,6 +65,7 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
         >
           <MonitorPlay className="w-3 h-3 text-blue-300 hidden sm:block" /> Setup Guide
         </button>
+        
       </div>
 
       {/* Auto-Rotate Wallpapers (Slideshow Rollover) */}
@@ -361,6 +362,7 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
               </button>
             </div>
           )}
+          
         </div>
       </div>
 
