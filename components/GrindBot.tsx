@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   computeGrindBotMood,
@@ -53,7 +54,7 @@ export default function GrindBot() {
     toggleHide,
   } = useDashboardStore();
 
-  const [isMobile, setIsMobile] = useState(false);
+  const isMobile = useIsMobile(769);
   const [activeTab, setActiveTab] = useState<'today' | 'weekly' | 'manage'>('today');
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const [tickerIdx, setTickerIdx] = useState(0);
@@ -107,13 +108,6 @@ export default function GrindBot() {
 
   const todayKey = getLocalDateStr(0);
   const todayMins = history?.[todayKey] || 0;
-
-  useEffect(() => {
-    const check = () => setIsMobile(window.innerWidth <= 768);
-    check();
-    window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
-  }, []);
 
   // Classify targets due today
   const { scheduledToday, pendingToday, completedToday } = useMemo(() => {

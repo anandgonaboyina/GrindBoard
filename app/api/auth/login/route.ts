@@ -12,22 +12,19 @@ export async function POST(request: Request) {
     if (isDemo) {
       const demoUser = process.env.DEMO_USERNAME;
       const demoPass = process.env.DEMO_PASSWORD;
-      
-      const client = await clientPromise;
-      const db = client.db();
-      const user = await db.collection('User').findOne({ username: demoUser });
-
-      if (!user) {
-         return NextResponse.json({ error: 'Demo user not found in database' }, { status: 404 });
-      }
-      
-      if (!demoPass) {
+      if (!demoUser || !demoPass) {
         return NextResponse.json({ error: 'Demo credentials not configured' }, { status: 500 });
       }
 
-      const isMatch = await bcrypt.compare(demoPass, user.password);
-      if (!isMatch) {
-         return NextResponse.json({ error: 'Invalid demo credentials' }, { status: 401 });
+      const client = await clientPromise;
+      const db = client.db();
+      const user = await db.collection('User').findOne(
+        { username: demoUser },
+        { projection: { _id: 1, username: 1 } }
+      );
+
+      if (!user) {
+        return NextResponse.json({ error: 'Demo user not found in database' }, { status: 404 });
       }
 
       const todayDate = new Date();
@@ -100,20 +97,37 @@ export async function POST(request: Request) {
       ];
 
       await Promise.all([
-        // 1. Reset timer/stopwatch states in DashboardStorage
+        // 1. Atomic reset + wallpaper seed in DashboardStorage (single write instead of 2)
         db.collection('DashboardStorage').updateOne(
           { userId: user._id.toString() },
-          { 
-            $unset: { 
-              timerEndAt: "", 
+          {
+            $set: {
+              wallpaper: "/wallpapers/naruto.webp",
+              bgIndex: 1,
+              peekModeWallpaper: "/wallpapers/defaultWallpaper2.jpeg",
+              panicWallpaperSwitch: true,
+              customDesktopWallpapers: [
+                "/wallpapers/naruto.webp",
+                "/wallpapers/defaultWallpaper2.jpeg",
+                "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg",
+                "https://i.pinimg.com/736x/07/bd/cb/07bdcb605727348d60ac19d4e8215e06.jpg"
+              ],
+              activeDesktopCustomIndex: 0,
+              isHidden: false,
+              isPanicHidden: false,
+              lastModified: Date.now()
+            },
+            $unset: {
+              timerEndAt: "",
               timerPausedLeft: "",
               stopwatchStartTime: "",
               stopwatchLastSavedChunks: "",
               stopwatchDeviceId: ""
-            } 
-          }
+            }
+          },
+          { upsert: true }
         ),
-        
+
         // 2. Reset them in Settings where they are actually mapped
         db.collection('Settings').updateOne(
           { userId: user._id.toString() },
@@ -177,31 +191,7 @@ export async function POST(request: Request) {
           }
         ),
         
-        // 5. Overwrite Dashboard settings for Wallpapers
-        db.collection('DashboardStorage').updateOne(
-          { userId: user._id.toString() },
-          {
-            $set: {
-              wallpaper: "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg",
-              bgIndex: 1,
-              peekModeWallpaper: "https://i.pinimg.com/736x/07/bd/cb/07bdcb605727348d60ac19d4e8215e06.jpg",
-              panicWallpaperSwitch: true,
-              customDesktopWallpapers: [
-                "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg",
-                "https://images4.alphacoders.com/140/1402795.mp4",
-                "https://images4.alphacoders.com/476/thumb-1920-47698.png",
-                "https://i.pinimg.com/736x/07/bd/cb/07bdcb605727348d60ac19d4e8215e06.jpg"
-              ],
-              activeDesktopCustomIndex: 0,
-              isHidden: false,
-              isPanicHidden: false,
-              lastModified: Date.now()
-            }
-          },
-          { upsert: true }
-        ),
-        
-        // 6. Set Countdowns
+        // 5. Set Countdowns
         db.collection('Countdowns').updateOne(
           { userId: user._id.toString() },
           { 
@@ -213,7 +203,7 @@ export async function POST(request: Request) {
           { upsert: true }
         ),
         
-        // 7. Set Tasks
+        // 6. Set Tasks
         db.collection('Tasks').updateOne(
           { userId: user._id.toString() },
           { 
@@ -225,7 +215,7 @@ export async function POST(request: Request) {
           { upsert: true }
         ),
         
-        // 8. Set Notes
+        // 7. Set Notes
         db.collection('Notes').updateOne(
           { userId: user._id.toString() },
           {
@@ -243,7 +233,19 @@ export async function POST(request: Request) {
         expiresIn: '25m',
       });
 
-      return NextResponse.json({ success: true, token, username: user.username, message: 'Demo mode active for 25 minutes' });
+      return NextResponse.json({
+        success: true,
+        token,
+        username: user.username,
+        message: 'Demo mode active for 25 minutes',
+        demoSeed: {
+          deadlines: demoDeadlines,
+          countdowns: demoCountdowns,
+          tasks: demoTasks,
+          notes: demoNotes,
+          todayStr,
+        },
+      });
     }
 
     if (!username || !password) {

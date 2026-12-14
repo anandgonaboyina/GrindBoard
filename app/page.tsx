@@ -8,15 +8,25 @@ import FeatureCarousel from '@/components/landing/FeatureCarousel';
 import FeatureShowcase from '@/components/landing/FeatureShowcase';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import AuthForm from '@/components/auth/AuthForm'; // <-- Our newly extracted component
-import { useIsMobile } from '@/hooks';
+import { useIsMobile, preloadWallpaperSource } from '@/hooks';
 
 export default function CloudLogin() {
   const router = useRouter();
-  const isMobileView = useIsMobile();
+  const isMobileView = useIsMobile(769);
 
   const [isLoading, setIsLoading] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
-  const [demoAuthData, setDemoAuthData] = useState<{token: string, username: string} | null>(null);
+  const [demoAuthData, setDemoAuthData] = useState<{
+    token: string;
+    username: string;
+    demoSeed?: {
+      deadlines: any[];
+      countdowns: any[];
+      tasks: any[];
+      notes: any[];
+      todayStr: string;
+    };
+  } | null>(null);
 
   // -- Video Expand State & Hydration Fix ---
   const [isVideoExpanded, setIsVideoExpanded] = useState(false);
@@ -57,6 +67,7 @@ export default function CloudLogin() {
   }, [taglines.length]);
 
   useEffect(() => {
+    router.prefetch('/dashboard');
     const token = localStorage.getItem('dashboard_token');
     const syncToken = localStorage.getItem('dashboard_sync_token');
     const role = localStorage.getItem('dashboard_role');
@@ -89,6 +100,8 @@ export default function CloudLogin() {
   const handleDemoLogin = async () => {
     setShowDemoModal(true);
     setIsLoading(true);
+    preloadWallpaperSource('/wallpapers/naruto.webp');
+    preloadWallpaperSource('/wallpapers/defaultWallpaper2.jpeg');
 
     try {
       const res = await fetch('/api/auth/login', {
@@ -99,7 +112,11 @@ export default function CloudLogin() {
       const data = await res.json();
       
       if (res.ok && data.token) {
-        setDemoAuthData({ token: data.token, username: data.username });
+        setDemoAuthData({
+          token: data.token,
+          username: data.username,
+          demoSeed: data.demoSeed,
+        });
       } else {
         setShowDemoModal(false);
       }
@@ -163,12 +180,16 @@ export default function CloudLogin() {
         `
       }} />
 
-      {/* --- RESPONSIVE HIGHLY ANIMATED BACKGROUND --- */}
-      <div className="fixed inset-0 pointer-events-none z-0 bg-gradient-to-br from-[#050b14] via-[#0b1329] to-[#120822] animate-bg-pan">
-        <div className="absolute top-0 left-1/4 w-[300px] sm:w-[500px] h-[300px] sm:h-[500px] bg-blue-600/20 rounded-full blur-[100px] sm:blur-[120px] mix-blend-screen animate-blob" />
-        <div className="absolute bottom-1/4 right-0 w-[300px] sm:w-[500px] h-[300px] sm:h-[500px] bg-purple-600/20 rounded-full blur-[100px] sm:blur-[120px] mix-blend-screen animate-blob-delayed" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[350px] h-[350px] bg-indigo-500/10 rounded-full blur-[100px] mix-blend-screen animate-pulse" style={{ animationDuration: '4s' }} />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_at_center,black_50%,transparent_90%)]" />
+      {/* --- GPU-FRIENDLY RESPONSIVE AMBIENT BACKGROUND (zero heavy 120px software blur) --- */}
+      <div className="fixed inset-0 pointer-events-none z-0 bg-gradient-to-br from-[#050b14] via-[#0b1329] to-[#120822]">
+        <div
+          className="absolute inset-0 opacity-75"
+          style={{
+            background:
+              'radial-gradient(600px circle at 25% 18%, rgba(37, 99, 235, 0.22), transparent 65%), radial-gradient(560px circle at 85% 75%, rgba(147, 51, 234, 0.2), transparent 65%), radial-gradient(460px circle at 50% 50%, rgba(99, 102, 241, 0.12), transparent 70%)',
+          }}
+        />
+        <div className="hidden sm:block absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_at_center,black_50%,transparent_90%)]" />
       </div>
 
       {/* --- FIXED BRANDING HEADER --- */}
@@ -280,7 +301,7 @@ export default function CloudLogin() {
             <video 
             ref={videoRef}
               src="/branding/grindboard-mobile-app-promo.mp4" 
-              preload="auto"
+              preload="metadata"
               autoPlay 
               loop 
               muted 
@@ -327,32 +348,56 @@ export default function CloudLogin() {
         confirmDisabled={!demoAuthData}
         onConfirm={() => {
           if (demoAuthData) {
+            const seed = demoAuthData.demoSeed;
             const demoState = {
               state: {
-                wallpaper: "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg",
+                wallpaper: '/wallpapers/naruto.webp',
                 bgIndex: 1,
-                peekModeWallpaper: "https://i.pinimg.com/736x/07/bd/cb/07bdcb605727348d60ac19d4e8215e06.jpg",
+                peekModeWallpaper: '/wallpapers/defaultWallpaper2.jpeg',
                 panicWallpaperSwitch: true,
                 customDesktopWallpapers: [
-                  "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg",
-                  "https://images4.alphacoders.com/140/1402795.mp4",
-                  "https://images4.alphacoders.com/476/thumb-1920-47698.png",
-                  "https://i.pinimg.com/736x/07/bd/cb/07bdcb605727348d60ac19d4e8215e06.jpg"
+                  '/wallpapers/naruto.webp',
+                  '/wallpapers/defaultWallpaper2.jpeg',
                 ],
                 activeDesktopCustomIndex: 0,
+                deadlines: seed?.deadlines || [],
+                countdowns: seed?.countdowns || [],
                 isHidden: false,
-                isPanicHidden: false
+                isPanicHidden: false,
               },
-              version: 0
+              version: 0,
             };
             localStorage.setItem('dashboard-storage', JSON.stringify(demoState));
+            if (seed?.tasks) {
+              localStorage.setItem(
+                'tasks-storage',
+                JSON.stringify({
+                  state: { tasks: seed.tasks, tomorrowTasks: [], tasksDate: seed.todayStr, lastModified: Date.now() },
+                  version: 0,
+                })
+              );
+            }
+            if (seed?.notes) {
+              localStorage.setItem(
+                'notes-storage',
+                JSON.stringify({
+                  state: { notes: seed.notes, activeNoteId: seed.notes[0]?.id || null, lastModified: Date.now() },
+                  version: 0,
+                })
+              );
+            }
             localStorage.removeItem('dashboard_last_modified');
             localStorage.setItem('dashboard_token', demoAuthData.token);
             localStorage.setItem('dashboard_sync_token', demoAuthData.token);
             localStorage.setItem('dashboard_username', demoAuthData.username);
             localStorage.setItem('demo_session_start', Date.now().toString());
             localStorage.removeItem('dashboard_role');
-            window.location.href = '/dashboard';
+            try {
+              sessionStorage.setItem('grindboard_instant_demo', '1');
+            } catch {
+              /* ignore */
+            }
+            router.push('/dashboard');
           }
         }}
         title="Welcome to the Demo!"

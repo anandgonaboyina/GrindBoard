@@ -42,11 +42,11 @@ import { useTaskStore } from "@/store/taskStore";
 import { useTimetableStore } from "@/store/timetableStore";
 import { useNoteStore } from "@/store/noteStore";
 import { useSettingsStore } from "@/store/settingsStore";
-import { useDashboardLogic } from "@/hooks";
+import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
 
 export default function Dashboard() {
-  const [isMobile, setIsMobile] = useState(false);
+  const isMobile = useIsMobile(769);
   const [activeCountdownId, setActiveCountdownId] = useState<string | null>(null);
   const dragStartX = useRef<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
@@ -116,13 +116,6 @@ export default function Dashboard() {
 
   const [showDemoRegisterBtn, setShowDemoRegisterBtn] = useState(false);
   const [isRedirectingToRegister, setIsRedirectingToRegister] = useState(false);
-  
-  useEffect(() => {
-    setIsMobile(window.innerWidth <= 768);
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem('dashboard_sync_token');

@@ -11,6 +11,7 @@ import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { useNoteStore } from '@/store/noteStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { preloadWallpaperSource } from '@/hooks';
 
 interface LoadingScreenProps {
   onFinished?: () => void;
@@ -151,7 +152,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
   // Play showcase animations naturally while loading, without forcing an artificial wait once fetch finishes
   const shouldPlayShowcase = true;
-  const [elapsedMs, setElapsedMs] = useState<number>(0);
+  const [isSplitScene, setIsSplitScene] = useState<boolean>(false);
+  const [currentStage, setCurrentStage] = useState<1 | 2>(1);
 
   // NEW: State to detect if we have an empty local cache and must wait for the cloud
   const [isAwaitingCloudInjection, setIsAwaitingCloudInjection] = useState(true);
@@ -175,7 +177,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     isExtraDataFetchedRef.current = isExtraDataFetched;
   }, [isExtraDataFetched]);
 
-  // Showcase clock: animates while data is loading (no forced delay after fetch completes)
+  // Lightweight event-driven showcase stage timers (zero 60ms interval churn during boot)
   useEffect(() => {
     try {
       sessionStorage.setItem(SHOWCASE_SESSION_KEY, '1');
@@ -183,18 +185,40 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       /* ignore */
     }
 
-    const start = performance.now();
-    const tick = setInterval(() => {
-      setElapsedMs(performance.now() - start);
-    }, 60);
+    const splitTimer = setTimeout(() => setIsSplitScene(true), SPLIT_REVEAL_MS);
+    let stageTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleStage2 = () => {
+      stageTimer = setTimeout(() => {
+        setCurrentStage(2);
+        stageTimer = setTimeout(() => {
+          setCurrentStage(1);
+          scheduleStage2();
+        }, STAGE2_DURATION_MS);
+      }, STAGE1_DURATION_MS);
+    };
+    scheduleStage2();
 
     return () => {
-      clearInterval(tick);
+      clearTimeout(splitTimer);
+      if (stageTimer) clearTimeout(stageTimer);
     };
   }, []);
 
-  // Main Orchestration & Real-time Fetching
+  // Main Orchestration, Wallpaper Pre-warming & Instant Demo Support
   useEffect(() => {
+    // Pre-warm active desktop/mobile wallpaper immediately during boot
+    const ds = useDashboardStore.getState();
+    const isMob = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches;
+    const customList = isMob ? ds.customMobileWallpapers : ds.customDesktopWallpapers;
+    const customIdx = isMob ? ds.activeMobileCustomIndex : ds.activeDesktopCustomIndex;
+    const initialBg =
+      customIdx !== null && customList?.[customIdx]
+        ? customList[customIdx]
+        : isMob
+          ? '/wallpapers/defaultWallpaper2.jpeg'
+          : ds.wallpaper || '/wallpapers/naruto.webp';
+    preloadWallpaperSource(initialBg);
+
     const checkOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(checkOnline);
 
@@ -206,45 +230,72 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       return;
     }
 
-    // Step 1: Initial load state
-    setLoadingState({ progress: 30, statusText: 'Authenticating & Loading Profile...' });
-
-    // Check if local storage is completely empty (First Load on a new device/Lively)
+    // Check if local storage already has hydrated state
     const localData = localStorage.getItem('dashboard-storage');
     if (localData && localData.length > 50) {
-      // If we already have local data, we don't need to wait for the cloud injection to render the UI!
       setIsAwaitingCloudInjection(false);
     }
 
-    // Step 2: Fetch tasks and notes dynamically
-    const fetchExtraData = async () => {
-      try {
-        await Promise.allSettled([
-          useTaskStore.getState().fetchTasks(),
-          useNoteStore.getState().fetchNotes()
-        ]);
+    // Instant Guest/Demo entry: pre-seeded locally, skip blocking network waterfalls
+    let isInstantDemo = false;
+    try {
+      if (sessionStorage.getItem('grindboard_instant_demo') === '1' && localData) {
+        isInstantDemo = true;
+        sessionStorage.removeItem('grindboard_instant_demo');
+      }
+    } catch {
+      /* ignore */
+    }
+
+    const syncRemoteData = () => {
+      return Promise.allSettled([
+        useTaskStore.getState().fetchTasks(),
+        useNoteStore.getState().fetchNotes(),
+      ]).then(() => {
         const token = localStorage.getItem('dashboard_sync_token');
         if (token && navigator.onLine) {
           fetch('/api/store', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ data: {}, modifiedCollections: [], incrementHistory: true })
+            body: JSON.stringify({ data: {}, modifiedCollections: [], incrementHistory: true }),
           })
-          .then(res => res.json())
-          .then(json => {
-            if (json.updatedHistory) {
-              useDashboardStore.setState((state: any) => ({ 
-                history: { ...state.history, ...json.updatedHistory } 
-              }));
-            }
-          })
-          .catch(() => {});
+            .then((res) => res.json())
+            .then((json) => {
+              if (json.updatedHistory) {
+                useDashboardStore.setState((state: any) => ({
+                  history: { ...state.history, ...json.updatedHistory },
+                }));
+              }
+            })
+            .catch(() => {});
         }
+      });
+    };
+
+    if (isInstantDemo) {
+      setLoadingState({ progress: 100, statusText: 'Demo Environment Ready!' });
+      forceHydrateAllStores();
+      setIsAwaitingCloudInjection(false);
+      setIsExtraDataFetched(true);
+      // Quietly refresh any background collections without blocking dashboard paint
+      setTimeout(() => {
+        void syncRemoteData();
+      }, 600);
+      return;
+    }
+
+    // Step 1: Initial load state
+    setLoadingState({ progress: 30, statusText: 'Authenticating & Loading Profile...' });
+
+    // Step 2: Fetch tasks and notes dynamically
+    const fetchExtraData = async () => {
+      try {
+        await syncRemoteData();
       } finally {
         setIsExtraDataFetched(true);
       }
     };
-    
+
     fetchExtraData();
 
     // Fallback: If sync/hydration stalls after 5s, execute automated local recovery
@@ -325,9 +376,6 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
   // Destructure for the JSX variables & compute promo-video reel choreography
   const { progress: rawProgress, statusText } = loadingState;
-  const loopMs = elapsedMs % FULL_LOOP_MS;
-  const isSplitScene = shouldPlayShowcase && loopMs >= SPLIT_REVEAL_MS;
-  const currentStage: 1 | 2 = loopMs < STAGE1_DURATION_MS ? 1 : 2;
   const visibleStageSlides = isSplitScene
     ? SHOWCASE_SLIDES.filter((s) => s.stage === currentStage)
     : [];
