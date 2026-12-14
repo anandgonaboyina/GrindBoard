@@ -26,9 +26,9 @@ export async function GET(request: Request) {
     // Fire and forget cleanup
     deleteInactiveUsers().catch(console.error);
 
-    //  Fire ALL 4 database queries simultaneously
+    //  Fire ALL 5 database queries simultaneously
     // This cuts the database wait time by up to 75%
-    const [users, friendships, stats, dailyRoutines] = await Promise.all([
+    const [users, friendships, stats, dailyRoutines, settingsDocs] = await Promise.all([
       db.collection('User').find({}, { 
         projection: { _id: 1, username: 1, alias: 1, profilePicture: 1 } // Only grab exactly what we need
       }).toArray(),
@@ -47,6 +47,10 @@ export async function GET(request: Request) {
       
       db.collection('DailyRoutine').find({}, { 
         projection: { userId: 1, dailyTimes: 1 } 
+      }).toArray(),
+
+      db.collection('Settings').find({}, {
+        projection: { userId: 1, grindBotSkin: 1 }
       }).toArray()
     ]);
 
@@ -56,6 +60,7 @@ export async function GET(request: Request) {
 
     const userHistories: Record<string, Record<string, number>> = {};
     const userDailyTimes: Record<string, Record<string, any>> = {};
+    const userSkins: Record<string, string> = {};
     
     stats.forEach(stat => {
       userHistories[stat.userId] = stat.history || {};
@@ -63,6 +68,12 @@ export async function GET(request: Request) {
 
     dailyRoutines.forEach(routine => {
       userDailyTimes[routine.userId] = routine.dailyTimes || {};
+    });
+
+    settingsDocs.forEach(setting => {
+      if (setting.userId && setting.grindBotSkin) {
+        userSkins[setting.userId] = setting.grindBotSkin;
+      }
     });
 
     const url = new URL(request.url);
@@ -218,6 +229,7 @@ export async function GET(request: Request) {
         bedTime: userBedTime,
         yesterdayBedTime: yesterdayBedTime,
         profilePicture: u.profilePicture || null,
+        grindBotSkin: userSkins[uIdStr] || 'naruto',
         streak: currentStreak,
         maxStreak: maxStreak
       };

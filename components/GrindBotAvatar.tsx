@@ -3,244 +3,401 @@
 import React from 'react';
 import type { GrindCompanionSkin } from '@/store/dashboardStore/types';
 import type { GrindBotMood } from '@/lib/grindBotEngine';
+import {
+  getCompanionMeta,
+  type CompanionAuraEffect,
+  type CompanionMotionType,
+} from '@/lib/grindBotCharacters';
+
+export type GrindBotAvatarSize = number | 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 interface GrindBotAvatarProps {
-  skin?: GrindCompanionSkin;
-  mood?: GrindBotMood;
-  size?: number;
+  skin: GrindCompanionSkin | string;
+  mood: GrindBotMood;
+  size?: GrindBotAvatarSize;
   isPointing?: boolean;
+  showEmote?: boolean;
   className?: string;
 }
 
-export const COMPANION_SKINS: { id: GrindCompanionSkin; label: string; tag: string }[] = [
-  { id: 'orb', label: 'Chibi Spirit Orb', tag: 'Default' },
-  { id: 'fox', label: 'Holo-Fox Sprite', tag: 'Clever' },
-  { id: 'ember', label: 'Kawaii Ember', tag: 'Fierce' },
-];
+const SIZE_PX: Record<Exclude<GrindBotAvatarSize, number>, number> = {
+  xs: 44,
+  sm: 58,
+  md: 76,
+  lg: 96,
+  xl: 120,
+};
 
-function getMoodPalette(mood: GrindBotMood) {
-  switch (mood) {
-    case 'proud':
-      return { primary: '#34d399', secondary: '#059669', glow: 'rgba(52,211,153,0.55)', blush: '#f472b6' };
-    case 'focused':
-      return { primary: '#38bdf8', secondary: '#2563eb', glow: 'rgba(56,189,248,0.55)', blush: '#fb7185' };
-    case 'urgent':
-      return { primary: '#fb7185', secondary: '#e11d48', glow: 'rgba(251,113,133,0.6)', blush: '#fda4af' };
-    case 'nudge':
+function getBodyMotionClass(motion: CompanionMotionType, mood: GrindBotMood): string {
+  if (mood === 'nudge') return 'animate-[gb-sleepy_4.6s_ease-in-out_infinite]';
+  if (mood === 'proud') return 'animate-[gb-victory_2.2s_ease-in-out_infinite]';
+  if (mood === 'urgent') {
+    return motion === 'flash'
+      ? 'animate-[gb-flash_1.8s_ease-in-out_infinite]'
+      : 'animate-[gb-urgent_1.35s_ease-in-out_infinite]';
+  }
+  switch (motion) {
+    case 'youth':
+      return 'animate-[gb-youth_1.8s_cubic-bezier(0.28,0.84,0.42,1)_infinite]';
+    case 'flash':
+      return 'animate-[gb-flash_2.6s_ease-in-out_infinite]';
+    case 'calm':
+      return 'animate-[gb-calm_4s_ease-in-out_infinite]';
+    case 'flutter':
+      return 'animate-[gb-flutter_3s_ease-in-out_infinite]';
+    case 'zap':
+      return 'animate-[gb-zap_1.6s_ease-in-out_infinite]';
+    case 'spin':
+      return 'animate-[gb-spin_2.5s_ease-in-out_infinite]';
     default:
-      return { primary: '#60a5fa', secondary: '#6366f1', glow: 'rgba(99,102,241,0.55)', blush: '#f472b6' };
+      return 'animate-[gb-float_3.4s_ease-in-out_infinite]';
   }
 }
 
-function ExpressiveFace({ mood, palette }: { mood: GrindBotMood; palette: ReturnType<typeof getMoodPalette> }) {
+const MOOD_META: Record<GrindBotMood, { icon: string; chipText: string; filter: string }> = {
+  proud: {
+    icon: '✨',
+    chipText: 'Cleared!',
+    filter: 'brightness(1.08) saturate(1.18)',
+  },
+  focused: {
+    icon: '🔥',
+    chipText: 'In Flow',
+    filter: 'contrast(1.05) saturate(1.12)',
+  },
+  nudge: {
+    icon: '💤',
+    chipText: 'Waiting...',
+    filter: 'brightness(0.94) saturate(0.86)',
+  },
+  urgent: {
+    icon: '💢',
+    chipText: 'Lock In!',
+    filter: 'contrast(1.08) saturate(1.16)',
+  },
+};
+
+function renderAuraParticles(aura: CompanionAuraEffect, accentHex: string, px: number) {
+  if (px < 46) return null;
+
+  if (aura === 'chidori' || aura === 'lightning') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <svg
+          viewBox="0 0 24 24"
+          className="absolute -left-1 top-2 w-4 h-4 text-cyan-300 animate-[gb-spark_0.9s_ease-in-out_infinite]"
+          fill="currentColor"
+        >
+          <path d="M13 2L4 14h6l-1 8 10-12h-6l0-8z" />
+        </svg>
+        <svg
+          viewBox="0 0 24 24"
+          className="absolute -right-1 bottom-4 w-3.5 h-3.5 text-sky-400 animate-[gb-spark_1.15s_ease-in-out_infinite_0.3s]"
+          fill="currentColor"
+        >
+          <path d="M13 2L4 14h6l-1 8 10-12h-6l0-8z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (aura === 'petals') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20 overflow-visible">
+        <span className="absolute -top-1 left-2 text-[11px] animate-[gb-petal_3.2s_ease-in-out_infinite]">🌸</span>
+        <span className="absolute top-3 -right-1 text-[10px] animate-[gb-petal_3.6s_ease-in-out_infinite_0.9s]">🌸</span>
+      </div>
+    );
+  }
+
+  if (aura === 'crows') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <svg
+          viewBox="0 0 24 24"
+          className="absolute -left-1.5 top-3 w-4 h-4 text-rose-500/90 animate-[gb-petal_3s_ease-in-out_infinite]"
+          fill="currentColor"
+        >
+          <path d="M21 3c-5 1-9 4-12 8-2 3-4 6-6 9 4-1 7-3 10-6 3-3 6-7 8-11z" />
+        </svg>
+        <svg
+          viewBox="0 0 24 24"
+          className="absolute -right-1 bottom-5 w-3.5 h-3.5 text-slate-900 stroke-rose-500 animate-[gb-petal_3.5s_ease-in-out_infinite_0.8s]"
+          strokeWidth="1.4"
+          fill="currentColor"
+        >
+          <path d="M21 3c-5 1-9 4-12 8-2 3-4 6-6 9 4-1 7-3 10-6 3-3 6-7 8-11z" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (aura === 'gates') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 bottom-3 text-[11px] animate-[gb-rise_1.8s_ease-out_infinite]" style={{ color: accentHex }}>
+          🔥
+        </span>
+        <span className="absolute -right-1 top-2 text-[12px] text-amber-300 animate-[gb-twinkle_1.4s_ease-in-out_infinite]">
+          ✦
+        </span>
+      </div>
+    );
+  }
+
+  if (aura === 'rasengan') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <div className="absolute -left-1.5 bottom-4 w-4 h-4 rounded-full border-2 border-cyan-300/90 bg-sky-400/40 shadow-[0_0_10px_rgba(56,189,248,0.95)] animate-spin" />
+        <span className="absolute -right-0.5 top-2 text-[10px] text-orange-300 animate-[gb-twinkle_1.6s_ease-in-out_infinite]">
+          ✦
+        </span>
+      </div>
+    );
+  }
+
+  if (aura === 'flash') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 top-2 text-[11px] text-amber-300 animate-[gb-spark_1.2s_ease-in-out_infinite]">⚡</span>
+        <span className="absolute -right-1 bottom-4 text-[11px] text-yellow-200 animate-[gb-twinkle_1.5s_ease-in-out_infinite]">✦</span>
+      </div>
+    );
+  }
+
+  if (aura === 'leaf' || aura === 'heal') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 top-2 text-[11px] animate-[gb-petal_3.4s_ease-in-out_infinite]">
+          {aura === 'leaf' ? '🍃' : '💚'}
+        </span>
+        <span className="absolute -right-1 bottom-4 text-[10px] text-emerald-300 animate-[gb-twinkle_1.8s_ease-in-out_infinite]">
+          ✦
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <g>
-      {/* Cute Rosy Cheek Glows */}
-      <ellipse cx="22" cy="40" rx="3.4" ry="1.8" fill={palette.blush} opacity="0.55" />
-      <ellipse cx="42" cy="40" rx="3.4" ry="1.8" fill={palette.blush} opacity="0.55" />
-
-      {mood === 'proud' ? (
-        <>
-          {/* Happy ^ ^ eyes */}
-          <path d="M 21 35 Q 25 29 29 35" fill="none" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
-          <path d="M 35 35 Q 39 29 43 35" fill="none" stroke="#ffffff" strokeWidth="2.8" strokeLinecap="round" />
-          {/* Cute smile */}
-          <path d="M 28.5 40.5 Q 32 44.5 35.5 40.5" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-        </>
-      ) : mood === 'urgent' ? (
-        <>
-          {/* Determined angled brows + bright eyes */}
-          <path d="M 20 29 L 28 32" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M 44 29 L 36 32" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" />
-          <ellipse cx="25" cy="35" rx="3.2" ry="3.8" fill="#ffffff" />
-          <ellipse cx="39" cy="35" rx="3.2" ry="3.8" fill="#ffffff" />
-          <circle cx="26" cy="34" r="1.2" fill={palette.secondary} />
-          <circle cx="40" cy="34" r="1.2" fill={palette.secondary} />
-          <path d="M 29.5 42 Q 32 39.5 34.5 42" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
-        </>
-      ) : mood === 'focused' ? (
-        <>
-          {/* Focused bright anime eyes with twinkle */}
-          <g className="gb-eye-blink">
-            <ellipse cx="25" cy="34.5" rx="3.3" ry="4.2" fill="#ffffff" />
-            <ellipse cx="39" cy="34.5" rx="3.3" ry="4.2" fill="#ffffff" />
-            <circle cx="26.2" cy="33" r="1.3" fill="#ffffff" />
-            <circle cx="40.2" cy="33" r="1.3" fill="#ffffff" />
-            <circle cx="24.5" cy="35.6" r="1.3" fill="#0f172a" opacity="0.45" />
-            <circle cx="38.5" cy="35.6" r="1.3" fill="#0f172a" opacity="0.45" />
-          </g>
-          <path d="M 29 41.2 Q 32 43.8 35 41.2" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          {/* Curious/nudging big round eyes + small 'o' mouth */}
-          <g className="gb-eye-blink">
-            <ellipse cx="25" cy="34.5" rx="3.5" ry="4.5" fill="#ffffff" />
-            <ellipse cx="39" cy="34.5" rx="3.5" ry="4.5" fill="#ffffff" />
-            <circle cx="26.2" cy="32.8" r="1.4" fill="#0ea5e9" />
-            <circle cx="40.2" cy="32.8" r="1.4" fill="#0ea5e9" />
-          </g>
-          <circle cx="32" cy="41.8" r="1.8" fill="none" stroke="#ffffff" strokeWidth="1.9" />
-        </>
-      )}
-    </g>
-  );
-}
-
-export default function GrindBotAvatar({
-  skin = 'orb',
-  mood = 'nudge',
-  size = 52,
-  isPointing = false,
-  className = '',
-}: GrindBotAvatarProps) {
-  const palette = getMoodPalette(mood);
-  const gradId = `gb-grad-${skin}-${mood}`;
-
-  return (
-    <div
-      className={`relative inline-flex items-center justify-center select-none ${className}`}
-      style={{ width: size, height: size }}
-    >
-      <style>{`
-        @keyframes gbFloat {
-          0%, 100% { transform: translateY(0px) scale(1, 1); }
-          50% { transform: translateY(-3.5px) scale(0.98, 1.03); }
-        }
-        @keyframes gbBlink {
-          0%, 92%, 100% { transform: scaleY(1); transform-origin: center 34.5px; }
-          96% { transform: scaleY(0.12); transform-origin: center 34.5px; }
-        }
-        @keyframes gbHaloSpin {
-          0% { transform: rotate(-6deg); }
-          50% { transform: rotate(6deg); }
-          100% { transform: rotate(-6deg); }
-        }
-        .gb-body-float {
-          animation: gbFloat 2.8s ease-in-out infinite;
-        }
-        .gb-eye-blink {
-          animation: gbBlink 4.4s ease-in-out infinite;
-        }
-        .gb-halo-sway {
-          animation: gbHaloSpin 3.4s ease-in-out infinite;
-          transform-origin: 32px 16px;
-        }
-      `}</style>
-
-      {/* Ambient Back Glow */}
-      <div
-        className="absolute inset-0 rounded-full blur-md pointer-events-none transition-colors duration-500"
-        style={{ background: palette.glow, opacity: 0.6 }}
-      />
-
-      <svg
-        viewBox="0 0 64 64"
-        width={size}
-        height={size}
-        className="relative z-10 overflow-visible gb-body-float drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+    <div className="absolute inset-0 pointer-events-none z-20">
+      <span
+        className="absolute -right-0.5 top-2 text-[11px] animate-[gb-twinkle_1.6s_ease-in-out_infinite]"
+        style={{ color: accentHex }}
       >
-        <defs>
-          <radialGradient id={gradId} cx="35%" cy="28%" r="72%">
-            <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.95" />
-            <stop offset="38%" stopColor={palette.primary} />
-            <stop offset="100%" stopColor="#081229" />
-          </radialGradient>
-        </defs>
-
-        {skin === 'fox' && (
-          <g>
-            {/* Holo-Fox / Cat Ears */}
-            <path
-              d="M 15 26 L 10 8 L 26 17 Z"
-              fill={palette.secondary}
-              stroke={palette.primary}
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            <path d="M 15 22 L 13 12 L 22 17 Z" fill={palette.blush} opacity="0.65" />
-            <path
-              d="M 49 26 L 54 8 L 38 17 Z"
-              fill={palette.secondary}
-              stroke={palette.primary}
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            <path d="M 49 22 L 51 12 L 42 17 Z" fill={palette.blush} opacity="0.65" />
-            {/* Main Head */}
-            <ellipse
-              cx="32"
-              cy="35"
-              rx="20"
-              ry="18"
-              fill={`url(#${gradId})`}
-              stroke={palette.primary}
-              strokeWidth="1.8"
-            />
-            {/* Forehead System Star */}
-            <path d="M 32 21 L 33.5 24 L 36.5 24.5 L 34 26.5 L 34.8 29.5 L 32 27.8 L 29.2 29.5 L 30 26.5 L 27.5 24.5 L 30.5 24 Z" fill="#ffffff" opacity="0.85" />
-            <ExpressiveFace mood={mood} palette={palette} />
-          </g>
-        )}
-
-        {skin === 'ember' && (
-          <g>
-            {/* Kawaii Flame Crown & Body */}
-            <path
-              d="M 32 7 C 37 15, 48 21, 50 35 C 51 47, 43 55, 32 55 C 21 55, 13 47, 14 35 C 16 21, 25 17, 27 11 C 29 14, 31 12, 32 7 Z"
-              fill={`url(#${gradId})`}
-              stroke={palette.primary}
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            {/* Floating Little Sparkles */}
-            <circle cx="14" cy="19" r="1.8" fill={palette.primary} className="animate-pulse" />
-            <circle cx="51" cy="17" r="1.5" fill="#ffffff" className="animate-pulse" />
-            <ExpressiveFace mood={mood} palette={palette} />
-          </g>
-        )}
-
-        {skin === 'orb' && (
-          <g>
-            {/* Floating System Halo Accent */}
-            <g className="gb-halo-sway">
-              <ellipse
-                cx="32"
-                cy="12.5"
-                rx="11"
-                ry="3"
-                fill="none"
-                stroke={palette.primary}
-                strokeWidth="2"
-                opacity="0.9"
-              />
-              <circle cx="43" cy="12.5" r="2" fill="#ffffff" />
-            </g>
-            {/* Cute Soft Little Side Ear/Wing Nubs */}
-            <ellipse cx="11.5" cy="34" rx="3.2" ry="5.5" fill={palette.secondary} stroke={palette.primary} strokeWidth="1.5" />
-            <ellipse cx="52.5" cy="34" rx="3.2" ry="5.5" fill={palette.secondary} stroke={palette.primary} strokeWidth="1.5" />
-            {/* Main Chibi Spirit Orb */}
-            <circle
-              cx="32"
-              cy="35"
-              r="19.5"
-              fill={`url(#${gradId})`}
-              stroke={palette.primary}
-              strokeWidth="2"
-            />
-            {/* Glossy Top Highlight */}
-            <ellipse cx="25" cy="24" rx="6.5" ry="3" transform="rotate(-22 25 24)" fill="#ffffff" opacity="0.28" />
-            <ExpressiveFace mood={mood} palette={palette} />
-          </g>
-        )}
-
-        {isPointing && (
-          <g transform="translate(46, 6)">
-            <circle cx="8" cy="8" r="7" fill="#0ea5e9" stroke="#e0f2fe" strokeWidth="1.5" />
-            <path d="M 8 11 L 8 5 M 5 7.5 L 8 4.5 L 11 7.5" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </g>
-        )}
-      </svg>
+        ✦
+      </span>
     </div>
   );
 }
+
+export const GrindBotAvatar: React.FC<GrindBotAvatarProps> = ({
+  skin,
+  mood,
+  size = 76,
+  isPointing = false,
+  showEmote = true,
+  className = '',
+}) => {
+  const char = getCompanionMeta(skin);
+  const moodMeta = MOOD_META[mood] || MOOD_META.nudge;
+  const motionClass = getBodyMotionClass(char.motion, mood);
+  const px = typeof size === 'number' ? size : SIZE_PX[size];
+  const isCompact = px <= 46;
+
+  return (
+    <div
+      style={{ width: px, height: px }}
+      className={`relative flex items-center justify-center select-none shrink-0 overflow-visible ${className}`}
+      aria-label={`${char.name} companion (${mood})`}
+    >
+      <style>{`
+        @keyframes gb-float {
+          0%, 100% { transform: translateY(0px) rotate(0deg) scale(1.12); }
+          50% { transform: translateY(-5px) rotate(1.4deg) scale(1.13); }
+        }
+        @keyframes gb-sleepy {
+          0%, 100% { transform: translateY(0px) rotate(-2deg) scale(1.10); }
+          50% { transform: translateY(-2px) rotate(2.5deg) scale(1.11); }
+        }
+        @keyframes gb-victory {
+          0%, 100% { transform: translateY(0px) rotate(0deg) scale(1.12); }
+          25% { transform: translateY(-8px) rotate(-3deg) scale(1.16); }
+          50% { transform: translateY(0px) rotate(0deg) scale(1.11); }
+          75% { transform: translateY(-5px) rotate(3deg) scale(1.15); }
+        }
+        @keyframes gb-urgent {
+          0%, 100% { transform: translateY(0px) scale(1.12); }
+          20% { transform: translateY(-6px) rotate(-2deg) scale(1.15); }
+          40% { transform: translateY(1px) rotate(2deg) scale(1.10); }
+          60% { transform: translateY(-4px) rotate(-1.5deg) scale(1.14); }
+          80% { transform: translateY(0px) scale(1.12); }
+        }
+        @keyframes gb-youth {
+          0%, 100% { transform: translateY(0px) scale(1.12, 1.12); }
+          20% { transform: translateY(-7px) scale(1.11, 1.16); }
+          40% { transform: translateY(0px) scale(1.15, 1.08); }
+          58% { transform: translateY(-4px) scale(1.11, 1.14); }
+          75% { transform: translateY(0px) scale(1.13, 1.10); }
+        }
+        @keyframes gb-flash {
+          0%, 78%, 100% { transform: translate(0px, 0px) scale(1.12); opacity: 1; }
+          82% { transform: translate(-5px, -2px) scale(1.15); opacity: 0.72; }
+          86% { transform: translate(5px, -2px) scale(1.16); opacity: 1; }
+          91% { transform: translate(0px, -3px) scale(1.13); opacity: 1; }
+        }
+        @keyframes gb-calm {
+          0%, 100% { transform: translateY(0px) scale(1.12); }
+          50% { transform: translateY(-3.5px) scale(1.135); }
+        }
+        @keyframes gb-flutter {
+          0%, 100% { transform: translate(0px, 0px) rotate(-1.5deg) scale(1.12); }
+          33% { transform: translate(3px, -5px) rotate(1.8deg) scale(1.14); }
+          66% { transform: translate(-3px, -3px) rotate(-0.5deg) scale(1.12); }
+        }
+        @keyframes gb-zap {
+          0%, 70%, 100% { transform: translate(0px, 0px) scale(1.12); }
+          74% { transform: translate(-2.5px, -3px) rotate(-2deg) scale(1.15); }
+          78% { transform: translate(2.5px, -3px) rotate(2deg) scale(1.15); }
+          82% { transform: translate(-1.5px, -1px) scale(1.13); }
+        }
+        @keyframes gb-spin {
+          0%, 100% { transform: translateY(0px) rotate(0deg) scale(1.12); }
+          40% { transform: translateY(-5px) rotate(-4deg) scale(1.14); }
+          75% { transform: translateY(-2px) rotate(4deg) scale(1.14); }
+        }
+        @keyframes gb-zzz {
+          0% { transform: translate(0px, 4px) scale(0.75); opacity: 0; }
+          30% { opacity: 1; }
+          100% { transform: translate(9px, -12px) scale(1.15); opacity: 0; }
+        }
+        @keyframes gb-vein {
+          0%, 100% { transform: scale(1) rotate(0deg); }
+          50% { transform: scale(1.26) rotate(-6deg); }
+        }
+        @keyframes gb-twinkle {
+          0%, 100% { transform: scale(0.75) rotate(0deg); opacity: 0.5; }
+          50% { transform: scale(1.25) rotate(22deg); opacity: 1; }
+        }
+        @keyframes gb-spark {
+          0%, 100% { transform: scale(0.85) rotate(-6deg); opacity: 0.45; }
+          50% { transform: scale(1.2) rotate(8deg); opacity: 1; }
+        }
+        @keyframes gb-petal {
+          0% { transform: translate(0px, -4px) rotate(0deg); opacity: 0; }
+          25% { opacity: 0.95; }
+          100% { transform: translate(-8px, 18px) rotate(65deg); opacity: 0; }
+        }
+        @keyframes gb-rise {
+          0% { transform: translateY(4px) scale(0.8); opacity: 0; }
+          35% { opacity: 0.95; }
+          100% { transform: translateY(-16px) scale(1.15); opacity: 0; }
+        }
+      `}</style>
+
+      {/* Character-colored chakra / energy halo */}
+      <div
+        className={`absolute inset-0 rounded-full blur-md pointer-events-none transition-all duration-500 ${
+          mood === 'urgent' ? 'animate-pulse opacity-95' : mood === 'nudge' ? 'opacity-45' : 'opacity-80'
+        }`}
+        style={{
+          background: `radial-gradient(circle, ${char.glowRgba} 0%, transparent 72%)`,
+        }}
+      />
+
+      {/* Focused / Urgent crisp rotating or pulsing energy aura ring */}
+      {!isCompact && (mood === 'focused' || mood === 'urgent' || mood === 'proud') && (
+        <div
+          className={`absolute inset-0 rounded-full border pointer-events-none transition-opacity duration-300 ${
+            mood === 'urgent' ? 'animate-ping opacity-40' : 'opacity-35'
+          }`}
+          style={{ borderColor: mood === 'urgent' ? '#f43f5e' : char.accentHex }}
+        />
+      )}
+
+      {/* Character sprite */}
+      <img
+        src={char.image}
+        alt={char.name}
+        draggable={false}
+        className={`relative z-10 w-full h-full object-contain transition-transform duration-300 ${motionClass}`}
+        style={{
+          filter: `${moodMeta.filter} drop-shadow(0 6px 12px rgba(0, 0, 0, 0.58)) drop-shadow(0 0 9px ${char.glowRgba})`,
+        }}
+      />
+
+      {/* Character-specific anime jutsu / element FX in Focused & Proud modes */}
+      {!isCompact && (mood === 'focused' || mood === 'proud') && renderAuraParticles(char.auraEffect, char.accentHex, px)}
+
+      {/* Mood Facial Expression Anime Overlays */}
+      {!isCompact && mood === 'nudge' && (
+        <div className="absolute inset-0 pointer-events-none z-20">
+          <span className="absolute -top-1 right-0 text-[11px] font-black text-sky-300 drop-shadow animate-[gb-zzz_2.4s_ease-out_infinite]">
+            Z
+          </span>
+          <span className="absolute -top-2.5 -right-2 text-[9px] font-black text-sky-200 drop-shadow animate-[gb-zzz_2.4s_ease-out_infinite_0.9s]">
+            z
+          </span>
+          <span className="absolute top-3 -left-1 text-[11px] drop-shadow animate-bounce">💧</span>
+        </div>
+      )}
+
+      {!isCompact && mood === 'urgent' && (
+        <div className="absolute inset-0 pointer-events-none z-20">
+          {/* Classic anime cross-vein pop near forehead */}
+          <svg
+            viewBox="0 0 24 24"
+            className="absolute -top-0.5 right-0 w-5 h-5 text-rose-500 drop-shadow-[0_0_6px_rgba(244,63,94,0.95)] animate-[gb-vein_0.75s_ease-in-out_infinite]"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.8"
+            strokeLinecap="round"
+          >
+            <path d="M5 9c2.5 0 4-1.5 4-4M19 9c-2.5 0-4-1.5-4-4M5 15c2.5 0 4 1.5 4 4M19 15c-2.5 0-4 1.5-4 4" />
+          </svg>
+        </div>
+      )}
+
+      {!isCompact && mood === 'proud' && (
+        <div className="absolute inset-0 pointer-events-none z-20">
+          <span className="absolute -top-1 left-0 text-[12px] text-amber-300 drop-shadow animate-[gb-twinkle_1.4s_ease-in-out_infinite]">
+            ✦
+          </span>
+          <span className="absolute top-1 -right-1 text-[13px] text-yellow-200 drop-shadow animate-[gb-twinkle_1.7s_ease-in-out_infinite_0.5s]">
+            ✨
+          </span>
+        </div>
+      )}
+
+      {/* Pointing focus direction badge */}
+      {isPointing && (
+        <div
+          className="absolute -left-3 top-1/2 -translate-y-1/2 z-30 flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-black text-white shadow-lg animate-bounce"
+          style={{
+            backgroundColor: char.accentHex,
+            boxShadow: `0 0 12px ${char.glowRgba}`,
+          }}
+          title="Look here!"
+        >
+          <span>👈</span>
+        </div>
+      )}
+
+      {/* Floating Mood + Character Signature Status Pill */}
+      {showEmote && !isCompact && (
+        <div
+          className="absolute -bottom-1 -right-1 z-30 flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-slate-950/95 border text-[9px] font-extrabold text-white leading-none shadow-md"
+          style={{
+            borderColor: mood === 'urgent' ? '#f43f5e' : `${char.accentHex}cc`,
+            boxShadow: `0 2px 8px ${char.glowRgba}`,
+          }}
+          title={`${char.name}: ${moodMeta.chipText}`}
+        >
+          <span>{mood === 'proud' ? char.badgeIcon : moodMeta.icon}</span>
+          {px >= 72 && <span className="text-[8px] tracking-tight opacity-90">{moodMeta.chipText}</span>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default GrindBotAvatar;

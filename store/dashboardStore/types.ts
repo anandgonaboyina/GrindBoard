@@ -34,7 +34,29 @@ export interface DailyTime {
 }
 
 export type GrindTargetCadence = 'daily' | 'weekdays' | 'interval' | 'spaced';
-export type GrindCompanionSkin = 'orb' | 'fox' | 'ember';
+export type GrindCompanionSkin =
+  | 'orb'
+  | 'naruto'
+  | 'kakashi'
+  | 'minato'
+  | 'kushina'
+  | 'rin'
+  | 'madara'
+  | 'itachi'
+  | 'sasuke'
+  | 'sakura'
+  | 'rocklee'
+  | 'guy'
+  | 'hashirama'
+  | 'jiraiya'
+  | 'tsunade'
+  | 'shinobu'
+  | 'zenitsu'
+  | 'inosuke'
+  | 'nezuko'
+  | 'pikachu'
+  | 'eevee'
+  | 'valt';
 export type GrindBotAutoOpenMode = 'always' | 'pending' | 'off';
 
 export interface GrindTarget {
@@ -92,6 +114,10 @@ export interface DashboardState {
   setGrindBotAutoOpen: (mode: GrindBotAutoOpenMode) => void;
   grindBotDailyFocusGoalMins: number;
   setGrindBotDailyFocusGoalMins: (mins: number) => void;
+  grindBotDesktopPos: { x: number; y: number } | null;
+  setGrindBotDesktopPos: (pos: { x: number; y: number } | null) => void;
+  grindBotLocked: boolean;
+  setGrindBotLocked: (locked: boolean) => void;
 
   grindTargets: GrindTarget[];
   setGrindTargets: (targets: GrindTarget[]) => void;

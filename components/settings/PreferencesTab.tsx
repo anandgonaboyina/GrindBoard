@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { AVAILABLE_GRINDBOT_CHARACTERS } from '@/lib/grindBotCharacters';
 import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon } from 'lucide-react';
 
 interface PreferencesTabProps {
@@ -27,6 +28,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     lockedWidgets, toggleWidgetLock,
     showQuote, showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
     showGrindBot, setShowGrindBot, grindBotSkin, setGrindBotSkin,
+    grindBotLocked, setGrindBotLocked, grindBotDesktopPos, setGrindBotDesktopPos,
     startTour, toggleSettings
   } = useDashboardStore();
 
@@ -111,27 +113,64 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
             </button>
           </div>
           {showGrindBot && (
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
-              <span className="text-[10px] text-white/60 font-semibold">Companion Form:</span>
-              <div className="flex items-center gap-1.5">
-                {([
-                  { id: 'orb', label: 'Spirit Orb' },
-                  { id: 'fox', label: 'Holo-Fox' },
-                  { id: 'ember', label: 'Ember' },
-                ] as const).map((skin) => (
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
+              <span className="text-[10px] text-white/60 font-semibold">
+                Companion Form ({AVAILABLE_GRINDBOT_CHARACTERS.length} Studio Sprites):
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {AVAILABLE_GRINDBOT_CHARACTERS.map((skin) => (
                   <button
                     key={skin.id}
                     type="button"
                     onClick={() => setGrindBotSkin(skin.id)}
-                    className={`px-2 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
+                    style={grindBotSkin === skin.id ? { borderColor: skin.accentHex } : undefined}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
                       grindBotSkin === skin.id
-                        ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                        ? 'bg-sky-500/25 text-sky-100'
                         : 'bg-black/30 border-white/10 text-white/60 hover:text-white'
                     }`}
                   >
-                    {skin.label}
+                    <img src={skin.image} alt="" className="w-3.5 h-3.5 object-contain shrink-0" />
+                    <span>{skin.name}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+          {showGrindBot && (
+            <div className="hidden sm:flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <div className="flex flex-col">
+                <span className="text-[10px] text-white/75 font-bold">Desktop Position &amp; Drag Lock</span>
+                <span className="text-[8.5px] text-white/45">
+                  {grindBotLocked
+                    ? 'Locked in place (or hold companion to open Quick Wheel).'
+                    : 'Unlocked — drag companion anywhere on desktop, then lock.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {grindBotDesktopPos && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGrindBotDesktopPos(null);
+                      setGrindBotLocked(true);
+                    }}
+                    className="px-2 py-1 rounded-md text-[9.5px] font-bold bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white cursor-pointer transition-all"
+                  >
+                    Reset Pos
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setGrindBotLocked(!grindBotLocked)}
+                  className={`px-2.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
+                    grindBotLocked
+                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/30'
+                      : 'bg-amber-500/25 border-amber-400 text-amber-200 hover:bg-amber-500/35'
+                  }`}
+                >
+                  {grindBotLocked ? '🔒 Locked (Unlock to Move)' : '🔓 Unlocked (Lock Now)'}
+                </button>
               </div>
             </div>
           )}

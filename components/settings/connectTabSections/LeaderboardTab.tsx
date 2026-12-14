@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Trophy, Info, RefreshCw, WifiOff, Clock, ShieldAlert, Flame, Search, Sparkles, X, BarChart2, Loader2 } from 'lucide-react';
+import { Trophy, Info, RefreshCw, WifiOff, Clock, ShieldAlert, Flame, Search, Sparkles, X } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { getLocalDateString } from '@/utils/date';
 import {LeaderboardInfo} from '@/components/modals/info/LeaderboardInfo'
-import PublicStatsModal from '@/components/stats/PublicStatsModal';
-import ConfirmationModal from '@/components/ConfirmationModal'
+import GrindBotAvatar from '@/components/GrindBotAvatar';
+import { getCompanionMeta } from '@/lib/grindBotCharacters';
+import { computeLeaderboardMood, type GrindBotMood } from '@/lib/grindBotEngine';
 
 interface LeaderboardTabProps {
   setSelectedImageOverlay: (overlay: any) => void;
@@ -15,27 +16,23 @@ interface LeaderboardTabProps {
 }
 
 export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isActive = false }: LeaderboardTabProps) {
-  const { hideYouInLeaderboard, theme } = useDashboardStore();
+  const { hideYouInLeaderboard, theme, grindBotSkin: myGrindBotSkin } = useDashboardStore();
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
   const [leaderboardFilter, setLeaderboardFilter] = useState<'today' | 'week' | 'month'>('today');
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<'current' | 'previous'>('current');
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardSearch, setLeaderboardSearch] = useState('');
   const [showInfoModal, setShowInfoModal] = useState(false);
+  const [selectedCompanionOverlay, setSelectedCompanionOverlay] = useState<{
+    skin: string;
+    mood: GrindBotMood;
+    displayName: string;
+    rank: number;
+    focusMins: number;
+  } | null>(null);
   const syncTodayFocus = useDashboardStore((state) => state.syncTodayFocus);
-  // New Public Stats State
-  const [fetchingStatsId, setFetchingStatsId] = useState<string | null>(null);
-  const [publicUserStats, setPublicUserStats] = useState<any>(null);
 
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
-
-  const [showGrindWallModal, setShowGrindWallModal] = useState(false);
-  const REQUIRED_MINS = 180; // 3 hours
-
-  // user own focus time for today
-  const myHistory = useDashboardStore(state => state.history);
-  const todayStr = new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
-  const myTodayMins = myHistory[todayStr] || 0;
 
   useEffect(() => {
     if (theme === 'auto') {
@@ -65,34 +62,6 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
       }
     } catch (e) {} finally {
       setLeaderboardLoading(false);
-    }
-  };
-
-  const fetchPublicStats = async (userId: string, cleanDisplayName: string) => {
-    if (!userId) {
-      alert("Invalid User ID");
-      return;
-    }
-    setFetchingStatsId(userId);
-    try {
-      const token = localStorage.getItem('dashboard_sync_token');
-      const res = await fetch(`/api/leaderboard/stats?id=${userId}`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setPublicUserStats({
-          displayName: cleanDisplayName, // Strictly anonymous name
-          history: data.history || {},
-        });
-      } else {
-        alert("Failed to load user stats.");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Network error while fetching stats.");
-    } finally {
-      setFetchingStatsId(null);
     }
   };
 
@@ -253,15 +222,24 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                 {sortedAndFilteredData.length === 0 ? (
                   <p className="text-white/40 italic text-center py-2 text-[9px] md:text-xs">No user found.</p>
                 ) : (
-                  sortedAndFilteredData.map((user, index) => {
-                    const val = getVal(user) || 0;
-                    const isTop3 = index < 3 && val > 0;
-                    const isUserMe = user.isMe && !hideYouInLeaderboard;
-                    const safeId = user._id || user.id; 
-                    const displayName = user.displayName.replace(/\s*\(.*?\)\s*/g, '');
+                  (() => {
+                    const totalActive = sortedAndFilteredData.filter((item) => (getVal(item) || 0) > 0).length;
+                    return sortedAndFilteredData.map((user, index) => {
+                      const val = getVal(user) || 0;
+                      const isTop3 = index < 3 && val > 0;
+                      const isUserMe = user.isMe && !hideYouInLeaderboard;
+                      const safeId = user._id || user.id;
+                      const displayName = user.displayName.replace(/\s*\(.*?\)\s*/g, '');
+                      const rowSkin = user.isMe ? myGrindBotSkin : (user.grindBotSkin || 'naruto');
+                      const rowMood = computeLeaderboardMood({
+                        rankIndex: index,
+                        totalActive,
+                        focusedMins: val,
+                      });
+                      const rowChar = getCompanionMeta(rowSkin);
 
-                    return (
-                      <div key={safeId} className={`flex items-center justify-between p-1.5 sm:p-2 rounded-xl border transition-all w-full min-w-0 ${isUserMe ? 'bg-blue-500/10 border-blue-500/30 shadow-[0_0_10px_rgba(59,130,246,0.1)] z-10' : 'bg-black/40 border-white/5 hover:bg-black/60 hover:border-white/10'}`}>
+                      return (
+                        <div key={safeId} className={`flex items-center justify-between p-1.5 sm:p-2 rounded-xl border transition-all w-full min-w-0 ${isUserMe ? 'bg-blue-500/10 border-blue-500/30 shadow-[0_0_10px_rgba(59,130,246,0.1)] z-10' : 'bg-black/40 border-white/5 hover:bg-black/60 hover:border-white/10'}`}>
                         
                         {/* LEFT: Rank & Avatar */}
                         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
@@ -337,41 +315,37 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                           </div>
                         </div>
 
-                        {/* RIGHT: Time & Stats Button */}
-                        <div className="flex items-center justify-end gap-2 shrink-0 pl-1">
-                          <div className="flex flex-col items-end justify-center leading-none">
-                            <span className="font-mono font-bold text-[11px] sm:text-xs md:text-sm tracking-tighter text-white dark:text-white/90">
-                              {Math.floor(val / 60)}<span className="text-[8px] md:text-[10px] ml-0.5 text-gray-500 dark:text-white/40 mr-0.5">h</span>{val % 60}<span className="text-[8px] md:text-[10px] ml-0.5 text-gray-500 dark:text-white/40">m</span>
-                            </span>
-                          </div>
-                          
-                          {/* Sleek inline "View Stats" Button */}
+                        {/* RIGHT: Companion + Focus Time */}
+                        <div className="flex items-center justify-end gap-2 sm:gap-3 shrink-0 pl-1">
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              // --- THE GRIND WALL CHECK ---
-                              if (myTodayMins < REQUIRED_MINS) {
-                                setShowGrindWallModal(true);
-                                return;
-                              }
-                              // If they passed, fetch the stats!
-                              fetchPublicStats(safeId, displayName);
+                              setSelectedCompanionOverlay({
+                                skin: rowSkin,
+                                mood: rowMood,
+                                displayName,
+                                rank: index + 1,
+                                focusMins: val,
+                              });
                             }}
-                            disabled={fetchingStatsId === safeId}
-                            className={`p-1.5 md:p-2 rounded-lg flex items-center justify-center transition-all shadow-sm ${isLight ? 'bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200' : 'bg-blue-500/15 hover:bg-blue-500/30 text-blue-400 border border-blue-500/30 hover:border-blue-500/60'}`}
-                            title="View User Stats"
+                            className="relative flex items-center justify-center rounded-xl p-0.5 hover:scale-110 active:scale-95 transition-transform cursor-pointer focus:outline-none"
+                            title={`${displayName}'s companion: ${rowChar.name} (${rowMood}) — Tap to enlarge`}
                           >
-                            {fetchingStatsId === safeId ? (
-                              <Loader2 className="w-4 h-4 md:w-4 md:h-4 animate-spin" />
-                            ) : (
-                              <BarChart2 className="w-4 h-4 md:w-4 md:h-4" />
-                            )}
+                            <GrindBotAvatar skin={rowSkin} mood={rowMood} size={54} showEmote={true} />
                           </button>
+
+                          <div className="flex flex-col items-end justify-center leading-none min-w-[44px] sm:min-w-[54px]">
+                            <span className="font-mono font-bold text-xs sm:text-sm tracking-tighter text-white dark:text-white/90">
+                              {Math.floor(val / 60)}<span className="text-[9px] md:text-[10px] ml-0.5 text-gray-500 dark:text-white/40 mr-0.5">h</span>{val % 60}<span className="text-[9px] md:text-[10px] ml-0.5 text-gray-500 dark:text-white/40">m</span>
+                            </span>
+                          </div>
                         </div>
                         
                       </div>
-                    );
-                  })
+                      );
+                    });
+                  })()
                 )}
               </ScrollableWithArrows>
             </div>
@@ -382,65 +356,66 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
           <LeaderboardInfo 
           close = {()=>setShowInfoModal(false)} />
         )}
-      {/* THE GRIND WALL MODAL */}
-      <ConfirmationModal
-        isOpen={showGrindWallModal}
-        onClose={() => setShowGrindWallModal(false)}
-        title="Earn Your Rank 🔒"
-        message={
-          <div className="flex flex-col gap-4 mt-2">
-            
-            {/* Clear, Competitive Eligibility Message */}
-            <p className="text-[13px] sm:text-sm font-medium text-white/90 text-center leading-relaxed px-1">
-              You aren't eligible to check on your Rivals yet. To see how you stack up against the competition, you first need to prove you are putting in the effort.
-            </p>
-            
-            {/* Clean Progress Bar UI */}
-            <div className="flex flex-col gap-2.5 p-4 rounded-xl bg-black/40 border border-white/10 shadow-inner relative overflow-hidden">
-              {/* Subtle background glow inside the box */}
-              <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-rose-500/5 to-transparent pointer-events-none" />
-              
-              <div className="flex justify-between items-center text-[10px] sm:text-xs font-black uppercase tracking-wider relative z-10">
-                <span className="text-white/60">Your Daily Grind</span>
-                <span className="text-rose-400 drop-shadow-sm">Target: 3 Hours</span>
-              </div>
-              
-              {/* The Bar Container */}
-              <div className="w-full h-3 sm:h-3.5 bg-black/60 border border-white/10 rounded-full overflow-hidden relative z-10 shadow-inner">
-                {/* Active Colored Fill with Glow */}
-                <div 
-                  className="absolute top-0 left-0 h-full bg-gradient-to-r from-rose-600 to-rose-400 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(244,63,94,0.4)]"
-                  style={{ width: `${Math.min(100, (myTodayMins / REQUIRED_MINS) * 100)}%` }}
-                >
-                  <div className="absolute top-0 left-0 w-full h-[3px] bg-white/20 rounded-t-full"></div>
-                </div>
-              </div>
-              
-              {/* Exact Time Text */}
-              <div className="text-center text-xs sm:text-sm font-black text-white mt-0.5 relative z-10 tracking-wide">
-                {Math.floor(myTodayMins / 60)}h {myTodayMins % 60}m <span className="text-white/30 font-semibold tracking-normal">/ 3h 0m</span>
-              </div>
+      </div>
+
+      {/* Large Transparent Tap-to-View Companion Showcase Overlay */}
+      {selectedCompanionOverlay && (() => {
+        const char = getCompanionMeta(selectedCompanionOverlay.skin);
+        const hrs = Math.floor(selectedCompanionOverlay.focusMins / 60);
+        const mins = selectedCompanionOverlay.focusMins % 60;
+        return (
+          <div
+            onClick={() => setSelectedCompanionOverlay(null)}
+            className="fixed inset-0 z-[99999] bg-black/55 backdrop-blur-md flex flex-col items-center justify-center gap-4 p-4 animate-in fade-in zoom-in-95 duration-200"
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedCompanionOverlay(null)}
+              className="fixed top-5 right-5 p-2 rounded-full bg-black/55 hover:bg-black/80 text-white/80 hover:text-white border border-white/15 backdrop-blur-md transition-colors cursor-pointer"
+              aria-label="Close companion preview"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/50 border border-white/15 backdrop-blur-md text-xs sm:text-sm font-black text-white shadow-xl"
+            >
+              <span className="text-amber-300">Rank #{selectedCompanionOverlay.rank}</span>
+              <span className="text-white/40">•</span>
+              <span>{selectedCompanionOverlay.displayName}</span>
+              <span className="text-white/40">•</span>
+              <span className="text-sky-300 font-mono">{hrs}h {mins}m</span>
             </div>
 
-            {/* Final Reminder */}
-            <p className="text-[11px] sm:text-xs text-white/50 text-center px-3 font-medium">
-              Complete the minimum 3-hour grind today to unlock the leaderboard and see where you stand among your Rivals.
-            </p>
+            <div onClick={(e) => e.stopPropagation()} className="relative flex items-center justify-center my-2">
+              <GrindBotAvatar
+                skin={selectedCompanionOverlay.skin}
+                mood={selectedCompanionOverlay.mood}
+                size={210}
+                showEmote={true}
+              />
+            </div>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ borderColor: `${char.accentHex}88`, boxShadow: `0 0 28px ${char.glowRgba}` }}
+              className="max-w-sm w-full px-4 py-3 rounded-2xl bg-black/55 border backdrop-blur-md text-center flex flex-col gap-1"
+            >
+              <div className="flex items-center justify-center gap-1.5 text-sm font-black text-white">
+                <span>{char.badgeIcon}</span>
+                <span>{char.name}</span>
+                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-sky-300">
+                  {char.tag}
+                </span>
+              </div>
+              <p className="text-xs text-white/85 italic leading-relaxed">
+                &ldquo;{char.moodLines[selectedCompanionOverlay.mood]}&rdquo;
+              </p>
+            </div>
           </div>
-        }
-        confirmText="Back to Work"
-        hideCancel={true}
-        onConfirm={() => setShowGrindWallModal(false)}
-      />
-      </div>
-      {/* Render Public Stats Modal when data is successfully fetched */}
-      {publicUserStats && (
-        <PublicStatsModal 
-          user={publicUserStats} 
-          isLight={isLight} 
-          onClose={() => setPublicUserStats(null)} 
-        />
-      )}
+        );
+      })()}
     </>
   );
 });

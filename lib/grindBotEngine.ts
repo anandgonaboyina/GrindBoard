@@ -185,6 +185,22 @@ export function computeGrindBotMood(params: {
 }
 
 /**
+ * Infers animated companion mood on the public GrindBoard leaderboard from rank position & focus time.
+ */
+export function computeLeaderboardMood(params: {
+  rankIndex: number;
+  totalActive: number;
+  focusedMins: number;
+}): GrindBotMood {
+  const { rankIndex, totalActive, focusedMins } = params;
+  if (focusedMins <= 0) return 'nudge';
+  if (rankIndex < 3) return 'proud';
+  if (totalActive >= 6 && rankIndex < Math.ceil(totalActive * 0.25)) return 'proud';
+  if (rankIndex < Math.max(4, Math.ceil(totalActive * 0.65))) return 'focused';
+  return 'urgent';
+}
+
+/**
  * Returns a hardcoded Solo Leveling System-style message tailored to time of day, today's focus hrs, pending targets, and rank.
  */
 export function getDynamicSystemQuote(params: {

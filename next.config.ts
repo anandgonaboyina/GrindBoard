@@ -14,6 +14,7 @@ const withPWA = withPWAInit({
   publicExcludes: [
     '!noprecache/**/*',
     '!branding/*.mp4',
+    '!companions/**/*',
     '!ringtones/**/*',
     '!wallpaper-tutorial/**/*',
     '!wallpapers/**/*',

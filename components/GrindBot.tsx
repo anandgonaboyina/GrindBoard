@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass } from 'lucide-react';
+import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   computeGrindBotMood,
   computeTodayRankFromLeaderboard,
   formatCountdownBrief,
+  formatDurationHrsMin,
   getClosestCountdowns,
   getDynamicSystemQuote,
   getLocalDateStr,
@@ -17,6 +18,9 @@ import {
   isTargetScheduledForDate,
 } from '@/lib/grindBotEngine';
 import GrindBotAvatar from './GrindBotAvatar';
+import GrindBotRadialMenu from './GrindBotRadialMenu';
+import { getCompanionMeta } from '@/lib/grindBotCharacters';
+import ScrollableWithArrows from './ScrollableWithArrows';
 import { TodaySystemView, WeeklyPlannerView, ManageAndStyleView } from './GrindBotSystemViews';
 
 export default function GrindBot() {
@@ -42,6 +46,11 @@ export default function GrindBot() {
     mobileHideConfig,
     isCalendarOpen,
     triggerTimer,
+    grindBotDesktopPos,
+    setGrindBotDesktopPos,
+    grindBotLocked,
+    setGrindBotLocked,
+    toggleHide,
   } = useDashboardStore();
 
   const [isMobile, setIsMobile] = useState(false);
@@ -62,6 +71,24 @@ export default function GrindBot() {
   const hasAutoOpenedRef = useRef(false);
   const [isModalMounted, setIsModalMounted] = useState(false);
   const [isModalVisible, setIsModalVisible] = useState(false);
+
+  // Desktop custom drag + long-press radial menu state (mobile always stays at fixed default spot)
+  const [dragPreviewPos, setDragPreviewPos] = useState<{ x: number; y: number } | null>(null);
+  const [radialMenuState, setRadialMenuState] = useState<{
+    centerX: number;
+    centerY: number;
+    shiftX: number;
+  } | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const wasDraggedRef = useRef(false);
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startElemX: number;
+    startElemY: number;
+  } | null>(null);
 
   // Smooth animated open and close transitions
   useEffect(() => {
@@ -99,12 +126,12 @@ export default function GrindBot() {
   }, [grindTargets, todayKey]);
 
   const upcomingDeadlines = useMemo(
-    () => getUpcomingCalendarDeadlines(deadlines || [], todayKey, 2),
+    () => getUpcomingCalendarDeadlines(deadlines || [], todayKey, 15),
     [deadlines, todayKey]
   );
 
   const closestCountdowns = useMemo(
-    () => getClosestCountdowns(countdowns || [], modalNowMs, 3),
+    () => getClosestCountdowns(countdowns || [], modalNowMs, 5),
     [countdowns, modalNowMs]
   );
 
@@ -115,6 +142,8 @@ export default function GrindBot() {
     return () => clearInterval(t);
   }, [isGrindBotOpen]);
 
+  const companionMeta = useMemo(() => getCompanionMeta(grindBotSkin), [grindBotSkin]);
+
   const currentHour = new Date().getHours();
   const mood = computeGrindBotMood({
     todayMins,
@@ -123,18 +152,18 @@ export default function GrindBot() {
     hour: currentHour,
   });
 
-  const dynamicQuote = useMemo(
-    () =>
-      getDynamicSystemQuote({
-        hour: new Date().getHours(),
-        todayMins,
-        dailyGoalMins: grindBotDailyFocusGoalMins || 240,
-        pendingCount: pendingToday.length,
-        totalTodayCount: scheduledToday.length,
-        todayRank,
-      }),
-    [todayMins, grindBotDailyFocusGoalMins, pendingToday.length, scheduledToday.length, todayRank]
-  );
+  const dynamicQuote = useMemo(() => {
+    const sysLine = getDynamicSystemQuote({
+      hour: new Date().getHours(),
+      todayMins,
+      dailyGoalMins: grindBotDailyFocusGoalMins || 240,
+      pendingCount: pendingToday.length,
+      totalTodayCount: scheduledToday.length,
+      todayRank,
+    });
+    const charLine = companionMeta.moodLines[mood];
+    return `${companionMeta.badgeIcon} ${companionMeta.name}: "${charLine}" • ${sysLine}`;
+  }, [companionMeta, mood, todayMins, grindBotDailyFocusGoalMins, pendingToday.length, scheduledToday.length, todayRank]);
 
   // Rotate speech ticker through pending targets when collapsed
   useEffect(() => {
@@ -260,6 +289,122 @@ export default function GrindBot() {
   const hiddenInFocusMode = isHidden && (activeHideConfig?.grindBot ?? activeHideConfig?.manifestation ?? true);
   if (!showGrindBot || isPanicHidden || hiddenInFocusMode) return null;
 
+  const clampDesktopPos = (x: number, y: number) => {
+    const maxW = typeof window !== 'undefined' ? Math.max(120, window.innerWidth - 116) : 900;
+    const maxH = typeof window !== 'undefined' ? Math.max(140, window.innerHeight - 140) : 700;
+    return {
+      x: Math.round(Math.max(12, Math.min(maxW, x))),
+      y: Math.round(Math.max(12, Math.min(maxH, y))),
+    };
+  };
+
+  const openRadialMenuNow = () => {
+    if (!companionRef.current || typeof window === 'undefined') return;
+    const rect = companionRef.current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const wheelR = isMobile ? 102 : 112;
+    const ratioX = cx / vw;
+
+    let wheelCenterX = cx;
+    let shiftX = 0;
+
+    if (isMobile || ratioX < 0.34) {
+      // Left edge: open wheel on the right side
+      wheelCenterX = Math.min(vw - wheelR - 10, cx + (isMobile ? 116 : 134));
+    } else if (ratioX > 0.66) {
+      // Right edge: open wheel on the left side
+      wheelCenterX = Math.max(wheelR + 10, cx - 134);
+    } else {
+      // Middle zone: replace companion's center with menu and glide companion smoothly beside it
+      wheelCenterX = Math.max(wheelR + 10, Math.min(vw - wheelR - 10, cx));
+      const preferredShift = ratioX >= 0.5 ? 124 : -124;
+      const shiftedX = cx + preferredShift;
+      shiftX = shiftedX < 64 || shiftedX > vw - 64 ? -preferredShift : preferredShift;
+    }
+
+    const wheelCenterY = Math.max(wheelR + 14, Math.min(vh - wheelR - 14, cy));
+    setRadialMenuState({ centerX: wheelCenterX, centerY: wheelCenterY, shiftX });
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleCompanionPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    wasDraggedRef.current = false;
+
+    const rect = companionRef.current?.getBoundingClientRect();
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startElemX: rect ? rect.left : 0,
+      startElemY: rect ? rect.top : 0,
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore if synthetic event */
+    }
+
+    longPressTimerRef.current = setTimeout(() => {
+      if (!wasDraggedRef.current) {
+        longPressTriggeredRef.current = true;
+        openRadialMenuNow();
+      }
+    }, 420);
+  };
+
+  const handleCompanionPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const sess = dragSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId) return;
+    const dx = e.clientX - sess.startClientX;
+    const dy = e.clientY - sess.startClientY;
+    const dist = Math.hypot(dx, dy);
+
+    if (!isMobile && !grindBotLocked && !longPressTriggeredRef.current) {
+      if (dist > 6) {
+        clearLongPressTimer();
+        wasDraggedRef.current = true;
+        setDragPreviewPos(clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy));
+      }
+    } else if (dist > 10) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleCompanionPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    clearLongPressTimer();
+    if (wasDraggedRef.current && !isMobile && !grindBotLocked) {
+      const sess = dragSessionRef.current;
+      if (sess) {
+        const dx = e.clientX - sess.startClientX;
+        const dy = e.clientY - sess.startClientY;
+        const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
+        setGrindBotDesktopPos(finalPos);
+      }
+      setDragPreviewPos(null);
+    }
+    dragSessionRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
   const handleStartFocus = (target: GrindTarget) => {
     const remaining = getTargetRemainingToday(target, todayKey);
     const launchMins = remaining > 0 ? remaining : Math.max(1, target.durationMins || 25);
@@ -271,6 +416,19 @@ export default function GrindBot() {
   const focusProgressPct = Math.min(100, Math.round((todayMins / (grindBotDailyFocusGoalMins || 240)) * 100));
   const hrsText = todayMins >= 60 ? `${Math.floor(todayMins / 60)}h ${todayMins % 60}m` : `${todayMins}m`;
 
+  const effectiveDesktopPos = !isMobile
+    ? dragPreviewPos || (grindBotDesktopPos ? clampDesktopPos(grindBotDesktopPos.x, grindBotDesktopPos.y) : null)
+    : null;
+
+  const transformParts: string[] = [];
+  if (pointDelta) transformParts.push(`translate(${pointDelta.x}px, ${pointDelta.y}px)`);
+  if (radialMenuState?.shiftX) transformParts.push(`translateX(${radialMenuState.shiftX}px)`);
+
+  const wrapperStyle: React.CSSProperties = {
+    ...(effectiveDesktopPos ? { left: effectiveDesktopPos.x, top: effectiveDesktopPos.y } : {}),
+    ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
+  };
+
   return (
     <>
       {/* 1. FLOATING COMPANION + SUBTEXT RANK PILL (Collapses back cleanly here) */}
@@ -278,51 +436,96 @@ export default function GrindBot() {
         <div
           ref={companionRef}
           data-tour="grindbot-toggle"
-          style={
-            pointDelta
-              ? { transform: `translate(${pointDelta.x}px, ${pointDelta.y}px)` }
-              : undefined
-          }
-          className={`fixed z-[92] sm:z-[45] flex flex-col items-center gap-1 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          style={Object.keys(wrapperStyle).length > 0 ? wrapperStyle : undefined}
+          className={`fixed flex flex-col items-center gap-1.5 ${
+            radialMenuState ? 'z-[9985]' : 'z-[92] sm:z-[45]'
+          } ${
+            dragPreviewPos
+              ? 'transition-none select-none'
+              : 'transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+          } ${
             isMobile
-              ? `left-1 top-[calc(26vh-56px)] ${isCalendarOpen ? '-translate-x-[130%] opacity-0' : 'translate-x-0 opacity-100'}`
-              : 'top-8 right-3'
+              ? `left-1.5 top-[max(56px,calc(26vh-106px))] ${isCalendarOpen ? '-translate-x-[135%] opacity-0' : 'translate-x-0 opacity-100'}`
+              : effectiveDesktopPos
+                ? ''
+                : 'top-6 right-4'
           }`}
         >
+          {/* Desktop Move-Mode Quick Lock Chip */}
+          {!isMobile && !grindBotLocked && (
+            <button
+              type="button"
+              onClick={() => setGrindBotLocked(true)}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-[9.5px] font-black shadow-[0_0_12px_rgba(245,158,11,0.75)] cursor-pointer transition-all animate-pulse"
+              title="Drag companion anywhere, then click to Lock position"
+            >
+              <Unlock className="w-2.5 h-2.5" />
+              <span>Drag • Lock</span>
+            </button>
+          )}
+
           {/* Floating Live Speech / Ticker Pill */}
-          {(pointDelta || tickerItem) && (
+          {(pointDelta || tickerItem) && grindBotLocked && (
             <button
               type="button"
               onClick={() => setIsGrindBotOpen(true)}
-              className="hidden sm:flex items-center gap-1.5 max-w-[210px] px-2.5 py-1 rounded-full bg-[#040d1e]/90 border border-sky-400/45 shadow-[0_0_16px_rgba(56,189,248,0.28)] text-[10px] font-bold text-sky-100 backdrop-blur-md hover:border-sky-300 transition-all cursor-pointer animate-in fade-in duration-300"
+              style={{
+                borderColor: `${companionMeta.accentHex}77`,
+                boxShadow: `0 0 16px ${companionMeta.glowRgba}`,
+              }}
+              className="hidden sm:flex items-center gap-1.5 max-w-[230px] px-2.5 py-1 rounded-full bg-[#040d1e]/90 border text-[10px] font-bold text-sky-100 backdrop-blur-md hover:brightness-110 transition-all cursor-pointer animate-in fade-in duration-300"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping shrink-0" />
+              <span className="shrink-0 text-[10px] leading-none">{companionMeta.badgeIcon}</span>
               <span className="truncate">
                 {pointDelta
                   ? todayMins === 0
-                    ? '0m focused — start timer!'
+                    ? `${companionMeta.tickerPrefix} 0m focused — start timer!`
                     : `${hrsText} focused today!`
-                  : `${tickerItem?.title}`}
+                  : `${companionMeta.tickerPrefix}: ${tickerItem?.title}`}
               </span>
             </button>
           )}
 
-          {/* Companion Clickable Body */}
+          {/* Companion Clickable Body (Short press: System | Long press: Radial Wheel | Unlocked Desktop: Drag) */}
           <button
             type="button"
-            onClick={() => setIsGrindBotOpen(true)}
-            className="relative group cursor-pointer active:scale-95 transition-transform focus:outline-none"
-            title="Open GrindBot System"
+            onPointerDown={handleCompanionPointerDown}
+            onPointerMove={handleCompanionPointerMove}
+            onPointerUp={handleCompanionPointerUp}
+            onPointerCancel={handleCompanionPointerUp}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openRadialMenuNow();
+            }}
+            onClick={() => {
+              if (longPressTriggeredRef.current || wasDraggedRef.current) {
+                longPressTriggeredRef.current = false;
+                wasDraggedRef.current = false;
+                return;
+              }
+              setIsGrindBotOpen(true);
+            }}
+            className={`relative group active:scale-95 transition-transform focus:outline-none touch-none ${
+              !isMobile && !grindBotLocked
+                ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400/75 rounded-full p-1'
+                : 'cursor-pointer'
+            }`}
+            title={!isMobile && !grindBotLocked ? 'Drag to reposition • Click to open' : 'Click to open • Hold (or right-click) for Quick Wheel'}
           >
             <GrindBotAvatar
               skin={grindBotSkin}
               mood={mood}
-              size={isMobile ? 42 : 54}
+              size={isMobile ? 76 : 96}
               isPointing={Boolean(pointDelta)}
             />
             {pendingToday.length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.8)]">
+              <span className="absolute -top-1 -right-1 z-30 min-w-[20px] h-[20px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.85)]">
                 {pendingToday.length}
+              </span>
+            )}
+            {!isMobile && !grindBotLocked && (
+              <span className="absolute -top-1 -left-1 z-30 p-1 rounded-full bg-amber-400 text-slate-950 shadow-md">
+                <Lock className="w-2.5 h-2.5" />
               </span>
             )}
           </button>
@@ -353,18 +556,81 @@ export default function GrindBot() {
         </div>
       )}
 
-      {/* 2. SOLO LEVELING [ SYSTEM ] MORPHING QUEST OVERLAY (Animated Open & Close) */}
+      {/* 1B. SMART EDGE-AWARE RADIAL QUICK WHEEL (Long-press / Right-click) */}
+      {!isGrindBotOpen && radialMenuState && (
+        <GrindBotRadialMenu
+          centerX={radialMenuState.centerX}
+          centerY={radialMenuState.centerY}
+          accentHex={companionMeta.accentHex}
+          glowRgba={companionMeta.glowRgba}
+          isMobile={isMobile}
+          isHiddenMode={isHidden}
+          isDesktopLocked={grindBotLocked}
+          hasCustomDesktopPos={Boolean(grindBotDesktopPos)}
+          hasPendingFocus={pendingToday.length > 0}
+          onClose={() => setRadialMenuState(null)}
+          onStartFocus={() => {
+            if (pendingToday.length > 0) {
+              handleStartFocus(pendingToday[0]);
+            } else {
+              triggerTimer(25);
+            }
+          }}
+          onOpenSystem={() => {
+            setActiveTab('today');
+            setIsGrindBotOpen(true);
+          }}
+          onOpenSkins={() => {
+            setActiveTab('manage');
+            setIsGrindBotOpen(true);
+          }}
+          onOpenRanks={() => {
+            useDashboardStore.setState({
+              isSettingsOpen: true,
+              settingsActiveTab: 'connect',
+              connectInitialTab: 'leaderboard',
+            });
+          }}
+          onOpenStats={() => useDashboardStore.setState({ isStatsOpen: true })}
+          onToggleFocusMode={() => toggleHide()}
+          onToggleDesktopLock={() => {
+            if (!isMobile) setGrindBotLocked(!grindBotLocked);
+          }}
+          onResetDesktopPos={() => {
+            if (!isMobile) {
+              setGrindBotDesktopPos(null);
+              setGrindBotLocked(true);
+            }
+          }}
+        />
+      )}
+
+      {/* 2. SOLO LEVELING [ SYSTEM ] MORPHING QUEST OVERLAY (Quote Outside Top + Desktop Sectioned Split + Mobile Fit) */}
       {isModalMounted && (
         <div
-          className={`fixed inset-0 z-[9990] flex items-center justify-center p-2.5 sm:p-5 bg-black/65 backdrop-blur-sm transition-opacity duration-250 ${
+          className={`fixed inset-0 z-[9990] flex flex-col items-center justify-center gap-2 sm:gap-2.5 p-2 sm:p-4 bg-black/70 backdrop-blur-sm transition-opacity duration-250 ${
             isModalVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           onClick={() => setIsGrindBotOpen(false)}
         >
+          {/* OUTSIDE TOP SYSTEM NOTIFICATION QUOTE BANNER */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-6xl rounded-xl border border-sky-400/55 bg-[#051026]/95 px-3 py-1.5 sm:px-4 sm:py-2.5 shadow-[0_0_28px_rgba(56,189,248,0.28)] flex items-center justify-center gap-2 text-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isModalVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 -translate-y-4 scale-95'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400 shrink-0 animate-pulse" />
+            <span className="text-[11px] sm:text-xs md:text-sm font-bold text-sky-100 tracking-wide leading-snug">
+              {dynamicQuote}
+            </span>
+          </div>
+
+          {/* MAIN SYSTEM MODAL CARD (Fixed 80dvh Height) */}
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ transformOrigin: isMobile ? 'left center' : 'top right' }}
-            className={`relative w-full max-w-4xl rounded-2xl border border-sky-400/55 bg-[#040b1a]/95 text-white shadow-[0_0_60px_rgba(14,165,233,0.28)] overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative w-full max-w-6xl h-[80dvh] rounded-2xl border border-sky-400/55 bg-[#040b1a]/95 text-white shadow-[0_0_60px_rgba(14,165,233,0.28)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isModalVisible
                 ? 'opacity-100 scale-100 translate-x-0 translate-y-0'
                 : isMobile
@@ -376,163 +642,309 @@ export default function GrindBot() {
             <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.12),transparent_55%)] pointer-events-none" />
             <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400 to-transparent opacity-80" />
 
-            <div className="relative z-10 p-3.5 sm:p-5 flex flex-col gap-3 max-h-[88dvh] overflow-y-auto custom-scrollbar">
-              {/* SYSTEM HEADER */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-sky-400/20 pb-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <GrindBotAvatar skin={grindBotSkin} mood={mood} size={46} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-black uppercase tracking-[0.22em] text-sky-400">
-                        [ ! SYSTEM — GRINDBOT ! ]
-                      </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-black">
-                        <Trophy className="w-3 h-3 text-amber-400" />
-                        {todayRank !== null
-                          ? `Today Rank #${todayRank} / ${totalRankedPlayers}`
-                          : totalRankedPlayers > 0
-                            ? `>1m to rank (${totalRankedPlayers} active)`
-                            : 'No active ranks yet'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="text-[11px] font-bold text-white/80">
-                        Focus Today: <span className="text-sky-300 font-mono">{hrsText}</span> /{' '}
-                        {((grindBotDailyFocusGoalMins || 240) / 60).toFixed(1)}h
-                      </span>
-                      <div className="w-24 sm:w-32 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
-                          style={{ width: `${focusProgressPct}%` }}
-                        />
-                      </div>
-                    </div>
+            <div className="relative z-10 p-2.5 sm:p-4 flex flex-col gap-2.5 flex-1 min-h-0">
+              {/* COMPACT SYSTEM HEADER + TABS + CLOSE X */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 pb-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <GrindBotAvatar skin={grindBotSkin} mood={mood} size={isMobile ? 56 : 72} />
+                  <div className="min-w-0 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.2em] text-sky-400">
+                      [ SYSTEM — {companionMeta.name.toUpperCase()} ]
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-black">
+                      <Trophy className="w-3 h-3 text-amber-400" />
+                      {todayRank !== null
+                        ? `Rank #${todayRank} / ${totalRankedPlayers}`
+                        : totalRankedPlayers > 0
+                          ? `>1m (${totalRankedPlayers} active)`
+                          : 'No active ranks'}
+                    </span>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setIsGrindBotOpen(false)}
-                  aria-label="Close GrindBot"
-                  className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-white/75 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
-                  title="Close"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  {/* Desktop inline tabs */}
+                  <div className="hidden md:flex items-center gap-1 bg-black/45 p-1 rounded-xl border border-white/10">
+                    {([
+                      { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
+                      { id: 'weekly', label: 'Weekly', icon: CalendarDays },
+                      { id: 'manage', label: 'Manage & Style', icon: Sliders },
+                    ] as const).map((tab) => {
+                      const Icon = tab.icon;
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
+                              : 'text-white/65 hover:text-white hover:bg-white/5'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              {/* HARDCODED CONTEXT-AWARE SYSTEM QUOTE BANNER */}
-              <div className="rounded-xl border border-sky-400/25 bg-sky-950/30 px-3 py-2 flex items-center gap-2 text-xs text-sky-100 font-medium">
-                <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
-                <span className="leading-snug">{dynamicQuote}</span>
-              </div>
-
-              {/* UPCOMING CALENDAR DEADLINES (NEXT 2) & CLOSEST COUNTDOWNS (TOP 3) */}
-              {(upcomingDeadlines.length > 0 || closestCountdowns.length > 0) && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {upcomingDeadlines.length > 0 && (
-                    <div className="rounded-xl border border-rose-400/25 bg-rose-950/20 px-3 py-2 flex flex-col gap-1.5">
-                      <span className="text-[9.5px] font-black uppercase tracking-widest text-rose-300 flex items-center gap-1.5">
-                        <Calendar className="w-3 h-3 text-rose-400" /> Next Calendar Deadlines
-                      </span>
-                      <div className="flex flex-col gap-1">
-                        {upcomingDeadlines.map((d) => (
-                          <div key={d.id} className="flex items-center justify-between gap-2 text-[11px] bg-black/35 border border-white/10 rounded-lg px-2 py-1">
-                            <span className="text-white/90 font-semibold truncate">{d.text}</span>
-                            <span className={`text-[9.5px] font-mono font-bold shrink-0 px-1.5 py-0.5 rounded ${
-                              d.daysLeft === 0
-                                ? 'bg-red-500/25 text-red-300'
-                                : d.daysLeft === 1
-                                  ? 'bg-amber-500/20 text-amber-200'
-                                  : 'bg-white/10 text-white/70'
-                            }`}>
-                              {d.daysLeft === 0 ? 'Today' : d.daysLeft === 1 ? 'Tomorrow' : `${d.daysLeft}d left`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {closestCountdowns.length > 0 && (
-                    <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/20 px-3 py-2 flex flex-col gap-1.5">
-                      <span className="text-[9.5px] font-black uppercase tracking-widest text-cyan-300 flex items-center gap-1.5">
-                        <Hourglass className="w-3 h-3 text-cyan-400" /> Closest Countdowns (Top {closestCountdowns.length})
-                      </span>
-                      <div className="flex flex-col gap-1">
-                        {closestCountdowns.map((c, idx) => (
-                          <div
-                            key={c.id}
-                            className={`flex items-center justify-between gap-2 text-[11px] rounded-lg px-2 py-1 border ${
-                              idx === 0
-                                ? 'bg-cyan-500/15 border-cyan-400/45 text-white'
-                                : 'bg-black/35 border-white/10 text-white/80'
-                            }`}
-                          >
-                            <span className="font-semibold truncate flex items-center gap-1.5">
-                              {idx === 0 && (
-                                <span className="text-[8px] font-black uppercase px-1 py-0.2 rounded bg-cyan-400 text-slate-950">
-                                  Next
-                                </span>
-                              )}
-                              {c.title || 'Target'}
-                            </span>
-                            <span className={`text-[9.5px] font-mono font-bold shrink-0 ${
-                              c.remainingMs <= 0 ? 'text-emerald-300' : idx === 0 ? 'text-cyan-300' : 'text-white/65'
-                            }`}>
-                              {formatCountdownBrief(c.remainingMs)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsGrindBotOpen(false)}
+                    aria-label="Close GrindBot"
+                    className="p-1.5 sm:p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-white/75 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
+                    title="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-              )}
-
-              {/* TABS */}
-              <div className="flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-white/10 w-fit">
-                {([
-                  { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
-                  { id: 'weekly', label: 'Weekly (Mon–Sun)', icon: CalendarDays },
-                  { id: 'manage', label: 'Manage & Style', icon: Sliders },
-                ] as const).map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                        active
-                          ? 'bg-sky-500 text-slate-950 shadow-[0_0_15px_rgba(56,189,248,0.4)]'
-                          : 'text-white/65 hover:text-white hover:bg-white/5'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
               </div>
 
-              {/* ACTIVE TAB CONTENT */}
-              {activeTab === 'today' && (
-                <TodaySystemView
-                  todayKey={todayKey}
-                  pendingToday={pendingToday}
-                  completedToday={completedToday}
-                  spotlightId={spotlightId}
-                  onSelectSpotlight={(id) => setSpotlightId(id)}
-                  onStartFocus={handleStartFocus}
-                />
-              )}
-              {activeTab === 'weekly' && <WeeklyPlannerView todayKey={todayKey} />}
-              {activeTab === 'manage' && <ManageAndStyleView />}
+              {/* PROMINENT BIG FOCUS TODAY PROGRESS BAR */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 bg-black/40 border border-sky-400/25 rounded-xl px-3 py-2 shrink-0">
+                <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
+                  <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-sky-300">
+                    Focus Today
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-black font-mono text-white">
+                      {hrsText} <span className="text-white/45 font-bold">/ {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}</span>
+                    </span>
+                    <span className="text-[11px] sm:text-xs font-black px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 font-mono">
+                      {focusProgressPct}%
+                    </span>
+                  </div>
+                </div>
+                <div className="flex-1 h-3 sm:h-3.5 rounded-full bg-white/10 border border-white/10 overflow-hidden shadow-inner p-[1px]">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-400 shadow-[0_0_16px_rgba(56,189,248,0.65)] transition-all duration-500"
+                    style={{ width: `${focusProgressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* MOBILE COMPACT 2-COLUMN RADAR STRIP (Deadlines + Countdowns with ScrollableWithArrows, no truncate) + MOBILE TABS */}
+              <div className="flex flex-col gap-1.5 md:hidden shrink-0">
+                {(upcomingDeadlines.length > 0 || closestCountdowns.length > 0) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-xl border border-rose-400/25 bg-rose-950/25 px-2 py-1.5 flex flex-col gap-1 min-w-0 h-[86px]">
+                      <span className="text-[8.5px] font-black uppercase tracking-wider text-rose-300 flex items-center gap-1 shrink-0">
+                        <Calendar className="w-2.5 h-2.5 text-rose-400 shrink-0" /> Deadlines ({upcomingDeadlines.length})
+                      </span>
+                      <ScrollableWithArrows className="pr-1">
+                        {upcomingDeadlines.length === 0 ? (
+                          <span className="text-[9.5px] text-white/40 italic">None upcoming</span>
+                        ) : (
+                          <div className="flex flex-col gap-1">
+                            {upcomingDeadlines.map((d) => (
+                              <div key={d.id} className="flex items-start justify-between gap-1 text-[9.5px] bg-black/30 rounded px-1.5 py-0.5">
+                                <span className="text-white/90 font-semibold break-words whitespace-pre-wrap leading-tight">{d.text}</span>
+                                <span className="text-[8.5px] font-mono text-rose-200 shrink-0 ml-1">
+                                  {d.daysLeft === 0 ? 'Today' : d.daysLeft === 1 ? '1d' : `${d.daysLeft}d`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </ScrollableWithArrows>
+                    </div>
+
+                    <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/25 px-2 py-1.5 flex flex-col gap-1 min-w-0 h-[86px]">
+                      <span className="text-[8.5px] font-black uppercase tracking-wider text-cyan-300 flex items-center gap-1 shrink-0">
+                        <Hourglass className="w-2.5 h-2.5 text-cyan-400 shrink-0" /> Countdowns ({closestCountdowns.length})
+                      </span>
+                      <ScrollableWithArrows className="pr-1">
+                        {closestCountdowns.length === 0 ? (
+                          <span className="text-[9.5px] text-white/40 italic">None set</span>
+                        ) : (
+                          <div className="flex flex-col gap-1">
+                            {closestCountdowns.map((c, idx) => (
+                              <div key={c.id} className="flex items-start justify-between gap-1 text-[9.5px] bg-black/30 rounded px-1.5 py-0.5">
+                                <span className="text-white/90 font-semibold break-words whitespace-pre-wrap leading-tight">{c.title || 'Target'}</span>
+                                <span className={`text-[8.5px] font-mono shrink-0 ml-1 ${idx === 0 ? 'text-cyan-300 font-bold' : 'text-white/60'}`}>
+                                  {formatCountdownBrief(c.remainingMs)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </ScrollableWithArrows>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-1 bg-black/45 p-1 rounded-xl border border-white/10">
+                  {([
+                    { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
+                    { id: 'weekly', label: 'Weekly', icon: CalendarDays },
+                    { id: 'manage', label: 'Manage', icon: Sliders },
+                  ] as const).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                          active
+                            ? 'bg-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
+                            : 'text-white/65 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3 shrink-0" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* DESKTOP SECTIONED DIVISION (Fixed height scrollable Left Rail + Right Quest Workspace) */}
+              <div className="grid grid-cols-1 lg:grid-cols-[290px_1fr] xl:grid-cols-[310px_1fr] gap-3 flex-1 min-h-0">
+                {/* LEFT RAIL (Desktop Sectioned Sidebar using ScrollableWithArrows, full wrapping text) */}
+                <div className="hidden lg:flex flex-col h-full min-h-0">
+                  <ScrollableWithArrows className="pr-1.5">
+                    <div className="flex flex-col gap-2.5 pb-2">
+                      <div className="rounded-xl border border-rose-400/30 bg-rose-950/20 p-3 flex flex-col gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-rose-300 flex items-center gap-1.5 border-b border-rose-400/15 pb-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-rose-400" /> Next Calendar Deadlines ({upcomingDeadlines.length})
+                        </span>
+                        {upcomingDeadlines.length === 0 ? (
+                          <p className="text-[11px] text-white/45 italic py-2">
+                            No upcoming calendar deadlines. Add deadlines from the Calendar widget.
+                          </p>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {upcomingDeadlines.map((d) => (
+                              <div key={d.id} className="flex items-start justify-between gap-2 text-xs bg-black/40 border border-white/10 rounded-lg px-2.5 py-2">
+                                <span className="text-white/90 font-semibold break-words whitespace-pre-wrap leading-snug">{d.text}</span>
+                                <span className={`text-[10px] font-mono font-bold shrink-0 px-1.5 py-0.5 rounded mt-0.5 ${
+                                  d.daysLeft === 0
+                                    ? 'bg-red-500/25 text-red-300'
+                                    : d.daysLeft === 1
+                                      ? 'bg-amber-500/20 text-amber-200'
+                                      : 'bg-white/10 text-white/75'
+                                }`}>
+                                  {d.daysLeft === 0 ? 'Today' : d.daysLeft === 1 ? 'Tomorrow' : `${d.daysLeft}d left`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="rounded-xl border border-cyan-400/30 bg-cyan-950/20 p-3 flex flex-col gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-cyan-300 flex items-center gap-1.5 border-b border-cyan-400/15 pb-1.5">
+                          <Hourglass className="w-3.5 h-3.5 text-cyan-400" /> Closest Countdowns ({closestCountdowns.length})
+                        </span>
+                        {closestCountdowns.length === 0 ? (
+                          <p className="text-[11px] text-white/45 italic py-2">
+                            No active countdown targets set.
+                          </p>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {closestCountdowns.map((c, idx) => (
+                              <div
+                                key={c.id}
+                                className={`flex items-start justify-between gap-2 text-xs rounded-lg px-2.5 py-2 border ${
+                                  idx === 0
+                                    ? 'bg-cyan-500/15 border-cyan-400/50 text-white shadow-[0_0_12px_rgba(34,211,238,0.15)]'
+                                    : 'bg-black/40 border-white/10 text-white/80'
+                                }`}
+                              >
+                                <span className="font-semibold break-words whitespace-pre-wrap leading-snug flex items-start gap-1.5 min-w-0">
+                                  {idx === 0 && (
+                                    <span className="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 shrink-0 mt-0.5">
+                                      Next
+                                    </span>
+                                  )}
+                                  <span className="break-words whitespace-pre-wrap">{c.title || 'Target'}</span>
+                                </span>
+                                <span className={`text-[10px] font-mono font-bold shrink-0 mt-0.5 ${
+                                  c.remainingMs <= 0 ? 'text-emerald-300' : idx === 0 ? 'text-cyan-300' : 'text-white/65'
+                                }`}>
+                                  {formatCountdownBrief(c.remainingMs)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </ScrollableWithArrows>
+                </div>
+
+                {/* RIGHT MAIN WORKSPACE (Scrollable sections fit cleanly inside fixed 80dvh) */}
+                <div className="min-w-0 h-full min-h-0 flex flex-col">
+                  {activeTab === 'today' && (
+                    <TodaySystemView
+                      todayKey={todayKey}
+                      pendingToday={pendingToday}
+                      completedToday={completedToday}
+                      spotlightId={spotlightId}
+                      onSelectSpotlight={(id) => setSpotlightId(id)}
+                      onStartFocus={handleStartFocus}
+                    />
+                  )}
+                  {activeTab === 'weekly' && <WeeklyPlannerView todayKey={todayKey} />}
+                  {activeTab === 'manage' && <ManageAndStyleView />}
+                </div>
+              </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* 1B. SMART EDGE-AWARE RADIAL QUICK WHEEL (Long-press / Right-click) */}
+      {!isGrindBotOpen && radialMenuState && (
+        <GrindBotRadialMenu
+          centerX={radialMenuState.centerX}
+          centerY={radialMenuState.centerY}
+          accentHex={companionMeta.accentHex}
+          glowRgba={companionMeta.glowRgba}
+          isMobile={isMobile}
+          isHiddenMode={isHidden}
+          isDesktopLocked={grindBotLocked}
+          hasCustomDesktopPos={Boolean(grindBotDesktopPos)}
+          hasPendingFocus={pendingToday.length > 0}
+          onClose={() => setRadialMenuState(null)}
+          onStartFocus={() => {
+            if (pendingToday.length > 0) {
+              handleStartFocus(pendingToday[0]);
+            } else {
+              triggerTimer(25);
+            }
+          }}
+          onOpenSystem={() => {
+            setActiveTab('today');
+            setIsGrindBotOpen(true);
+          }}
+          onOpenSkins={() => {
+            setActiveTab('manage');
+            setIsGrindBotOpen(true);
+          }}
+          onOpenRanks={() => {
+            useDashboardStore.setState({
+              isSettingsOpen: true,
+              settingsActiveTab: 'connect',
+              connectInitialTab: 'leaderboard',
+            });
+          }}
+          onOpenStats={() => useDashboardStore.setState({ isStatsOpen: true })}
+          onToggleFocusMode={() => toggleHide()}
+          onToggleDesktopLock={() => {
+            if (!isMobile) setGrindBotLocked(!grindBotLocked);
+          }}
+          onResetDesktopPos={() => {
+            if (!isMobile) {
+              setGrindBotDesktopPos(null);
+              setGrindBotLocked(true);
+            }
+          }}
+        />
       )}
     </>
   );
