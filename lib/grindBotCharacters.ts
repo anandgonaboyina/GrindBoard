@@ -55,6 +55,7 @@ export const CHARACTER_AURA_MAP: Record<GrindCompanionSkin, CompanionAuraEffect>
 };
 
 export const READY_COMPANION_IDS = new Set<GrindCompanionSkin>([
+  'orb',
   'naruto',
   'kakashi',
   'minato',
@@ -67,6 +68,15 @@ export const READY_COMPANION_IDS = new Set<GrindCompanionSkin>([
   'rocklee',
   'guy',
   'hashirama',
+  'jiraiya',
+  'tsunade',
+  'shinobu',
+  'zenitsu',
+  'inosuke',
+  'nezuko',
+  'pikachu',
+  'eevee',
+  'valt',
 ]);
 
 export interface CompanionCharacterMeta {

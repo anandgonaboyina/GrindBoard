@@ -1,36 +1,53 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check, Plus, Play, Clock, Flame, Trash2, Edit3, Pause, PlayCircle,
-  SkipForward, CalendarDays, Sliders, Sparkles, Trophy, ChevronDown, ChevronUp, Save, X
+  SkipForward, CalendarDays, Trophy, Save, X, Lock, Unlock,
+  Timer, Calendar, Settings2, Palette,
 } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import type { GrindTarget, GrindTargetCadence, GrindCompanionSkin, GrindBotAutoOpenMode } from '@/store/dashboardStore/types';
 import {
   formatCadenceLabel,
   formatDurationHrsMin,
+  getLocalDateStr,
   getTargetRemainingToday,
   getTargetSpentToday,
   getTargetStreak,
   isTargetCompletedOn,
+  isTargetScheduledForDate,
   addDaysToDateKey,
 } from '@/lib/grindBotEngine';
 import GrindBotAvatar from './GrindBotAvatar';
-import { AVAILABLE_GRINDBOT_CHARACTERS, PENDING_QUOTA_CHARACTERS } from '@/lib/grindBotCharacters';
+import { AVAILABLE_GRINDBOT_CHARACTERS, PENDING_QUOTA_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import ScrollableWithArrows from './ScrollableWithArrows';
 
+/* ───────────────────────── constants & shared styles ───────────────────────── */
+
 const WEEKDAY_BUTTONS = [
-  { day: 1, label: 'Mon', short: 'M' },
-  { day: 2, label: 'Tue', short: 'T' },
-  { day: 3, label: 'Wed', short: 'W' },
-  { day: 4, label: 'Thu', short: 'T' },
-  { day: 5, label: 'Fri', short: 'F' },
-  { day: 6, label: 'Sat', short: 'S' },
-  { day: 0, label: 'Sun', short: 'S' },
+  { day: 1, label: 'Monday', short: 'M', medium: 'Mon' },
+  { day: 2, label: 'Tuesday', short: 'T', medium: 'Tue' },
+  { day: 3, label: 'Wednesday', short: 'W', medium: 'Wed' },
+  { day: 4, label: 'Thursday', short: 'T', medium: 'Thu' },
+  { day: 5, label: 'Friday', short: 'F', medium: 'Fri' },
+  { day: 6, label: 'Saturday', short: 'S', medium: 'Sat' },
+  { day: 0, label: 'Sunday', short: 'S', medium: 'Sun' },
 ];
 
 const CATEGORIES = ['Study', 'Revision', 'DSA', 'Work', 'Habit'];
+
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950';
+
+const BTN_GHOST = `min-h-[40px] px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-slate-200 hover:text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`;
+
+const BTN_PRIMARY = `min-h-[40px] px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 ${FOCUS_RING}`;
+
+const ICON_BTN = `min-w-[36px] min-h-[36px] p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors ${FOCUS_RING}`;
+
+/* ───────────────────────── helpers ───────────────────────── */
 
 function sanitizeDigits(val: string, maxLen = 3): string {
   return val.replace(/[^0-9]/g, '').slice(0, maxLen);
@@ -43,13 +60,133 @@ function parseHrsMinInputs(hrsStr: string, minsStr: string, fallbackMins = 25): 
   return total > 0 ? Math.min(720, total) : fallbackMins;
 }
 
+function formatDeadlineInfo(
+  nextDueDate: string | null | undefined,
+  todayKey: string
+): { label: string; isOverdue: boolean; isToday: boolean } {
+  if (!nextDueDate || nextDueDate === todayKey) {
+    return { label: 'Due Today', isOverdue: false, isToday: true };
+  }
+  if (nextDueDate < todayKey) {
+    return { label: `Overdue (${nextDueDate})`, isOverdue: true, isToday: false };
+  }
+  const todayMs = new Date(`${todayKey}T00:00:00`).getTime();
+  const dueMs = new Date(`${nextDueDate}T00:00:00`).getTime();
+  const diffDays = Math.round((dueMs - todayMs) / (1000 * 60 * 60 * 24));
+  if (diffDays === 1) return { label: 'Due Tomorrow', isOverdue: false, isToday: false };
+  if (diffDays > 1 && diffDays <= 7) return { label: `Due in ${diffDays}d`, isOverdue: false, isToday: false };
+  return { label: `Due ${nextDueDate}`, isOverdue: false, isToday: false };
+}
+
+/** Ticking clock. Starts as null so server and first client render match (no hydration warning). */
+function useNow(intervalMs: number): number | null {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+function formatCountdownShort(ms: number): string {
+  const totalMin = Math.max(0, Math.floor(ms / 60000));
+  const d = Math.floor(totalMin / 1440);
+  const h = Math.floor((totalMin % 1440) / 60);
+  const m = totalMin % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+interface DeadlineView {
+  label: string;
+  countdown: string;
+  isOverdue: boolean;
+  isToday: boolean;
+  hasDate: boolean;
+}
+
+/** Deadline text plus a live countdown to the end of the due date. */
+function getDeadlineView(
+  nextDueDate: string | null | undefined,
+  todayKey: string,
+  now: number | null
+): DeadlineView {
+  const info = formatDeadlineInfo(nextDueDate, todayKey);
+  let countdown = '';
+  if (nextDueDate && now !== null) {
+    const endMs = new Date(`${nextDueDate}T23:59:59`).getTime();
+    countdown = formatCountdownShort(Math.abs(endMs - now));
+  }
+  return {
+    label: info.isOverdue ? 'Overdue' : info.label,
+    countdown,
+    isOverdue: info.isOverdue,
+    isToday: info.isToday,
+    hasDate: !!nextDueDate,
+  };
+}
+
+/* ───────────────────────── small shared UI ───────────────────────── */
+
+function Corners({ tone = 'sky' }: { tone?: 'sky' | 'amber' | 'rose' }) {
+  const c =
+    tone === 'amber' ? 'border-amber-300/80' : tone === 'rose' ? 'border-rose-300/80' : 'border-sky-300/80';
+  return (
+    <>
+      <span aria-hidden="true" className={`pointer-events-none absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 rounded-tl-2xl ${c}`} />
+      <span aria-hidden="true" className={`pointer-events-none absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 rounded-tr-2xl ${c}`} />
+      <span aria-hidden="true" className={`pointer-events-none absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 rounded-bl-2xl ${c}`} />
+      <span aria-hidden="true" className={`pointer-events-none absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 rounded-br-2xl ${c}`} />
+    </>
+  );
+}
+
+function DeadlineChip({ view }: { view: DeadlineView }) {
+  const text = view.isOverdue
+    ? `Overdue${view.countdown ? ` ${view.countdown}` : ''}`
+    : view.countdown
+      ? `${view.label} · ${view.countdown} left`
+      : view.label;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-md border ${
+        view.isOverdue
+          ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+          : 'bg-amber-500/12 border-amber-400/30 text-amber-200'
+      }`}
+    >
+      <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span>{text}</span>
+    </span>
+  );
+}
+
+function Tile({ title, value, sub, tone = 'sky' }: { title: string; value: string; sub?: string; tone?: 'sky' | 'amber' | 'rose' }) {
+  const color = tone === 'amber' ? 'text-amber-100' : tone === 'rose' ? 'text-rose-200' : 'text-sky-100';
+  return (
+    <div className="rounded-xl bg-black/40 border border-white/10 px-3 py-2 min-w-0">
+      <p className="text-[11px] font-semibold text-slate-400">{title}</p>
+      <p className={`text-lg sm:text-xl font-black font-mono tabular-nums leading-tight truncate ${color}`}>{value}</p>
+      {sub && <p className="text-[10.5px] text-slate-400 truncate">{sub}</p>}
+    </div>
+  );
+}
+
+/* ───────────────────────── quick add form ───────────────────────── */
+
 interface QuickAddFormProps {
   defaultWeekdays?: number[];
   onAdded?: () => void;
+  onClose?: () => void;
 }
 
-export function QuickAddTargetForm({ defaultWeekdays, onAdded }: QuickAddFormProps) {
+export function QuickAddTargetForm({ defaultWeekdays, onAdded, onClose }: QuickAddFormProps) {
   const addGrindTarget = useDashboardStore((s) => s.addGrindTarget);
+  const formId = useId();
+  const titleInputId = `${formId}-title`;
+
   const [title, setTitle] = useState('');
   const [cadence, setCadence] = useState<GrindTargetCadence>(defaultWeekdays ? 'weekdays' : 'daily');
   const [weekdays, setWeekdays] = useState<number[]>(defaultWeekdays || [new Date().getDay()]);
@@ -57,8 +194,8 @@ export function QuickAddTargetForm({ defaultWeekdays, onAdded }: QuickAddFormPro
   const [category, setCategory] = useState<string>('Study');
   const [hrsStr, setHrsStr] = useState<string>('0');
   const [minsStr, setMinsStr] = useState<string>('25');
+  const [dueDate, setDueDate] = useState<string>('');
   const [priority, setPriority] = useState<'high' | 'normal'>('normal');
-  const [showAdvanced, setShowAdvanced] = useState(Boolean(defaultWeekdays));
 
   const toggleWeekday = (d: number) => {
     setWeekdays((prev) =>
@@ -79,181 +216,342 @@ export function QuickAddTargetForm({ defaultWeekdays, onAdded }: QuickAddFormPro
       weekdays: cadence === 'weekdays' ? weekdays : undefined,
       intervalDays: cadence === 'interval' ? intervalNum : undefined,
       spacedStepIndex: cadence === 'spaced' ? 0 : undefined,
+      nextDueDate: dueDate || undefined,
       category,
       priority,
       durationMins: totalMins,
       paused: false,
     });
     setTitle('');
-    if (!defaultWeekdays) setShowAdvanced(false);
+    setDueDate('');
     if (onAdded) onAdded();
   };
 
   return (
-    <form onSubmit={handleSubmit} className="bg-sky-950/25 border border-sky-400/25 rounded-xl p-2 flex flex-col gap-2 shrink-0">
-      <div className="flex items-start gap-2">
+    <form
+      onSubmit={handleSubmit}
+      aria-label="Create new quest"
+      className="relative bg-[#08152b]/95 border border-sky-400/40 rounded-2xl p-3 sm:p-4 flex flex-col gap-3 shadow-[0_10px_30px_rgba(0,0,0,0.45)] shrink-0"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-black text-sky-200 flex items-center gap-1.5">
+          <Plus className="w-4 h-4 text-sky-400" aria-hidden="true" />
+          New quest
+        </span>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close add quest form" className={ICON_BTN}>
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor={titleInputId} className="sr-only">Quest or goal title</label>
         <textarea
-          rows={1}
+          id={titleInputId}
+          rows={2}
+          autoFocus
           value={title}
-          onChange={(e) => {
-            const val = e.target.value;
-            setTitle(val);
-            if (val.length > 0 && !showAdvanced) {
-              setShowAdvanced(true);
-            }
-          }}
+          onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               handleSubmit(e);
             }
           }}
-          placeholder="Add daily quest, revision topic, or weekday goal..."
-          className="flex-1 min-w-0 bg-black/50 border border-sky-500/20 focus:border-sky-400/70 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-sky-200/35 outline-none resize-none leading-snug max-h-20 overflow-y-auto hidden-scrollbar"
+          placeholder="What do you want to finish? (e.g. Solve 3 Graph problems)"
+          className={`w-full bg-black/60 border border-sky-500/35 focus:border-sky-400 rounded-xl px-3 py-2.5 text-[13px] text-white placeholder:text-slate-400/70 outline-none resize-none leading-snug max-h-28 overflow-y-auto ${FOCUS_RING}`}
         />
+      </div>
+
+      <div role="radiogroup" aria-label="Quest cadence" className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        {([
+          { id: 'daily', label: 'Daily' },
+          { id: 'weekdays', label: 'Weekdays' },
+          { id: 'interval', label: 'Every N days' },
+          { id: 'spaced', label: 'Spaced' },
+        ] as const).map((opt) => {
+          const selected = cadence === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => setCadence(opt.id)}
+              className={`min-h-[38px] px-2 py-1.5 rounded-xl font-bold text-xs border transition-colors cursor-pointer ${FOCUS_RING} ${
+                selected
+                  ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                  : 'bg-black/45 border-white/10 text-slate-300 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {cadence === 'weekdays' && (
+        <div role="group" aria-label="Select active weekdays" className="grid grid-cols-7 gap-1">
+          {WEEKDAY_BUTTONS.map((w) => {
+            const active = weekdays.includes(w.day);
+            return (
+              <button
+                key={w.day}
+                type="button"
+                aria-label={w.label}
+                aria-pressed={active}
+                onClick={() => toggleWeekday(w.day)}
+                className={`h-9 rounded-lg font-black border text-[11px] cursor-pointer transition-colors ${FOCUS_RING} ${
+                  active
+                    ? 'bg-sky-500 text-slate-950 border-sky-300'
+                    : 'bg-black/45 text-slate-300 border-white/10 hover:text-white'
+                }`}
+              >
+                {w.medium}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {cadence === 'interval' && (
+        <div className="flex items-center gap-2 min-h-[40px] bg-black/45 border border-white/10 rounded-xl px-3 py-1.5 text-xs">
+          <label htmlFor={`${formId}-interval`} className="text-slate-300 font-medium">Repeat every</label>
+          <input
+            id={`${formId}-interval`}
+            type="text"
+            inputMode="numeric"
+            value={intervalDaysStr}
+            onChange={(e) => setIntervalDaysStr(sanitizeDigits(e.target.value, 2))}
+            className={`w-10 bg-black/50 rounded text-center text-sky-200 font-bold outline-none border border-white/15 focus:border-sky-400 py-0.5 ${FOCUS_RING}`}
+            placeholder="3"
+          />
+          <span className="text-slate-300 font-medium">days</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <div
+          role="group"
+          aria-label="Target focus duration"
+          className="flex items-center justify-between gap-2 min-h-[42px] bg-black/50 border border-white/15 rounded-xl px-3 py-1.5"
+        >
+          <span className="text-xs text-slate-300 font-semibold flex items-center gap-1.5 shrink-0">
+            <Clock className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            Focus time
+          </span>
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Target hours"
+              value={hrsStr}
+              onChange={(e) => setHrsStr(sanitizeDigits(e.target.value, 2))}
+              className={`w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/25 focus:border-sky-400 ${FOCUS_RING}`}
+              placeholder="0"
+            />
+            <span className="text-slate-400 text-[11px]">h</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Target minutes"
+              value={minsStr}
+              onChange={(e) => setMinsStr(sanitizeDigits(e.target.value, 3))}
+              className={`w-8 bg-transparent text-center text-white font-bold outline-none border-b border-white/25 focus:border-sky-400 ${FOCUS_RING}`}
+              placeholder="25"
+            />
+            <span className="text-slate-400 text-[11px]">m</span>
+          </div>
+        </div>
+
+        <label
+          htmlFor={`${formId}-deadline`}
+          className="flex items-center justify-between gap-2 min-h-[42px] bg-black/50 border border-white/15 rounded-xl px-3 py-1.5 cursor-pointer"
+        >
+          <span className="text-xs text-slate-300 font-semibold flex items-center gap-1.5 shrink-0">
+            <Calendar className="w-4 h-4 text-amber-400" aria-hidden="true" />
+            Deadline
+          </span>
+          <input
+            id={`${formId}-deadline`}
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            className={`bg-transparent text-xs text-white font-bold outline-none min-w-0 text-right [color-scheme:dark] ${FOCUS_RING}`}
+          />
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <select
+          aria-label="Quest category"
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          className={`min-h-[40px] bg-black/55 border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white font-semibold outline-none cursor-pointer ${FOCUS_RING}`}
+        >
+          {CATEGORIES.map((c) => (
+            <option key={c} value={c} className="bg-slate-900 text-white">{c}</option>
+          ))}
+        </select>
+
         <button
           type="button"
-          onClick={() => setShowAdvanced((v) => !v)}
-          className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
-            showAdvanced
-              ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
-              : 'bg-white/5 hover:bg-white/10 border-white/10 text-sky-200/80'
+          aria-pressed={priority === 'high'}
+          onClick={() => setPriority((p) => (p === 'high' ? 'normal' : 'high'))}
+          className={`min-h-[40px] px-3 py-1.5 rounded-xl font-bold text-xs border cursor-pointer transition-colors ${FOCUS_RING} ${
+            priority === 'high'
+              ? 'bg-amber-500/25 border-amber-400/70 text-amber-200'
+              : 'bg-black/45 border-white/15 text-slate-300 hover:text-white'
           }`}
-          title="Schedule & time options"
         >
-          <Sliders className="w-3 h-3" />
-          <span className="hidden sm:inline">{formatCadenceSummary(cadence, weekdays, parseInt(intervalDaysStr || '3', 10) || 3)}</span>
-        </button>
-        <button
-          type="submit"
-          disabled={!title.trim()}
-          className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center gap-1 shrink-0 cursor-pointer transition-all active:scale-95 shadow-[0_0_12px_rgba(56,189,248,0.35)]"
-        >
-          <Plus className="w-3.5 h-3.5" /> Add
+          {priority === 'high' ? '★ High priority' : '☆ Normal priority'}
         </button>
       </div>
 
-      {showAdvanced && (
-        <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-sky-500/15 text-[10px]">
-          <div className="flex items-center gap-1 flex-wrap">
-            {([
-              { id: 'daily', label: 'Daily' },
-              { id: 'weekdays', label: 'Weekdays' },
-              { id: 'interval', label: 'Every N Days' },
-              { id: 'spaced', label: 'Spaced 1→30d' },
-            ] as const).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setCadence(opt.id)}
-                className={`px-2 py-1 rounded-md font-bold border transition-all cursor-pointer ${
-                  cadence === opt.id
-                    ? 'bg-sky-500/25 border-sky-400/70 text-sky-200'
-                    : 'bg-black/40 border-white/10 text-white/55 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {cadence === 'weekdays' && (
-            <div className="flex items-center gap-1">
-              {WEEKDAY_BUTTONS.map((w) => {
-                const active = weekdays.includes(w.day);
-                return (
-                  <button
-                    key={w.day}
-                    type="button"
-                    onClick={() => toggleWeekday(w.day)}
-                    className={`w-6 h-6 rounded-md font-black border text-[9px] cursor-pointer ${
-                      active
-                        ? 'bg-sky-500 text-slate-950 border-sky-300'
-                        : 'bg-black/40 text-white/50 border-white/10 hover:text-white'
-                    }`}
-                  >
-                    {w.short}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {cadence === 'interval' && (
-            <div className="flex items-center gap-1 bg-black/40 border border-white/10 rounded-md px-2 py-0.5">
-              <span className="text-white/60">Every</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={intervalDaysStr}
-                onChange={(e) => setIntervalDaysStr(sanitizeDigits(e.target.value, 2))}
-                className="w-8 bg-transparent text-center text-sky-200 font-bold outline-none"
-                placeholder="3"
-              />
-              <span className="text-white/60">days</span>
-            </div>
-          )}
-
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="bg-black/50 border border-white/15 rounded-md px-2 py-1 text-white/85 font-semibold outline-none"
-          >
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c} className="bg-slate-900">
-                {c}
-              </option>
-            ))}
-          </select>
-
-          {/* Separate Clearable Hrs & Min Inputs */}
-          <div className="flex items-center gap-1.5 bg-black/40 border border-white/15 rounded-md px-2 py-0.5">
-            <Clock className="w-3 h-3 text-sky-400 shrink-0" />
-            <input
-              type="text"
-              inputMode="numeric"
-              value={hrsStr}
-              onChange={(e) => setHrsStr(sanitizeDigits(e.target.value, 2))}
-              className="w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/15 focus:border-sky-400"
-              placeholder="0"
-              title="Target Hours"
-            />
-            <span className="text-white/50">h</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={minsStr}
-              onChange={(e) => setMinsStr(sanitizeDigits(e.target.value, 3))}
-              className="w-8 bg-transparent text-center text-white font-bold outline-none border-b border-white/15 focus:border-sky-400"
-              placeholder="0"
-              title="Target Minutes"
-            />
-            <span className="text-white/50">m</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setPriority((p) => (p === 'high' ? 'normal' : 'high'))}
-            className={`px-2 py-1 rounded-md font-bold border cursor-pointer ${
-              priority === 'high'
-                ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
-                : 'bg-black/40 border-white/10 text-white/50'
-            }`}
-          >
-            {priority === 'high' ? '★ High' : 'Normal'}
-          </button>
-        </div>
-      )}
+      <button
+        type="submit"
+        disabled={!title.trim()}
+        className={`w-full ${BTN_PRIMARY} disabled:opacity-40 disabled:cursor-not-allowed shadow-[0_0_14px_rgba(56,189,248,0.35)]`}
+      >
+        <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+        <span>Save quest</span>
+      </button>
     </form>
   );
 }
 
-function formatCadenceSummary(cadence: GrindTargetCadence, weekdays: number[], intervalDays: number) {
-  if (cadence === 'daily') return 'Daily';
-  if (cadence === 'weekdays') return `${weekdays.length}d/wk`;
-  if (cadence === 'interval') return `Every ${intervalDays}d`;
-  return 'Spaced';
+/* ───────────────────────── today: countdown hero ───────────────────────── */
+
+interface DayCountdownHeroProps {
+  openCount: number;
+  doneCount: number;
+  focusLeftMins: number;
+  activeDrawer: 'none' | 'add' | 'completed';
+  onToggleDrawer: (d: 'add' | 'completed') => void;
 }
+
+function DayCountdownHero({ openCount, doneCount, focusLeftMins, activeDrawer, onToggleDrawer }: DayCountdownHeroProps) {
+  const now = useNow(1000);
+
+  let hh = '--';
+  let mm = '--';
+  let ss = '--';
+  let pctGone = 0;
+  let urgent = false;
+
+  if (now !== null) {
+    const d = new Date(now);
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+    const diffSec = Math.max(0, Math.floor((end - now) / 1000));
+    hh = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+    mm = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+    ss = String(diffSec % 60).padStart(2, '0');
+    pctGone = Math.min(100, Math.max(0, ((now - start) / 86400000) * 100));
+    urgent = diffSec < 2 * 3600;
+  }
+
+  const digitStyle: React.CSSProperties = {
+    fontSize: 'clamp(2.9rem, 13vw, 5.75rem)',
+    textShadow: urgent ? '0 0 30px rgba(251,113,133,0.45)' : '0 0 30px rgba(251,191,36,0.4)',
+  };
+  const digitColor = urgent ? 'text-rose-200' : 'text-amber-100';
+
+  return (
+    <section
+      aria-label="Time left today"
+      className={`relative shrink-0 rounded-2xl border p-1 sm:p-2 bg-gradient-to-br ${
+        urgent
+          ? 'border-rose-400/50 from-rose-950/45 via-[#0a0f1f]/95 to-black'
+          : 'border-amber-400/45 from-amber-950/35 via-[#0a0f1f]/95 to-black'
+      }`}
+    >
+      <Corners tone={urgent ? 'rose' : 'amber'} />
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Timer className={`w-5 h-5 shrink-0 ${urgent ? 'text-rose-300' : 'text-amber-300'}`} aria-hidden="true" />
+          <h2 className={`text-sm sm:text-base font-black truncate ${urgent ? 'text-rose-200' : 'text-amber-200'}`}>
+            Time left today
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {doneCount > 0 && (
+            <button
+              type="button"
+              aria-expanded={activeDrawer === 'completed'}
+              onClick={() => onToggleDrawer('completed')}
+              className={`min-h-[36px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING} ${
+                activeDrawer === 'completed'
+                  ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
+                  : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/30 text-emerald-300'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
+              <span>Done {doneCount}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            aria-expanded={activeDrawer === 'add'}
+            onClick={() => onToggleDrawer('add')}
+            className={`min-h-[36px] px-3 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 ${FOCUS_RING} ${
+              activeDrawer === 'add'
+                ? 'bg-white/15 border border-white/25 text-white'
+                : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+            }`}
+          >
+            {activeDrawer === 'add' ? <X className="w-3.5 h-3.5" aria-hidden="true" /> : <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />}
+            <span>{activeDrawer === 'add' ? 'Close' : 'Add quest'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        role="timer"
+        aria-label={`${hh} hours ${mm} minutes left today`}
+        className={`flex items-start justify-center gap-1.5 sm:gap-3 font-mono font-black tabular-nums leading-none my-3 sm:my-4 ${digitColor}`}
+      >
+        {([['hrs', hh], ['min', mm], ['sec', ss]] as const).map(([label, val], i) => (
+          <React.Fragment key={label}>
+            {i > 0 && (
+              <span style={digitStyle} className="opacity-50 leading-none">:</span>
+            )}
+            <div className="flex flex-col items-center">
+              <span style={digitStyle} className="leading-none">{val}</span>
+              <span className="mt-1.5 text-[11px] sm:text-xs font-semibold text-slate-400 font-sans">{label}</span>
+            </div>
+          </React.Fragment>
+        ))}
+      </div>
+
+      <div
+        role="progressbar"
+        aria-label="Share of today already gone"
+        aria-valuenow={Math.round(pctGone)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-1.5 rounded-full bg-white/10 overflow-hidden"
+      >
+        <div
+          className={`h-full rounded-full transition-all duration-1000 ${urgent ? 'bg-rose-400' : 'bg-amber-400'}`}
+          style={{ width: `${pctGone}%` }}
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11.5px] text-slate-300/90">
+        <span>{Math.round(pctGone)}% of the day gone</span>
+        <span>
+          {openCount} open {openCount === 1 ? 'quest' : 'quests'}
+          {focusLeftMins > 0 ? ` · ${formatDurationHrsMin(focusLeftMins)} focus left` : ''}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/* ───────────────────────── today: main view ───────────────────────── */
 
 interface TodaySystemViewProps {
   todayKey: string;
@@ -273,350 +571,491 @@ export function TodaySystemView({
   onStartFocus,
 }: TodaySystemViewProps) {
   const { toggleGrindTargetToday, snoozeGrindTargetToDate } = useDashboardStore();
-  const [showCompletedList, setShowCompletedList] = useState(false);
+  const now = useNow(30000);
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'add' | 'completed'>('none');
 
-  const spotlight =
-    pendingToday.find((t) => t.id === spotlightId) || pendingToday[0] || null;
+  const toggleDrawer = (d: 'add' | 'completed') =>
+    setActiveDrawer((cur) => (cur === d ? 'none' : d));
+
+  const spotlight = pendingToday.find((t) => t.id === spotlightId) || pendingToday[0] || null;
   const sideQueue = spotlight ? pendingToday.filter((t) => t.id !== spotlight.id) : [];
+
+  const focusLeftMins = useMemo(
+    () => pendingToday.reduce((sum, t) => sum + getTargetRemainingToday(t, todayKey), 0),
+    [pendingToday, todayKey]
+  );
 
   const spotlightBase = spotlight ? Math.max(1, Number(spotlight.durationMins) || 25) : 25;
   const spotlightSpent = spotlight ? getTargetSpentToday(spotlight, todayKey) : 0;
-  const spotlightRemaining = spotlight ? getTargetRemainingToday(spotlight, todayKey) : 25;
+  const spotlightRemaining = spotlight ? getTargetRemainingToday(spotlight, todayKey) : 0;
+  const spotlightPct = Math.min(100, Math.round((spotlightSpent / spotlightBase) * 100));
+  const spotlightDeadline = spotlight ? getDeadlineView(spotlight.nextDueDate, todayKey, now) : null;
+  const spotlightStreak = spotlight ? getTargetStreak(spotlight, todayKey) : 0;
 
   return (
-    <div className="flex flex-col gap-2.5 flex-1 min-h-0 h-full">
-      <QuickAddTargetForm />
+    <div className="flex-1 min-h-0 h-full overflow-y-auto md:overflow-hidden custom-scrollbar flex flex-col gap-3">
+      <DayCountdownHero
+        openCount={pendingToday.length}
+        doneCount={completedToday.length}
+        focusLeftMins={focusLeftMins}
+        activeDrawer={activeDrawer}
+        onToggleDrawer={toggleDrawer}
+      />
 
-      {spotlight ? (
-        <div className="grid grid-cols-1 md:grid-cols-[1.35fr_1fr] gap-2.5 flex-1 min-h-0 items-stretch">
-          {/* TOP / CENTER FOCUSED QUEST SPOTLIGHT */}
-          <div className="relative rounded-2xl border border-sky-400/50 bg-gradient-to-br from-sky-950/60 via-[#07132a]/90 to-indigo-950/60 p-3 sm:p-4 shadow-[0_0_30px_rgba(56,189,248,0.16)] overflow-hidden flex flex-col justify-between min-h-0">
-            <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-sky-400 rounded-tl-md pointer-events-none" />
-            <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-sky-400 rounded-tr-md pointer-events-none" />
-            <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-sky-400 rounded-bl-md pointer-events-none" />
-            <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-sky-400 rounded-br-md pointer-events-none" />
+      {activeDrawer === 'add' && (
+        <QuickAddTargetForm onAdded={() => setActiveDrawer('none')} onClose={() => setActiveDrawer('none')} />
+      )}
 
-            <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-sky-300 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-sky-400 animate-pulse" />
-                Active Priority Quest
-              </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200 font-bold">
-                {pendingToday.length} Pending
-              </span>
-            </div>
-
-            <div className="flex-1 min-h-0 flex flex-col">
-              <ScrollableWithArrows className="pr-1">
-                <div className="text-center py-2 sm:py-3 px-1 sm:px-2 my-auto">
-                  <div className="flex items-center justify-center gap-1.5 flex-wrap mb-2">
-                    {spotlight.priority === 'high' && (
-                      <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200">
-                        ★ High Priority
-                      </span>
-                    )}
-                    {spotlight.category && (
-                      <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-sky-100">
-                        {spotlight.category}
-                      </span>
-                    )}
-                    <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300">
-                      {formatCadenceLabel(spotlight)}
-                    </span>
-                    {getTargetStreak(spotlight, todayKey) > 0 && (
-                      <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-orange-500/20 border border-orange-400/40 text-orange-300 flex items-center gap-1">
-                        <Flame className="w-3 h-3" /> {getTargetStreak(spotlight, todayKey)}
-                      </span>
-                    )}
-                  </div>
-
-                  <h3 className="text-base sm:text-xl md:text-2xl font-black tracking-tight text-white drop-shadow-[0_0_18px_rgba(56,189,248,0.35)] break-words whitespace-pre-wrap leading-tight">
-                    {spotlight.title}
-                  </h3>
-
-                  <div className="flex flex-col items-center gap-1 mt-2">
-                    <p className="text-[11px] text-sky-200/80 font-medium">
-                      {spotlightSpent > 0 ? (
-                        spotlightRemaining > 0 ? (
-                          <>
-                            Remaining Today: <strong className="text-emerald-300">{formatDurationHrsMin(spotlightRemaining)}</strong>{' '}
-                            <span className="text-white/45">({formatDurationHrsMin(spotlightSpent)} / {formatDurationHrsMin(spotlightBase)} done)</span>
-                          </>
-                        ) : (
-                          <span className="text-emerald-300 font-bold">
-                            Target Time Completed! ({formatDurationHrsMin(spotlightSpent)} / {formatDurationHrsMin(spotlightBase)})
-                          </span>
-                        )
-                      ) : (
-                        <>
-                          Focus Target: <strong className="text-sky-100">{formatDurationHrsMin(spotlightBase)}</strong>
-                        </>
-                      )}
-                    </p>
-                    {spotlightSpent > 0 && (
-                      <div className="w-40 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
-                          style={{ width: `${Math.min(100, Math.round((spotlightSpent / spotlightBase) * 100))}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
+      {activeDrawer === 'completed' && completedToday.length > 0 && (
+        <section
+          aria-label="Completed quests today"
+          className="bg-[#071a18]/95 border border-emerald-400/35 rounded-2xl p-3 flex flex-col gap-2 shrink-0"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              Completed today ({completedToday.length})
+            </span>
+            <button type="button" onClick={() => setActiveDrawer('none')} aria-label="Close completed list" className={ICON_BTN}>
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="max-h-44 overflow-y-auto custom-scrollbar grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {completedToday.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    aria-label={`Undo completion for "${item.title}"`}
+                    onClick={() => toggleGrindTargetToday(item.id, todayKey)}
+                    className={`w-6 h-6 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
+                    title="Undo completion"
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />
+                  </button>
+                  <span className="text-slate-200 line-through truncate">{item.title}</span>
                 </div>
-              </ScrollableWithArrows>
+                <span className="text-[10.5px] text-emerald-300 shrink-0">{formatCadenceLabel(item)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {spotlight && spotlightDeadline ? (
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:flex-1 md:min-h-0 shrink-0 md:shrink">
+          {/* ── Active quest ── */}
+          <section
+            aria-label="Active priority quest"
+            className="relative flex flex-col gap-2  rounded-2xl border border-sky-400/50 bg-gradient-to-br from-sky-950/70 via-[#07132a]/95 to-indigo-950/70 p-1 sm:p-2 shadow-[0_0_30px_rgba(56,189,248,0.14)] md:min-h-0 md:overflow-y-auto custom-scrollbar"
+          >
+            <Corners />
+
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-black text-sky-300">Active quest</span>
+                {spotlight.priority === 'high' && (
+                  <span className="text-[10.5px] font-black px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200">
+                    ★ High
+                  </span>
+                )}
+                {spotlight.category && (
+                  <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-sky-100">
+                    {spotlight.category}
+                  </span>
+                )}
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200">
+                  {formatCadenceLabel(spotlight)}
+                </span>
+                {spotlightStreak > 0 && (
+                  <span className="text-[10.5px] font-black px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-200 flex items-center gap-0.5">
+                    <Flame className="w-3 h-3" aria-hidden="true" />
+                    {spotlightStreak}d
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-300">
+                1 of {pendingToday.length}
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mt-2 pt-2.5 border-t border-sky-400/20 shrink-0">
+            <h3 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-white break-words whitespace-pre-wrap leading-tight md:flex-1 py-1">
+              {spotlight.title}
+            </h3>
+
+            <div className="grid grid-cols-2 gap-2">
+              <Tile
+                title="Focus left"
+                value={spotlightRemaining > 0 ? formatDurationHrsMin(spotlightRemaining) : 'Target met'}
+                sub={`Goal ${formatDurationHrsMin(spotlightBase)}`}
+              />
+              <Tile
+                title="Deadline"
+                value={spotlightDeadline.countdown || 'Today'}
+                sub={spotlightDeadline.hasDate ? spotlightDeadline.label : 'No date set'}
+                tone={spotlightDeadline.isOverdue ? 'rose' : 'amber'}
+              />
+            </div>
+
+            {spotlightSpent > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[11.5px] text-sky-200/90 font-medium">
+                  <span>Logged {formatDurationHrsMin(spotlightSpent)}</span>
+                  <span className="font-mono">{spotlightPct}%</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Quest focus progress today"
+                  aria-valuenow={spotlightPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-1.5 rounded-full bg-white/10 overflow-hidden"
+                >
+                  <div
+                    className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
+                    style={{ width: `${spotlightPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-sky-400/20">
               <button
                 type="button"
                 onClick={() => toggleGrindTargetToday(spotlight.id, todayKey)}
-                className="flex-1 min-w-[120px] py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all active:scale-95 cursor-pointer"
+                className={`col-span-2 min-h-[46px] rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(16,185,129,0.35)] transition-all active:scale-95 cursor-pointer ${FOCUS_RING}`}
               >
-                <Check className="w-4 h-4 stroke-[3]" /> Complete
+                <Check className="w-4 h-4 stroke-[3]" aria-hidden="true" />
+                <span>Complete quest</span>
               </button>
               <button
                 type="button"
                 onClick={() => onStartFocus(spotlight)}
-                className="py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 font-bold text-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-                title="Launch Focus Timer for remaining quest time today"
+                className={`min-h-[42px] rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer ${FOCUS_RING}`}
               >
-                <Play className="w-3.5 h-3.5 fill-sky-300 text-sky-300" /> Focus ({formatDurationHrsMin(spotlightRemaining > 0 ? spotlightRemaining : spotlightBase)})
+                <Play className="w-3.5 h-3.5 fill-sky-300 text-sky-300 shrink-0" aria-hidden="true" />
+                <span>Focus {formatDurationHrsMin(spotlightRemaining > 0 ? spotlightRemaining : spotlightBase)}</span>
               </button>
               <button
                 type="button"
                 onClick={() => snoozeGrindTargetToDate(spotlight.id, addDaysToDateKey(todayKey, 1))}
-                className="py-2 px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white font-semibold text-xs flex items-center gap-1 transition-all cursor-pointer"
-                title="Skip today and show tomorrow"
+                className={BTN_GHOST}
+                title="Move to tomorrow"
               >
-                <SkipForward className="w-3.5 h-3.5" /> Skip
+                <SkipForward className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Skip to tomorrow</span>
               </button>
             </div>
-          </div>
+          </section>
 
-          {/* SIDE / BOTTOM REMAINING QUEUE WITH ScrollableWithArrows (NO TRUNCATE) */}
-          <div className="flex flex-col gap-1.5 bg-black/35 border border-sky-400/20 rounded-2xl p-2.5 min-h-[120px] flex-1 overflow-hidden">
-            <div className="flex items-center justify-between px-1 pb-1 border-b border-white/10 shrink-0">
-              <span className="text-[10px] font-black uppercase tracking-widest text-sky-300/80">
-                Up Next ({sideQueue.length})
-              </span>
-              <span className="text-[9px] text-white/40">Click to focus</span>
+          {/* ── Up next ── */}
+          <section
+            aria-label="Up next"
+            className="flex flex-col gap-2 bg-black/45 border border-sky-400/20 rounded-2xl p-3 md:min-h-0"
+          >
+            <div className="flex items-center justify-between px-1 pb-2 border-b border-white/10 shrink-0">
+              <h3 className="text-xs font-black text-sky-300">Up next ({sideQueue.length})</h3>
+              {sideQueue.length > 0 && <span className="text-[11px] text-slate-400">Tap a quest to make it active</span>}
             </div>
 
-            <ScrollableWithArrows className="pr-1">
+            <div className="md:flex-1 md:min-h-0 md:overflow-y-auto custom-scrollbar pr-0.5">
               {sideQueue.length === 0 ? (
-                <div className="text-center py-6 text-xs text-sky-200/50 italic">
-                  This is your last pending quest for today!
-                </div>
+                <p className="text-center py-8 text-xs text-sky-200/65 italic">This is the last quest for today.</p>
               ) : (
-                <div className="flex flex-col gap-1.5 pb-1">
+                <ul className="flex flex-col gap-2 pb-1">
                   {sideQueue.map((item) => {
                     const rem = getTargetRemainingToday(item, todayKey);
-                    const spent = getTargetSpentToday(item, todayKey);
+                    const dl = getDeadlineView(item.nextDueDate, todayKey, now);
                     return (
-                      <div
-                        key={item.id}
-                        onClick={() => onSelectSpotlight(item.id)}
-                        className="group flex items-start gap-2.5 p-2 rounded-xl bg-white/[0.04] hover:bg-sky-500/15 border border-white/10 hover:border-sky-400/40 cursor-pointer transition-all"
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleGrindTargetToday(item.id, todayKey);
+                      <li key={item.id}>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Make "${item.title}" the active quest`}
+                          onClick={() => onSelectSpotlight(item.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onSelectSpotlight(item.id);
+                            }
                           }}
-                          className="w-5 h-5 mt-0.5 rounded-md border border-sky-400/50 bg-black/40 hover:bg-emerald-500/30 hover:border-emerald-400 flex items-center justify-center shrink-0 cursor-pointer"
-                          title="Mark done"
+                          className={`group flex items-start gap-2.5 p-2.5 rounded-xl bg-white/[0.04] hover:bg-sky-500/15 border border-white/10 hover:border-sky-400/45 cursor-pointer transition-colors ${FOCUS_RING}`}
                         >
-                          <Check className="w-3 h-3 text-transparent group-hover:text-emerald-300" />
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-white break-words whitespace-pre-wrap leading-snug">{item.title}</div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[9px] text-sky-200/60 mt-0.5">
-                            <span>{formatCadenceLabel(item)}</span>
-                            <span>• {spent > 0 ? `${formatDurationHrsMin(rem)} left` : formatDurationHrsMin(item.durationMins || 25)}</span>
-                            {item.priority === 'high' && <span className="text-amber-300 font-bold">• ★</span>}
+                          <button
+                            type="button"
+                            aria-label={`Mark "${item.title}" as completed`}
+                            title="Mark done"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleGrindTargetToday(item.id, todayKey);
+                            }}
+                            className={`mt-0.5 w-7 h-7 rounded-lg border border-sky-400/60 bg-black/50 hover:bg-emerald-500/30 hover:border-emerald-400 flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
+                          >
+                            <Check className="w-4 h-4 text-sky-300/40 group-hover:text-emerald-300" aria-hidden="true" />
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-bold text-white leading-snug break-words line-clamp-2">
+                              {item.priority === 'high' && <span className="text-amber-300 mr-1">★</span>}
+                              {item.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              <span className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold text-sky-200 bg-sky-500/15 px-2 py-0.5 rounded-md">
+                                <Clock className="w-3 h-3" aria-hidden="true" />
+                                {rem > 0 ? `${formatDurationHrsMin(rem)} left` : 'Target met'}
+                              </span>
+                              <DeadlineChip view={dl} />
+                            </div>
                           </div>
+
+                          <button
+                            type="button"
+                            aria-label={`Start focus timer for "${item.title}"`}
+                            title="Start focus timer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onStartFocus(item);
+                            }}
+                            className={`mt-0.5 min-w-[36px] min-h-[36px] rounded-xl bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/25 text-sky-300 flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
+                          >
+                            <Play className="w-3.5 h-3.5 fill-sky-300" aria-hidden="true" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onStartFocus(item);
-                          }}
-                          className="p-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 shrink-0 cursor-pointer"
-                          title="Start Timer"
-                        >
-                          <Play className="w-3 h-3 fill-sky-300" />
-                        </button>
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
-            </ScrollableWithArrows>
-          </div>
+            </div>
+          </section>
         </div>
       ) : (
-        <div className="rounded-2xl border border-emerald-400/40 bg-gradient-to-br from-emerald-950/50 via-[#071a18]/85 to-teal-950/50 p-5 text-center shadow-[0_0_25px_rgba(16,185,129,0.15)]">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-widest mb-2">
-            <Trophy className="w-3.5 h-3.5" /> Daily Quest Cleared
+        <section
+          aria-label="All quests completed"
+          className="relative rounded-2xl border border-emerald-400/45 bg-gradient-to-br from-emerald-950/55 via-[#071a18]/90 to-teal-950/55 p-6 sm:p-8 text-center shadow-[0_0_25px_rgba(16,185,129,0.15)] shrink-0"
+        >
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/45 text-emerald-300 text-xs font-black mb-3">
+            <Trophy className="w-3.5 h-3.5" aria-hidden="true" /> Daily quest cleared
           </div>
-          <h3 className="text-base sm:text-xl font-black text-white">
+          <h3 className="text-lg sm:text-2xl font-black text-white">
             {completedToday.length > 0
-              ? `All ${completedToday.length} quests for today are completed!`
-              : 'No quests scheduled yet — add your first daily or weekly target above!'}
+              ? `All ${completedToday.length} quests for today are done.`
+              : 'No quests scheduled for today.'}
           </h3>
-          <p className="text-xs text-emerald-200/70 mt-1">
-            Consistent small wins every day compound into massive rank & skill gains.
+          <p className="text-xs sm:text-sm text-emerald-200/85 mt-2">
+            {completedToday.length > 0
+              ? 'Small wins every day compound into rank and skill gains.'
+              : 'Use “Add quest” above to plan your first one.'}
           </p>
-        </div>
-      )}
-
-      {/* COMPLETED TODAY COLLAPSIBLE */}
-      {completedToday.length > 0 && (
-        <div className="bg-black/30 border border-white/10 rounded-xl p-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowCompletedList((v) => !v)}
-            className="w-full flex items-center justify-between text-[11px] font-bold text-emerald-300/90 px-1 cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" /> Completed Today ({completedToday.length})
-            </span>
-            {showCompletedList ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
-
-          {showCompletedList && (
-            <div className="max-h-28 mt-2 pt-2 border-t border-white/10 flex flex-col">
-              <ScrollableWithArrows className="pr-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {completedToday.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs"
-                    >
-                      <div className="flex items-start gap-2 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => toggleGrindTargetToday(item.id, todayKey)}
-                          className="w-4 h-4 mt-0.5 rounded bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer"
-                          title="Undo completion"
-                        >
-                          <Check className="w-3 h-3 stroke-[3]" />
-                        </button>
-                        <span className="text-white/75 line-through break-words whitespace-pre-wrap leading-snug">{item.title}</span>
-                      </div>
-                      {isTargetCompletedOn(item, todayKey) && (
-                        <span className="text-[9px] text-emerald-300/80 font-mono shrink-0">
-                          {formatCadenceLabel(item)}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </ScrollableWithArrows>
-            </div>
-          )}
-        </div>
+        </section>
       )}
     </div>
   );
 }
+
+/* ───────────────────────── weekly planner ───────────────────────── */
 
 export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
   const { grindTargets } = useDashboardStore();
+  const now = useNow(60000);
   const todayWd = new Date().getDay();
   const [selectedDay, setSelectedDay] = useState<number>(todayWd);
+  const [showAddForm, setShowAddForm] = useState(false);
 
-  const dailyTargets = (grindTargets || []).filter((t) => !t.paused && t.cadence === 'daily');
-  const intervalTargets = (grindTargets || []).filter((t) => !t.paused && (t.cadence === 'interval' || t.cadence === 'spaced'));
+  const active = (grindTargets || []).filter((t) => !t.paused);
+  const dailyTargets = active.filter((t) => t.cadence === 'daily');
+  const repeatingTargets = active.filter((t) => t.cadence === 'interval' || t.cadence === 'spaced');
+  const itemsFor = (day: number) =>
+    active.filter((t) => t.cadence === 'weekdays' && (t.weekdays || []).includes(day));
+
+  const selectedMeta = WEEKDAY_BUTTONS.find((w) => w.day === selectedDay) || WEEKDAY_BUTTONS[0];
+  const selectedItems = itemsFor(selectedDay);
+  const repeatingCount = dailyTargets.length + repeatingTargets.length;
 
   return (
-    <div className="flex flex-col gap-2.5 flex-1 min-h-0 h-full">
-      <QuickAddTargetForm defaultWeekdays={[selectedDay]} />
-
-      {(dailyTargets.length > 0 || intervalTargets.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5 px-1 shrink-0">
-          <span className="text-[10px] font-black uppercase tracking-wider text-sky-300/80 mr-1">Always Active:</span>
-          {dailyTargets.map((t) => (
-            <span key={t.id} className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold break-words">
-              {t.title} (Daily)
-            </span>
-          ))}
-          {intervalTargets.map((t) => (
-            <span key={t.id} className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-400/30 text-purple-200 font-semibold break-words">
-              {t.title} ({formatCadenceLabel(t)})
-            </span>
-          ))}
+    <div className="flex flex-col gap-3 flex-1 min-h-0 h-full">
+      <div className="flex items-center justify-between gap-2 bg-black/50 border border-sky-400/20 rounded-2xl px-3 py-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <CalendarDays className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+          <h2 className="text-sm font-black text-white truncate">Week plan</h2>
         </div>
+        <button
+          type="button"
+          aria-expanded={showAddForm}
+          onClick={() => setShowAddForm((v) => !v)}
+          className={`${showAddForm ? `${BTN_GHOST} min-h-[36px]` : `${BTN_PRIMARY} min-h-[36px]`} shrink-0`}
+        >
+          {showAddForm ? <X className="w-3.5 h-3.5" aria-hidden="true" /> : <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />}
+          <span>{showAddForm ? 'Close' : `Add to ${selectedMeta.medium}`}</span>
+        </button>
+      </div>
+
+      {showAddForm && (
+        <QuickAddTargetForm
+          key={selectedDay}
+          defaultWeekdays={[selectedDay]}
+          onAdded={() => setShowAddForm(false)}
+          onClose={() => setShowAddForm(false)}
+        />
       )}
 
-      <ScrollableWithArrows className="pr-1">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pb-2">
+      {repeatingCount > 0 && (
+        <section aria-label="Repeating quests" className="rounded-2xl bg-black/45 border border-white/10 p-3 shrink-0">
+          <p className="text-xs font-bold text-slate-300 mb-2">Repeats every day or on a cycle ({repeatingCount})</p>
+          <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto custom-scrollbar">
+            {dailyTargets.map((t) => (
+              <span
+                key={t.id}
+                className="text-[11px] px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-100 font-semibold"
+              >
+                {t.title} · Daily
+              </span>
+            ))}
+            {repeatingTargets.map((t) => (
+              <span
+                key={t.id}
+                className="text-[11px] px-2.5 py-1 rounded-full bg-purple-500/15 border border-purple-400/35 text-purple-100 font-semibold"
+              >
+                {t.title} · {formatCadenceLabel(t)}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="flex flex-col md:flex-row gap-3 flex-1 min-h-0">
+        <div
+          role="tablist"
+          aria-label="Select weekday"
+          className="grid grid-cols-7 gap-1 md:flex md:flex-col md:gap-1.5 md:w-48 lg:w-56 shrink-0"
+        >
           {WEEKDAY_BUTTONS.map((w) => {
-            const isToday = w.day === todayWd;
             const isSelected = w.day === selectedDay;
-            const dayItems = (grindTargets || []).filter(
-              (t) => !t.paused && (t.cadence === 'daily' || (t.cadence === 'weekdays' && (t.weekdays || []).includes(w.day)))
-            );
+            const isToday = w.day === todayWd;
+            const count = itemsFor(w.day).length;
             return (
-              <div
+              <button
                 key={w.day}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                aria-label={`${w.label}, ${count} quests`}
                 onClick={() => setSelectedDay(w.day)}
-                className={`rounded-xl border p-2.5 flex flex-col gap-1.5 cursor-pointer transition-all ${
-                  isToday
-                    ? 'border-sky-400/70 bg-sky-950/40 shadow-[0_0_15px_rgba(56,189,248,0.18)]'
-                    : isSelected
-                      ? 'border-indigo-400/50 bg-white/[0.06]'
-                      : 'border-white/10 bg-black/35 hover:bg-white/[0.04]'
+                className={`min-h-[46px] md:min-h-[42px] md:px-3 py-1 rounded-xl border cursor-pointer transition-colors flex flex-col md:flex-row items-center justify-center md:justify-between gap-0.5 ${FOCUS_RING} ${
+                  isSelected
+                    ? 'bg-sky-500 text-slate-950 border-sky-300'
+                    : isToday
+                      ? 'bg-sky-950/70 text-sky-100 border-sky-400/50'
+                      : 'bg-black/45 text-slate-300 border-white/10 hover:text-white'
                 }`}
               >
-                <div className="flex items-center justify-between border-b border-white/10 pb-1">
-                  <span className="text-xs font-black text-white flex items-center gap-1.5">
-                    <CalendarDays className="w-3.5 h-3.5 text-sky-400" /> {w.label}
-                    {isToday && (
-                      <span className="text-[8px] px-1.5 py-0.5 rounded bg-sky-500 text-slate-950 font-black uppercase">
-                        Today
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-[10px] font-mono text-white/50">{dayItems.length}</span>
-                </div>
-                {dayItems.length === 0 ? (
-                  <p className="text-[10px] text-white/35 italic py-2">No quests assigned</p>
-                ) : (
-                  dayItems.map((t) => (
-                    <div
-                      key={`${w.day}-${t.id}`}
-                      className={`text-[10.5px] px-2 py-1 rounded-lg border flex items-start justify-between gap-1.5 ${
-                        isToday && isTargetCompletedOn(t, todayKey)
-                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200 line-through'
-                          : 'bg-white/[0.04] border-white/10 text-white/85'
+                <span className="text-[11px] md:text-xs font-black">
+                  <span className="md:hidden">{w.medium}</span>
+                  <span className="hidden md:inline">{w.label}</span>
+                  {isToday && (
+                    <span
+                      className={`hidden md:inline ml-2 text-[10px] px-1.5 py-0.5 rounded font-black ${
+                        isSelected ? 'bg-slate-950/20' : 'bg-sky-500 text-slate-950'
                       }`}
                     >
-                      <span className="font-semibold break-words whitespace-pre-wrap leading-snug">{t.title}</span>
-                      <span className="text-[8.5px] text-sky-300/75 shrink-0 mt-0.5">
-                        {t.cadence === 'daily' ? 'Daily' : formatDurationHrsMin(t.durationMins || 25)}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
+                      Today
+                    </span>
+                  )}
+                </span>
+                <span className={`font-mono text-[10px] md:text-[11px] font-bold ${isSelected ? 'text-slate-900' : 'text-slate-400'}`}>
+                  {count}
+                </span>
+              </button>
             );
           })}
         </div>
-      </ScrollableWithArrows>
+
+        <section
+          aria-label={`${selectedMeta.label} quests`}
+          className="flex-1 min-w-0 min-h-0 flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/35 p-3"
+        >
+          <div className="flex items-center justify-between shrink-0">
+            <h3 className="text-sm font-black text-white">
+              {selectedMeta.label}
+              {selectedDay === todayWd && <span className="ml-2 text-[10.5px] font-bold text-sky-300">Today</span>}
+            </h3>
+            <span className="text-[11px] text-slate-400">{selectedItems.length} scheduled</span>
+          </div>
+
+          <ScrollableWithArrows className="pr-1">
+            <div className="flex flex-col gap-2 pb-2">
+              {selectedItems.length === 0 ? (
+                <p className="rounded-xl border border-white/10 bg-black/30 p-6 text-center text-xs text-slate-400 italic">
+                  Nothing specific on {selectedMeta.label}.
+                  {repeatingCount > 0 ? ' Your repeating quests still apply.' : ''}
+                </p>
+              ) : (
+                selectedItems.map((t) => {
+                  const doneToday = selectedDay === todayWd && isTargetCompletedOn(t, todayKey);
+                  const dl = getDeadlineView(t.nextDueDate, todayKey, now);
+                  return (
+                    <div
+                      key={`${selectedDay}-${t.id}`}
+                      className={`p-3 rounded-xl border flex items-start gap-2.5 ${
+                        doneToday
+                          ? 'bg-emerald-500/15 border-emerald-500/35'
+                          : 'bg-white/[0.04] border-white/10'
+                      }`}
+                    >
+                      {doneToday && <Check className="w-4 h-4 text-emerald-300 mt-0.5 shrink-0" aria-hidden="true" />}
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-[13px] font-bold break-words leading-snug ${doneToday ? 'text-emerald-200 line-through' : 'text-white'}`}>
+                          {t.title}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold text-sky-200 bg-sky-500/15 px-2 py-0.5 rounded-md">
+                            <Clock className="w-3 h-3" aria-hidden="true" />
+                            {formatDurationHrsMin(t.durationMins || 25)}
+                          </span>
+                          {t.nextDueDate && <DeadlineChip view={dl} />}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </ScrollableWithArrows>
+        </section>
+      </div>
     </div>
   );
 }
 
-export function ManageAndStyleView() {
+/* ───────────────────────── manage view ───────────────────────── */
+
+export interface ManageAndStyleViewProps {
+  todayKey?: string;
+  onStartFocus?: (target: GrindTarget) => void;
+  onOpenHeroPicker?: () => void;
+  onOpenSettings?: () => void;
+}
+
+export function ManageAndStyleView({
+  todayKey,
+  onStartFocus,
+  onOpenHeroPicker,
+  onOpenSettings,
+}: ManageAndStyleViewProps) {
   const {
     grindTargets, updateGrindTarget, deleteGrindTarget,
-    grindBotSkin, setGrindBotSkin,
-    grindBotAutoOpen, setGrindBotAutoOpen,
-    grindBotDailyFocusGoalMins, setGrindBotDailyFocusGoalMins,
+    grindBotSkin,
+    grindBotDailyFocusGoalMins,
   } = useDashboardStore();
+
+  const resolvedTodayKey = todayKey || getLocalDateStr();
+  const activeHero = getCompanionMeta(grindBotSkin);
+
+  const [questFilter, setQuestFilter] = useState<'open' | 'all'>('open');
+  const [showAddForm, setShowAddForm] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -625,23 +1064,38 @@ export function ManageAndStyleView() {
   const [editIntervalStr, setEditIntervalStr] = useState<string>('3');
   const [editHrsStr, setEditHrsStr] = useState<string>('0');
   const [editMinsStr, setEditMinsStr] = useState<string>('25');
+  const [editDueDate, setEditDueDate] = useState<string>('');
 
-  // Custom daily focus goal strings (Hrs + Min)
-  const [goalHrsStr, setGoalHrsStr] = useState<string>(String(Math.floor((grindBotDailyFocusGoalMins || 240) / 60)));
-  const [goalMinsStr, setGoalMinsStr] = useState<string>(String((grindBotDailyFocusGoalMins || 240) % 60));
+  const { openTodayCount, totalRemainingTodayMins, displayedTargets } = useMemo(() => {
+    const all = grindTargets || [];
+    let openCount = 0;
+    let remainingSum = 0;
 
-  useEffect(() => {
-    const safe = grindBotDailyFocusGoalMins || 240;
-    setGoalHrsStr(String(Math.floor(safe / 60)));
-    setGoalMinsStr(String(safe % 60));
-  }, [grindBotDailyFocusGoalMins]);
+    const scored = all.map((t) => {
+      const scheduled = !t.paused && isTargetScheduledForDate(t, resolvedTodayKey);
+      const done = isTargetCompletedOn(t, resolvedTodayKey);
+      const rem = scheduled && !done ? getTargetRemainingToday(t, resolvedTodayKey) : 0;
+      if (scheduled && !done) {
+        openCount += 1;
+        remainingSum += rem;
+      }
+      const rank = t.paused ? 3 : scheduled && !done ? 0 : !done ? 1 : 2;
+      return { t, scheduled, done, rem, rank };
+    });
 
-  const applyCustomGoal = () => {
-    const h = parseInt(goalHrsStr || '0', 10) || 0;
-    const m = parseInt(goalMinsStr || '0', 10) || 0;
-    const clamped = Math.max(30, Math.min(960, h * 60 + m || 240));
-    setGrindBotDailyFocusGoalMins(clamped);
-  };
+    const filtered = (questFilter === 'open'
+      ? scored.filter((item) => item.scheduled && !item.done)
+      : scored
+    )
+      .slice()
+      .sort((a, b) => a.rank - b.rank || b.rem - a.rem);
+
+    return {
+      openTodayCount: openCount,
+      totalRemainingTodayMins: remainingSum,
+      displayedTargets: filtered.map((item) => item.t),
+    };
+  }, [grindTargets, questFilter, resolvedTodayKey]);
 
   const startEdit = (t: GrindTarget) => {
     const base = Math.max(1, t.durationMins || 25);
@@ -652,6 +1106,7 @@ export function ManageAndStyleView() {
     setEditIntervalStr(String(t.intervalDays || 3));
     setEditHrsStr(String(Math.floor(base / 60)));
     setEditMinsStr(String(base % 60));
+    setEditDueDate(t.nextDueDate || '');
   };
 
   const saveEdit = (id: string) => {
@@ -664,297 +1119,794 @@ export function ManageAndStyleView() {
       weekdays: editCadence === 'weekdays' ? editWeekdays : undefined,
       intervalDays: editCadence === 'interval' ? intervalNum : undefined,
       durationMins: totalMins,
+      nextDueDate: editDueDate || undefined,
     });
     setEditingId(null);
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 h-full">
-      <ScrollableWithArrows className="pr-1">
-        <div className="flex flex-col gap-3 pb-2">
-          {/* COMPANION APPEARANCE & BEHAVIOR */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="bg-black/40 border border-sky-400/25 rounded-xl p-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-widest text-sky-300">
-                  Companion Form ({AVAILABLE_GRINDBOT_CHARACTERS.length} Studio Sprites)
+    <div className="flex flex-col gap-3 flex-1 min-h-0 h-full">
+      {/* Compact control strip: summary + filter + actions in one place */}
+      <div className="bg-black/50 border border-sky-400/25 rounded-2xl p-3 flex flex-col gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs sm:text-sm text-slate-200 min-w-0">
+            <span className="font-black font-mono text-white text-base sm:text-lg tabular-nums">
+              {totalRemainingTodayMins > 0 ? formatDurationHrsMin(totalRemainingTodayMins) : '0m'}
+            </span>{' '}
+            left across {openTodayCount} open {openTodayCount === 1 ? 'quest' : 'quests'}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenHeroPicker && (
+              <button type="button" onClick={onOpenHeroPicker} className={`${BTN_GHOST} min-h-[36px]`} title="Change companion hero">
+                <Palette className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[110px]">{activeHero.name}</span>
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className={`${BTN_GHOST} min-h-[36px]`}
+                title="Companion size, rules and daily goal"
+              >
+                <Settings2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                <span>Settings</span>
+                <span className="hidden sm:inline text-[10.5px] font-mono text-slate-400">
+                  {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
                 </span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                {AVAILABLE_GRINDBOT_CHARACTERS.map((s) => {
-                  const active = grindBotSkin === s.id;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => setGrindBotSkin(s.id as GrindCompanionSkin)}
-                      style={
-                        active
-                          ? { borderColor: s.accentHex, boxShadow: `0 0 14px ${s.glowRgba}` }
-                          : undefined
-                      }
-                      className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-sky-500/20 text-white'
-                          : 'bg-white/[0.03] border-white/10 text-white/60 hover:text-white'
-                      }`}
-                    >
-                      <GrindBotAvatar skin={s.id} mood="focused" size={56} showEmote={false} />
-                      <span className="text-[10px] font-bold text-center leading-tight">{s.name}</span>
-                      <span className="text-[8px] text-sky-300/80 uppercase font-black">{s.tag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {PENDING_QUOTA_CHARACTERS.length > 0 && (
-                <p className="text-[9px] text-white/45 leading-snug pt-1 border-t border-white/10">
-                  Next batch queued ({PENDING_QUOTA_CHARACTERS.map((c) => c.name).join(', ')}) pending image generation quota reset.
-                </p>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10">
+          <div role="tablist" aria-label="Filter quest list" className="inline-flex items-center gap-1 bg-black/50 p-1 rounded-xl border border-white/10">
+            {([
+              { id: 'open', label: `Open today (${openTodayCount})` },
+              { id: 'all', label: `All (${(grindTargets || []).length})` },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={questFilter === tab.id}
+                onClick={() => setQuestFilter(tab.id)}
+                className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-black cursor-pointer transition-colors ${FOCUS_RING} ${
+                  questFilter === tab.id ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={showAddForm}
+            onClick={() => setShowAddForm((prev) => !prev)}
+            className={`min-h-[36px] px-3.5 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING} ${
+              showAddForm
+                ? 'bg-white/10 border-white/25 text-white'
+                : 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/45 text-emerald-200'
+            }`}
+          >
+            {showAddForm ? <X className="w-3.5 h-3.5" aria-hidden="true" /> : <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+            <span>{showAddForm ? 'Close' : 'New quest'}</span>
+          </button>
+        </div>
+      </div>
+
+      {showAddForm && (
+        <QuickAddTargetForm onAdded={() => setShowAddForm(false)} onClose={() => setShowAddForm(false)} />
+      )}
+
+      <ScrollableWithArrows className="pr-1">
+        <section aria-label="Quests" className="flex flex-col gap-2.5 pb-4">
+          {displayedTargets.length === 0 ? (
+            <div className="bg-black/45 border border-white/10 rounded-2xl p-8 text-center flex flex-col items-center gap-3">
+              <p className="text-xs text-slate-300/80 italic">
+                {questFilter === 'open' && (grindTargets || []).length > 0
+                  ? 'Nothing left to do on today’s scheduled quests.'
+                  : 'No quests yet. Create your first one above.'}
+              </p>
+              {questFilter === 'open' && (grindTargets || []).length > 0 && (
+                <button type="button" onClick={() => setQuestFilter('all')} className={BTN_GHOST}>
+                  View all ({(grindTargets || []).length})
+                </button>
               )}
             </div>
+          ) : (
+            displayedTargets.map((t) => {
+              const isScheduledToday = !t.paused && isTargetScheduledForDate(t, resolvedTodayKey);
+              const isDoneToday = isTargetCompletedOn(t, resolvedTodayKey);
+              const spentMins = getTargetSpentToday(t, resolvedTodayKey);
+              const targetMins = Math.max(1, t.durationMins || 25);
+              const remainingMins = isScheduledToday ? getTargetRemainingToday(t, resolvedTodayKey) : 0;
+              const progressPct = isScheduledToday ? Math.min(100, Math.round((spentMins / targetMins) * 100)) : 0;
 
-            <div className="bg-black/40 border border-sky-400/25 rounded-xl p-3 flex flex-col justify-between gap-2.5">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-sky-300 block mb-1.5">
-                  Auto-Popup Rule (After Wake-Up Log)
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {([
-                    { id: 'always', label: 'Every Refresh' },
-                    { id: 'pending', label: 'When Pending' },
-                    { id: 'off', label: 'Manual Only' },
-                  ] as { id: GrindBotAutoOpenMode; label: string }[]).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setGrindBotAutoOpen(m.id)}
-                      className={`py-1.5 px-2 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
-                        grindBotAutoOpen === m.id
-                          ? 'bg-sky-500/25 border-sky-400 text-sky-100'
-                          : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+              return (
+                <div
+                  key={t.id}
+                  className={`rounded-2xl border p-3 flex flex-col gap-2.5 transition-opacity ${
+                    t.paused
+                      ? 'bg-white/[0.02] border-white/10 opacity-65'
+                      : isScheduledToday && !isDoneToday
+                        ? 'bg-black/55 border-sky-400/30'
+                        : 'bg-black/40 border-white/10'
+                  }`}
+                >
+                  {editingId === t.id ? (
+                    <div className="flex flex-col gap-2.5">
+                      <textarea
+                        rows={2}
+                        aria-label="Edit quest title"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            saveEdit(t.id);
+                          }
+                        }}
+                        className={`w-full bg-black/65 border border-sky-400/50 rounded-xl px-3 py-2 text-[13px] text-white outline-none resize-none leading-snug ${FOCUS_RING}`}
+                      />
+
+                      <div role="radiogroup" aria-label="Edit quest cadence" className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {(['daily', 'weekdays', 'interval', 'spaced'] as const).map((c) => {
+                          const selected = editCadence === c;
+                          return (
+                            <button
+                              key={c}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => setEditCadence(c)}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-bold capitalize cursor-pointer ${FOCUS_RING} ${
+                                selected
+                                  ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                                  : 'bg-black/45 border-white/15 text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {editCadence === 'weekdays' && (
+                        <div role="group" aria-label="Edit active weekdays" className="grid grid-cols-7 gap-1">
+                          {WEEKDAY_BUTTONS.map((w) => {
+                            const active = editWeekdays.includes(w.day);
+                            return (
+                              <button
+                                key={w.day}
+                                type="button"
+                                aria-label={w.label}
+                                aria-pressed={active}
+                                onClick={() =>
+                                  setEditWeekdays((prev) =>
+                                    prev.includes(w.day)
+                                      ? (prev.length > 1 ? prev.filter((x) => x !== w.day) : prev)
+                                      : [...prev, w.day]
+                                  )
+                                }
+                                className={`h-8 rounded-lg border text-[11px] font-black cursor-pointer ${FOCUS_RING} ${
+                                  active
+                                    ? 'bg-sky-500 text-slate-950 border-sky-300'
+                                    : 'bg-black/45 border-white/15 text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                {w.medium}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {editCadence === 'interval' && (
+                          <div className="flex items-center gap-1.5 min-h-[36px] bg-black/55 border border-white/15 rounded-lg px-2.5 py-1">
+                            <span className="text-slate-300">Every</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              aria-label="Edit repeat interval in days"
+                              value={editIntervalStr}
+                              onChange={(e) => setEditIntervalStr(sanitizeDigits(e.target.value, 2))}
+                              className={`w-8 bg-transparent text-center text-white font-bold outline-none border-b border-white/20 focus:border-sky-400 ${FOCUS_RING}`}
+                            />
+                            <span className="text-slate-300">days</span>
+                          </div>
+                        )}
+
+                        <div role="group" aria-label="Edit target duration" className="flex items-center gap-1.5 min-h-[36px] bg-black/55 border border-white/15 rounded-lg px-2.5 py-1">
+                          <Clock className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label="Edit target hours"
+                            value={editHrsStr}
+                            onChange={(e) => setEditHrsStr(sanitizeDigits(e.target.value, 2))}
+                            className={`w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/20 focus:border-sky-400 ${FOCUS_RING}`}
+                          />
+                          <span className="text-slate-300">h</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label="Edit target minutes"
+                            value={editMinsStr}
+                            onChange={(e) => setEditMinsStr(sanitizeDigits(e.target.value, 3))}
+                            className={`w-8 bg-transparent text-center text-white font-bold outline-none border-b border-white/20 focus:border-sky-400 ${FOCUS_RING}`}
+                          />
+                          <span className="text-slate-300">m</span>
+                        </div>
+
+                        <label className="flex items-center gap-1.5 min-h-[36px] bg-black/55 border border-white/15 rounded-lg px-2.5 py-1 cursor-pointer">
+                          <Calendar className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                          <input
+                            type="date"
+                            aria-label="Edit deadline date"
+                            value={editDueDate}
+                            onChange={(e) => setEditDueDate(e.target.value)}
+                            className={`bg-transparent text-xs text-white font-bold outline-none [color-scheme:dark] ${FOCUS_RING}`}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button type="button" onClick={() => setEditingId(null)} className={BTN_GHOST}>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveEdit(t.id)}
+                          className={`min-h-[40px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+                        >
+                          <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Save changes</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-white break-words leading-snug">{t.title}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10.5px]">
+                            {t.paused ? (
+                              <span className="font-black px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200">Paused</span>
+                            ) : isDoneToday ? (
+                              <span className="font-black px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">Completed</span>
+                            ) : isScheduledToday ? (
+                              <span className="font-mono font-black px-2 py-0.5 rounded-md bg-sky-500/25 border border-sky-400/45 text-sky-200">
+                                {formatDurationHrsMin(remainingMins)} left today
+                              </span>
+                            ) : null}
+                            <span className="text-slate-300 bg-white/5 px-2 py-0.5 rounded-md">{formatCadenceLabel(t)}</span>
+                            {t.nextDueDate && (
+                              <span className="text-amber-200 bg-amber-500/15 px-2 py-0.5 rounded-md font-semibold">Due {t.nextDueDate}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onStartFocus && isScheduledToday && !isDoneToday && (
+                            <button
+                              type="button"
+                              aria-label={`Start focus timer for "${t.title}"`}
+                              onClick={() => onStartFocus(t)}
+                              className={`min-w-[36px] min-h-[36px] px-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 ${FOCUS_RING}`}
+                              title="Start focus timer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                              <span className="hidden sm:inline">Focus</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={t.paused ? `Resume "${t.title}"` : `Pause "${t.title}"`}
+                            onClick={() => updateGrindTarget(t.id, { paused: !t.paused })}
+                            className={ICON_BTN}
+                            title={t.paused ? 'Resume' : 'Pause'}
+                          >
+                            {t.paused ? (
+                              <PlayCircle className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                            ) : (
+                              <Pause className="w-4 h-4" aria-hidden="true" />
+                            )}
+                          </button>
+                          <button type="button" aria-label={`Edit "${t.title}"`} onClick={() => startEdit(t)} className={ICON_BTN} title="Edit">
+                            <Edit3 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete "${t.title}"`}
+                            onClick={() => deleteGrindTarget(t.id)}
+                            className={`${ICON_BTN} hover:!bg-red-500/20 hover:!text-red-400`}
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isScheduledToday && (
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                isDoneToday ? 'bg-emerald-400' : 'bg-gradient-to-r from-sky-400 to-cyan-300'
+                              }`}
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[10.5px] font-mono text-slate-300/80 shrink-0">
+                            {spentMins}/{targetMins}m
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
+              );
+            })
+          )}
+        </section>
+      </ScrollableWithArrows>
+    </div>
+  );
+}
+
+/* ───────────────────────── companion picker modal ───────────────────────── */
+
+export function CompanionPickerModal({
+  isOpen,
+  onClose,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const { grindBotSkin, setGrindBotSkin } = useDashboardStore();
+  const [mounted, setMounted] = useState(false);
+  const [seriesFilter, setSeriesFilter] = useState<string>('All');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
+  const seriesOptions = useMemo(() => {
+    const unique = Array.from(new Set(AVAILABLE_GRINDBOT_CHARACTERS.map((c) => c.series)));
+    return ['All', ...unique];
+  }, []);
+
+  const filteredChars = useMemo(() => {
+    if (seriesFilter === 'All') return AVAILABLE_GRINDBOT_CHARACTERS;
+    return AVAILABLE_GRINDBOT_CHARACTERS.filter((c) => c.series === seriesFilter);
+  }, [seriesFilter]);
+
+  const activeHero = getCompanionMeta(grindBotSkin);
+
+  if (!mounted || !isOpen) return null;
+
+  return createPortal(
+    <div
+      data-portal-modal="true"
+      className="fixed inset-0 z-[10050] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose Companion Hero"
+    >
+      <div className="relative w-full max-w-4xl h-[90dvh] sm:h-[86dvh] max-h-[760px] flex flex-col rounded-3xl border border-sky-400/35 bg-gradient-to-b from-[#07111e] via-[#050b14] to-black shadow-[0_24px_80px_rgba(0,0,0,0.9)] overflow-hidden p-3.5 sm:p-5 gap-3">
+        <div className="flex items-start justify-between gap-3 shrink-0 pb-2.5 border-b border-white/10">
+          <div className="flex items-center gap-3 min-w-0">
+            <GrindBotAvatar skin={activeHero.id} mood="focused" size={48} showEmote={false} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-base font-black text-white">Choose companion hero</h3>
+                <span className="text-[10.5px] font-black px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-200">
+                  {AVAILABLE_GRINDBOT_CHARACTERS.length} sprites
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300/80 truncate mt-0.5">
+                Active: <span className="font-bold text-white">{activeHero.name}</span> · {activeHero.series}
+              </p>
+            </div>
+          </div>
+
+          <button type="button" onClick={onClose} aria-label="Close hero picker" className={`${ICON_BTN} shrink-0`}>
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div role="tablist" aria-label="Filter companion heroes by series" className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {seriesOptions.map((series) => {
+            const active = seriesFilter === series;
+            return (
+              <button
+                key={series}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSeriesFilter(series)}
+                className={`min-h-[34px] px-3 py-1 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${FOCUS_RING} ${
+                  active
+                    ? 'bg-sky-500 border-sky-300 text-slate-950'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {series}
+              </button>
+            );
+          })}
+        </div>
+
+        <ScrollableWithArrows className="pr-1">
+          <div
+            role="radiogroup"
+            aria-label="Companion characters"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 pb-3"
+          >
+            {filteredChars.map((s) => {
+              const active = grindBotSkin === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setGrindBotSkin(s.id as GrindCompanionSkin)}
+                  style={active ? { borderColor: s.accentHex, boxShadow: `0 0 18px ${s.glowRgba}` } : undefined}
+                  className={`relative flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-colors cursor-pointer ${FOCUS_RING} ${
+                    active
+                      ? 'bg-sky-500/20 text-white'
+                      : 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.09]'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center shadow"
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </span>
+                  )}
+                  <GrindBotAvatar skin={s.id} mood="focused" size={62} showEmote={false} />
+                  <span className="text-xs font-bold text-center leading-tight mt-0.5">{s.name}</span>
+                  <span className="text-[10px] text-sky-300 font-black">{s.tag}</span>
+                </button>
+              );
+            })}
+          </div>
+          {PENDING_QUOTA_CHARACTERS.length > 0 && (
+            <p className="text-[11px] text-slate-300/75 leading-snug pt-2 border-t border-white/10">
+              Queued for next image quota reset: {PENDING_QUOTA_CHARACTERS.map((c) => c.name).join(', ')}.
+            </p>
+          )}
+        </ScrollableWithArrows>
+
+        <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-white/10 shrink-0">
+          <span className="text-[11px] text-slate-300/80 truncate">
+            Selected: <strong className="text-white">{activeHero.name}</strong>
+          </span>
+          <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+/* ───────────────────────── settings modal ───────────────────────── */
+
+export function GrindBotSettingsModal({
+  isOpen,
+  onClose,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+}) {
+  const {
+    grindBotAutoOpen, setGrindBotAutoOpen,
+    grindBotDailyFocusGoalMins, setGrindBotDailyFocusGoalMins,
+    grindBotDesktopSize, setGrindBotDesktopSize,
+    grindBotMobileSize, setGrindBotMobileSize,
+    grindBotLocked, setGrindBotLocked,
+    grindBotDesktopPos, setGrindBotDesktopPos,
+  } = useDashboardStore();
+
+  const ids = useId();
+  const [mounted, setMounted] = useState(false);
+  const [goalHrsStr, setGoalHrsStr] = useState<string>(String(Math.floor((grindBotDailyFocusGoalMins || 240) / 60)));
+  const [goalMinsStr, setGoalMinsStr] = useState<string>(String((grindBotDailyFocusGoalMins || 240) % 60));
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const safe = grindBotDailyFocusGoalMins || 240;
+    setGoalHrsStr(String(Math.floor(safe / 60)));
+    setGoalMinsStr(String(safe % 60));
+  }, [grindBotDailyFocusGoalMins]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
+  const applyCustomGoal = () => {
+    const h = parseInt(goalHrsStr || '0', 10) || 0;
+    const m = parseInt(goalMinsStr || '0', 10) || 0;
+    const clamped = Math.max(30, Math.min(960, h * 60 + m || 240));
+    setGrindBotDailyFocusGoalMins(clamped);
+  };
+
+  if (!mounted || !isOpen) return null;
+
+  return createPortal(
+    <div
+      data-portal-modal="true"
+      className="fixed inset-0 z-[10050] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="GrindBot Settings"
+    >
+      <div className="relative w-full max-w-xl max-h-[90dvh] sm:max-h-[86dvh] flex flex-col rounded-3xl border border-sky-400/35 bg-gradient-to-b from-[#07111e] via-[#050b14] to-black shadow-[0_24px_80px_rgba(0,0,0,0.9)] overflow-hidden p-3.5 sm:p-5 gap-3">
+        <div className="flex items-center justify-between gap-3 shrink-0 pb-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center shrink-0">
+              <Settings2 className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-black text-white">GrindBot settings</h3>
+              <p className="text-[11px] text-slate-300/80 truncate">Daily goal, auto-popup, companion size and lock</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close GrindBot settings" className={`${ICON_BTN} shrink-0`}>
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <ScrollableWithArrows className="pr-1">
+          <div className="flex flex-col gap-3 pb-2">
+            <section aria-label="Daily focus goal" className="bg-black/45 border border-sky-400/20 rounded-2xl p-3.5 flex flex-col gap-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-black text-sky-300">Daily focus goal</span>
+                <span className="font-mono font-bold text-white">{formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}</span>
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-black uppercase tracking-widest text-sky-300">Daily Focus Goal</span>
-                  <span className="font-mono font-bold text-white">
-                    {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {[120, 180, 240, 360, 480].map((m) => (
+              <div role="group" aria-label="Daily focus goal presets" className="grid grid-cols-5 gap-1.5">
+                {[120, 180, 240, 360, 480].map((m) => {
+                  const active = grindBotDailyFocusGoalMins === m;
+                  return (
                     <button
                       key={m}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setGrindBotDailyFocusGoalMins(m)}
-                      className={`flex-1 py-1 rounded-md border text-[10px] font-bold cursor-pointer ${
-                        grindBotDailyFocusGoalMins === m
+                      className={`min-h-[38px] py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${FOCUS_RING} ${
+                        active
                           ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
-                          : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                          : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
                       }`}
                     >
                       {m / 60}h
                     </button>
-                  ))}
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-slate-300 font-semibold">Custom</span>
+                <div className="flex items-center gap-1.5 min-h-[38px] bg-black/55 border border-white/15 rounded-xl px-3 py-1">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Custom daily focus goal hours"
+                    value={goalHrsStr}
+                    onChange={(e) => setGoalHrsStr(sanitizeDigits(e.target.value, 2))}
+                    onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
+                    className={`w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/20 focus:border-sky-400 ${FOCUS_RING}`}
+                    placeholder="4"
+                  />
+                  <span className="text-slate-300">h</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Custom daily focus goal minutes"
+                    value={goalMinsStr}
+                    onChange={(e) => setGoalMinsStr(sanitizeDigits(e.target.value, 2))}
+                    onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
+                    className={`w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/20 focus:border-sky-400 ${FOCUS_RING}`}
+                    placeholder="0"
+                  />
+                  <span className="text-slate-300">m</span>
                 </div>
-                {/* User Custom Daily Focus Goal Input */}
-                <div className="flex items-center gap-1.5 pt-1 text-[10px]">
-                  <span className="text-white/55 font-semibold">Custom:</span>
-                  <div className="flex items-center gap-1 bg-black/50 border border-white/15 rounded-md px-2 py-1">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={goalHrsStr}
-                      onChange={(e) => setGoalHrsStr(sanitizeDigits(e.target.value, 2))}
-                      onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
-                      className="w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/15 focus:border-sky-400"
-                      placeholder="4"
-                    />
-                    <span className="text-white/50">h</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={goalMinsStr}
-                      onChange={(e) => setGoalMinsStr(sanitizeDigits(e.target.value, 2))}
-                      onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
-                      className="w-7 bg-transparent text-center text-white font-bold outline-none border-b border-white/15 focus:border-sky-400"
-                      placeholder="0"
-                    />
-                    <span className="text-white/50">m</span>
+                <button
+                  type="button"
+                  onClick={applyCustomGoal}
+                  className={`min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-bold cursor-pointer ${FOCUS_RING}`}
+                >
+                  Set goal
+                </button>
+              </div>
+            </section>
+
+            <section aria-label="Auto-popup rule" className="bg-black/45 border border-sky-400/20 rounded-2xl p-3.5 flex flex-col gap-2.5">
+              <span id={`${ids}-auto-popup-label`} className="text-xs font-black text-sky-300">
+                Auto-popup after wake-up log
+              </span>
+              <div role="radiogroup" aria-labelledby={`${ids}-auto-popup-label`} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {([
+                  { id: 'always', label: 'Every refresh' },
+                  { id: 'pending', label: 'When pending' },
+                  { id: 'off', label: 'Manual only' },
+                ] as { id: GrindBotAutoOpenMode; label: string }[]).map((m) => {
+                  const selected = grindBotAutoOpen === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setGrindBotAutoOpen(m.id)}
+                      className={`min-h-[38px] py-1.5 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${FOCUS_RING} ${
+                        selected
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                          : 'bg-white/5 border-white/10 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section aria-label="Companion size and position" className="bg-black/45 border border-sky-400/20 rounded-2xl p-3.5 flex flex-col gap-3">
+              <span className="text-xs font-black text-sky-300">Companion size</span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="bg-white/[0.04] border border-white/10 rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor={`${ids}-desktop-size`} className="font-bold text-slate-100">Desktop</label>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-sky-300">{grindBotDesktopSize || 96}px</span>
+                      {(grindBotDesktopSize || 96) !== 96 && (
+                        <button
+                          type="button"
+                          onClick={() => setGrindBotDesktopSize(96)}
+                          className={`text-[10.5px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer ${FOCUS_RING}`}
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  <input
+                    id={`${ids}-desktop-size`}
+                    type="range"
+                    min={56}
+                    max={150}
+                    step={2}
+                    value={grindBotDesktopSize || 96}
+                    onChange={(e) => setGrindBotDesktopSize(Number(e.target.value))}
+                    className={`w-full accent-sky-400 cursor-pointer h-2.5 rounded-lg ${FOCUS_RING}`}
+                  />
+                </div>
+
+                <div className="bg-white/[0.04] border border-white/10 rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor={`${ids}-mobile-size`} className="font-bold text-slate-100">Mobile</label>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-emerald-300">{grindBotMobileSize || 76}px</span>
+                      {(grindBotMobileSize || 76) !== 76 && (
+                        <button
+                          type="button"
+                          onClick={() => setGrindBotMobileSize(76)}
+                          className={`text-[10.5px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer ${FOCUS_RING}`}
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    id={`${ids}-mobile-size`}
+                    type="range"
+                    min={48}
+                    max={120}
+                    step={2}
+                    value={grindBotMobileSize || 76}
+                    onChange={(e) => setGrindBotMobileSize(Number(e.target.value))}
+                    className={`w-full accent-emerald-400 cursor-pointer h-2.5 rounded-lg ${FOCUS_RING}`}
+                  />
+                </div>
+              </div>
+
+              <div className="hidden sm:flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+                <div className="flex flex-col">
+                  <span className="text-xs font-black text-sky-300">Desktop position</span>
+                  <span className="text-[11px] text-slate-300/75">
+                    {grindBotLocked ? 'Locked. Hold the companion for the quick wheel.' : 'Unlocked. Drag the companion anywhere.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {grindBotDesktopPos && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGrindBotDesktopPos(null);
+                        setGrindBotLocked(true);
+                      }}
+                      className={BTN_GHOST}
+                    >
+                      Reset
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={applyCustomGoal}
-                    className="px-2.5 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-bold cursor-pointer"
+                    aria-pressed={!grindBotLocked}
+                    onClick={() => setGrindBotLocked(!grindBotLocked)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5 ${FOCUS_RING} ${
+                      grindBotLocked
+                        ? 'bg-sky-500/20 border-sky-400/55 text-sky-200'
+                        : 'bg-amber-500/25 border-amber-400 text-amber-200'
+                    }`}
                   >
-                    Set Goal
+                    {grindBotLocked ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Locked</span>
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Movable</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
-            </div>
+            </section>
           </div>
+        </ScrollableWithArrows>
 
-          {/* ALL TARGETS CRUD LIST (Multiline wrap + textarea edit) */}
-          <div className="bg-black/40 border border-white/10 rounded-xl p-3 flex flex-col gap-2">
-            <span className="text-[10px] font-black uppercase tracking-widest text-sky-300">
-              All Configured Quests ({(grindTargets || []).length})
-            </span>
-            {(grindTargets || []).length === 0 ? (
-              <p className="text-xs text-white/40 italic py-4 text-center">No quests created yet.</p>
-            ) : (
-              (grindTargets || []).map((t) => (
-                <div
-                  key={t.id}
-                  className={`rounded-xl border p-2.5 flex flex-col gap-2 ${
-                    t.paused ? 'bg-white/[0.02] border-white/5 opacity-60' : 'bg-white/[0.04] border-white/10'
-                  }`}
-                >
-                  {editingId === t.id ? (
-                    <div className="flex flex-col gap-2">
-                      <div className="flex items-start gap-2">
-                        <textarea
-                          rows={2}
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              saveEdit(t.id);
-                            }
-                          }}
-                          className="flex-1 bg-black/60 border border-sky-400/40 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none resize-none leading-snug"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => saveEdit(t.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                          <Save className="w-3 h-3" /> Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="p-1.5 rounded-lg bg-white/10 text-white/70 cursor-pointer shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                        {(['daily', 'weekdays', 'interval', 'spaced'] as const).map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            onClick={() => setEditCadence(c)}
-                            className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
-                              editCadence === c ? 'bg-sky-500/25 border-sky-400 text-sky-200' : 'bg-black/40 border-white/10 text-white/55'
-                            }`}
-                          >
-                            {c}
-                          </button>
-                        ))}
-                        {editCadence === 'weekdays' &&
-                          WEEKDAY_BUTTONS.map((w) => (
-                            <button
-                              key={w.day}
-                              type="button"
-                              onClick={() =>
-                                setEditWeekdays((prev) =>
-                                  prev.includes(w.day) ? (prev.length > 1 ? prev.filter((x) => x !== w.day) : prev) : [...prev, w.day]
-                                )
-                              }
-                              className={`w-5 h-5 rounded border text-[9px] font-bold cursor-pointer ${
-                                editWeekdays.includes(w.day) ? 'bg-sky-500 text-slate-950 border-sky-300' : 'bg-black/40 border-white/10 text-white/50'
-                              }`}
-                            >
-                              {w.short}
-                            </button>
-                          ))}
-                        {editCadence === 'interval' && (
-                          <div className="flex items-center gap-1 bg-black/50 border border-white/15 rounded px-1.5 py-0.5">
-                            <span className="text-white/55">Every</span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={editIntervalStr}
-                              onChange={(e) => setEditIntervalStr(sanitizeDigits(e.target.value, 2))}
-                              className="w-8 bg-transparent text-center text-white font-bold outline-none"
-                            />
-                            <span className="text-white/55">d</span>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-1 bg-black/50 border border-white/15 rounded px-2 py-0.5">
-                          <Clock className="w-3 h-3 text-sky-400" />
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={editHrsStr}
-                            onChange={(e) => setEditHrsStr(sanitizeDigits(e.target.value, 2))}
-                            className="w-7 bg-transparent text-center text-white font-bold outline-none"
-                            title="Target Hours"
-                          />
-                          <span className="text-white/50">h</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={editMinsStr}
-                            onChange={(e) => setEditMinsStr(sanitizeDigits(e.target.value, 3))}
-                            className="w-8 bg-transparent text-center text-white font-bold outline-none"
-                            title="Target Minutes"
-                          />
-                          <span className="text-white/50">m</span>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-white break-words whitespace-pre-wrap leading-snug">{t.title}</div>
-                        <div className="text-[10px] text-sky-200/60 flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{formatCadenceLabel(t)}</span>
-                          <span>• {formatDurationHrsMin(t.durationMins || 25)}</span>
-                          {t.nextDueDate && <span>• Next: {t.nextDueDate}</span>}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateGrindTarget(t.id, { paused: !t.paused })}
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/70 hover:text-white cursor-pointer"
-                          title={t.paused ? 'Resume' : 'Pause'}
-                        >
-                          {t.paused ? <PlayCircle className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(t)}
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 text-white/70 hover:text-sky-300 cursor-pointer"
-                          title="Edit"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteGrindTarget(t.id)}
-                          className="p-1.5 rounded-lg bg-white/5 hover:bg-red-500/20 text-white/70 hover:text-red-400 cursor-pointer"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
+        <div className="flex items-center justify-end pt-2.5 border-t border-white/10 shrink-0">
+          <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
+            Done
+          </button>
         </div>
-      </ScrollableWithArrows>
-    </div>
+      </div>
+    </div>,
+    document.body
   );
 }

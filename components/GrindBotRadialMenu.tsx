@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
 import { Play, Sparkles, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X } from 'lucide-react';
 
 export interface RadialMenuItem {
@@ -130,16 +130,27 @@ export default function GrindBotRadialMenu({
         ]),
   ];
 
-  const radius = isMobile ? 68 : 76;
+  const backdropPointerDownRef = useRef(false);
+  const radius = isMobile ? 66 : 76;
   const wheelDia = radius * 2 + 64;
 
   return (
     <div
-      className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[2px] animate-in fade-in duration-150"
-      onClick={onClose}
+      className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none"
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (!backdropPointerDownRef.current) return;
+        backdropPointerDownRef.current = false;
+        if (e.target === e.currentTarget) onClose();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
-        onClose();
+        if (backdropPointerDownRef.current) {
+          backdropPointerDownRef.current = false;
+          onClose();
+        }
       }}
     >
       <div

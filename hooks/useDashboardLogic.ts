@@ -10,6 +10,10 @@ export async function cycleNextWallpaper(isMobile: boolean) {
   const setIndex = isMobile ? state.setActiveMobileCustomIndex : state.setActiveDesktopCustomIndex;
 
   if (!list || list.length === 0) {
+    if (isMobile) {
+      setIndex(null);
+      return;
+    }
     state.cycleBackground();
     return;
   }

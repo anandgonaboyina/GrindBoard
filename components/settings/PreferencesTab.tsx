@@ -2,8 +2,10 @@
 
 import React, { useState, useMemo } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { AVAILABLE_GRINDBOT_CHARACTERS } from '@/lib/grindBotCharacters';
-import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon } from 'lucide-react';
+import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
+import { CompanionPickerModal } from '@/components/GrindBotSystemViews';
+import GrindBotAvatar from '@/components/GrindBotAvatar';
+import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette } from 'lucide-react';
 
 interface PreferencesTabProps {
   setInfoModalKey: (key: string) => void;
@@ -12,6 +14,7 @@ interface PreferencesTabProps {
 
 export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpaperTutorialOpen }: PreferencesTabProps) {
   const [showThemeNotice, setShowThemeNotice] = useState(false);
+  const [isCompanionPickerOpen, setIsCompanionPickerOpen] = useState(false);
 
   const {
     setTheme,
@@ -27,10 +30,12 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     currentBgSrc, resetAllOffsets,
     lockedWidgets, toggleWidgetLock,
     showQuote, showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
-    showGrindBot, setShowGrindBot, grindBotSkin, setGrindBotSkin,
+    showGrindBot, setShowGrindBot, grindBotSkin,
     grindBotLocked, setGrindBotLocked, grindBotDesktopPos, setGrindBotDesktopPos,
+    grindBotDesktopSize, setGrindBotDesktopSize, grindBotMobileSize, setGrindBotMobileSize,
     startTour, toggleSettings
   } = useDashboardStore();
+  const activeCompanionMeta = getCompanionMeta(grindBotSkin);
 
   // Optimized: Memoize the massive array of widget toggles so it doesn't rebuild on every render
   const widgetToggles = useMemo(() => [
@@ -113,27 +118,82 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
             </button>
           </div>
           {showGrindBot && (
-            <div className="flex flex-col gap-1.5 pt-2 border-t border-white/10">
-              <span className="text-[10px] text-white/60 font-semibold">
-                Companion Form ({AVAILABLE_GRINDBOT_CHARACTERS.length} Studio Sprites):
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                {AVAILABLE_GRINDBOT_CHARACTERS.map((skin) => (
-                  <button
-                    key={skin.id}
-                    type="button"
-                    onClick={() => setGrindBotSkin(skin.id)}
-                    style={grindBotSkin === skin.id ? { borderColor: skin.accentHex } : undefined}
-                    className={`flex items-center gap-1 px-2 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
-                      grindBotSkin === skin.id
-                        ? 'bg-sky-500/25 text-sky-100'
-                        : 'bg-black/30 border-white/10 text-white/60 hover:text-white'
-                    }`}
-                  >
-                    <img src={skin.image} alt="" className="w-3.5 h-3.5 object-contain shrink-0" />
-                    <span>{skin.name}</span>
-                  </button>
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GrindBotAvatar skin={activeCompanionMeta.id} mood="focused" size={40} showEmote={false} />
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] text-white/90 font-bold truncate">
+                    {activeCompanionMeta.name}
+                  </span>
+                  <span className="text-[9.5px] text-sky-300/80 truncate">
+                    {activeCompanionMeta.series} · {AVAILABLE_GRINDBOT_CHARACTERS.length} Studio Sprites
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCompanionPickerOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-sky-100 text-[10.5px] font-bold flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+              >
+                <Palette className="w-3.5 h-3.5 text-sky-300" />
+                <span>Choose Companion</span>
+              </button>
+            </div>
+          )}
+          {showGrindBot && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-white/10">
+              <div className="bg-black/30 border border-white/10 rounded-lg p-2 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-white/75 font-bold">Desktop Companion Size</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-black text-sky-300">{grindBotDesktopSize || 96}px</span>
+                    {(grindBotDesktopSize || 96) !== 96 && (
+                      <button
+                        type="button"
+                        onClick={() => setGrindBotDesktopSize(96)}
+                        className="text-[8.5px] px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/75 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={56}
+                  max={150}
+                  step={2}
+                  value={grindBotDesktopSize || 96}
+                  onChange={(e) => setGrindBotDesktopSize(Number(e.target.value))}
+                  className="w-full accent-sky-400 cursor-pointer h-1.5"
+                />
+              </div>
+
+              <div className="bg-black/30 border border-white/10 rounded-lg p-2 flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-white/75 font-bold">Mobile Companion Size</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-black text-emerald-300">{grindBotMobileSize || 76}px</span>
+                    {(grindBotMobileSize || 76) !== 76 && (
+                      <button
+                        type="button"
+                        onClick={() => setGrindBotMobileSize(76)}
+                        className="text-[8.5px] px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/75 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={48}
+                  max={120}
+                  step={2}
+                  value={grindBotMobileSize || 76}
+                  onChange={(e) => setGrindBotMobileSize(Number(e.target.value))}
+                  className="w-full accent-emerald-400 cursor-pointer h-1.5"
+                />
               </div>
             </div>
           )}
@@ -485,6 +545,11 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
           </button>
         </div>
       </div>
+
+      <CompanionPickerModal
+        isOpen={isCompanionPickerOpen}
+        onClose={() => setIsCompanionPickerOpen(false)}
+      />
     </div>
   );
 });

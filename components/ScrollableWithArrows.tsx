@@ -236,7 +236,7 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
   };
 
   return (
-    <div className="relative flex-1 overflow-hidden flex flex-col group/scrollable h-full">
+    <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col group/scrollable h-full">
 
       <div
         ref={scrollRef}
@@ -258,7 +258,7 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
           e.currentTarget.scrollTop += e.deltaY;
           checkScroll();
         }}
-        className={`flex-1 overflow-y-auto hidden-scrollbar ${dragScrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${className}`}
+        className={`flex-1 min-h-0 overflow-y-auto hidden-scrollbar ${dragScrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${className}`}
       >
         {children}
       </div>

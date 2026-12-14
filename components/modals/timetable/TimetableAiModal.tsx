@@ -122,41 +122,49 @@ export default function TimetableAiModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9998] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[9998] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl border shadow-2xl p-4 sm:p-5 flex flex-col gap-4 ${
+        className={`relative w-full max-w-[96vw] sm:max-w-2xl max-h-[88dvh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
           isDark
             ? 'bg-[#0a0d16]/95 border-violet-400/35 text-white'
             : 'bg-white/95 border-slate-300 text-slate-900'
         }`}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/10">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-xl bg-violet-500/20 border border-violet-400/30 text-violet-400">
+        {/* Pinned Top Header — Close X always fixed at top-right */}
+        <div
+          className={`flex flex-nowrap items-start justify-between gap-3 px-4 py-3 sm:px-5 sm:py-4 border-b shrink-0 ${
+            isDark ? 'border-white/10 bg-[#0d111d]/95' : 'border-slate-200 bg-slate-50/90'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="p-1.5 rounded-xl bg-violet-500/20 border border-violet-400/30 text-violet-400 shrink-0 mt-0.5">
               <Sparkles className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="text-sm sm:text-base font-black tracking-tight">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm sm:text-base font-black tracking-tight leading-snug">
                 AI Timetable Rules, Import &amp; Quick Fill
               </h3>
-              <p className={`text-[10px] sm:text-xs ${isDark ? 'text-white/55' : 'text-slate-500'}`}>
-                Auto-aligns dynamic duration slots cleanly — supports Weekdays only, Weekends only, or Both.
+              <p className={`text-[10.5px] sm:text-xs leading-snug mt-0.5 ${isDark ? 'text-white/55' : 'text-slate-500'}`}>
+                Auto-aligns dynamic duration slots — supports Weekdays only, Weekends only, or Both.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-current/10 transition-colors cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl bg-current/5 hover:bg-current/15 transition-colors cursor-pointer shrink-0"
             aria-label="Close"
+            title="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3.5 sm:p-5 flex flex-col gap-3.5">
 
         {/* Scope Selector + Copy AI Rules / Current JSON */}
         <div
@@ -314,12 +322,13 @@ export default function TimetableAiModal({
               type="button"
               onClick={handleApplyJsonImport}
               disabled={!jsonInput.trim() || Boolean(jsonPreview && !jsonPreview.success)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow transition-all cursor-pointer"
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow transition-all cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Import Timetable JSON</span>
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>,

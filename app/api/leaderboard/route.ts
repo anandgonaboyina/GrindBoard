@@ -229,7 +229,7 @@ export async function GET(request: Request) {
         bedTime: userBedTime,
         yesterdayBedTime: yesterdayBedTime,
         profilePicture: u.profilePicture || null,
-        grindBotSkin: userSkins[uIdStr] || 'naruto',
+        grindBotSkin: userSkins[uIdStr] || 'orb',
         streak: currentStreak,
         maxStreak: maxStreak
       };

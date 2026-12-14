@@ -15,7 +15,6 @@ export default function VideoBackground() {
   const customMobileWallpapers = useDashboardStore((state) => state.customMobileWallpapers);
   const activeMobileCustomIndex = useDashboardStore((state) => state.activeMobileCustomIndex);
   const wallpaper = useDashboardStore((state) => state.wallpaper);
-  const bgIndex = useDashboardStore((state) => state.bgIndex);
 
   const isMobile = useIsMobile(769);
   const [hasMounted, setHasMounted] = useState(false);
@@ -24,9 +23,10 @@ export default function VideoBackground() {
     setHasMounted(true);
   }, []);
 
-  // Determine standard active source cleanly after breakpoint hydration
+  // Determine standard active source cleanly after breakpoint hydration.
+  // Mobile strictly uses custom mobile wallpapers or the dedicated mobile default, never PC wallpapers.
   let bgSrc = isMobile
-    ? (bgIndex > 0 && wallpaper ? wallpaper : '/wallpapers/defaultWallpaper2.jpeg')
+    ? '/wallpapers/defaultWallpaper2.jpeg'
     : (wallpaper || '/wallpapers/naruto.webp');
 
   if (isMobile && activeMobileCustomIndex !== null && customMobileWallpapers[activeMobileCustomIndex]) {

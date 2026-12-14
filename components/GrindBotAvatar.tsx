@@ -178,6 +178,55 @@ function renderAuraParticles(aura: CompanionAuraEffect, accentHex: string, px: n
     );
   }
 
+  if (aura === 'butterfly') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 top-1 text-[12px] animate-[gb-flutter_3s_ease-in-out_infinite]">🦋</span>
+        <span className="absolute -right-1 bottom-4 text-[10px] text-purple-300 animate-[gb-twinkle_1.7s_ease-in-out_infinite]">✦</span>
+      </div>
+    );
+  }
+
+  if (aura === 'demon') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 top-2 text-[11px] text-pink-400 animate-[gb-twinkle_1.4s_ease-in-out_infinite]">🌸</span>
+        <span className="absolute -right-1 bottom-3 text-[11px] text-rose-400 animate-[gb-rise_2.2s_ease-out_infinite]">✦</span>
+      </div>
+    );
+  }
+
+  if (aura === 'burst') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1.5 bottom-3 text-[13px] text-blue-400 animate-spin" style={{ animationDuration: '2s' }}>🌀</span>
+        <span className="absolute -right-0.5 top-2 text-[11px] text-sky-300 animate-[gb-twinkle_1.4s_ease-in-out_infinite]">✦</span>
+      </div>
+    );
+  }
+
+  if (aura === 'sage' || aura === 'beast' || aura === 'chains') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 bottom-3 text-[11px] animate-[gb-rise_1.9s_ease-out_infinite]" style={{ color: accentHex }}>
+          🔥
+        </span>
+        <span className="absolute -right-1 top-2 text-[11px] animate-[gb-spark_1.2s_ease-in-out_infinite]" style={{ color: accentHex }}>
+          ✦
+        </span>
+      </div>
+    );
+  }
+
+  if (aura === 'system') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-20">
+        <span className="absolute -left-1 top-2 text-[11px] text-cyan-300 animate-[gb-twinkle_1.8s_ease-in-out_infinite]">◆</span>
+        <span className="absolute -right-1 bottom-4 text-[10px] text-sky-300 animate-[gb-twinkle_2.1s_ease-in-out_infinite_0.5s]">✦</span>
+      </div>
+    );
+  }
+
   return (
     <div className="absolute inset-0 pointer-events-none z-20">
       <span

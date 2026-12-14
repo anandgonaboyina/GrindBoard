@@ -61,7 +61,7 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
 const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked',
+  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
@@ -215,7 +215,7 @@ export const useDashboardStore = create<DashboardState>()(
       setIsGrindBotOpen: (open) => set({ isGrindBotOpen: open }),
       toggleGrindBotOpen: () => set((state) => ({ isGrindBotOpen: !state.isGrindBotOpen })),
 
-      grindBotSkin: 'naruto',
+      grindBotSkin: 'orb',
       setGrindBotSkin: (skin) => set(() => { queueSetting('grindBotSkin', skin); return { grindBotSkin: skin }; }),
       grindBotAutoOpen: 'always',
       setGrindBotAutoOpen: (mode) => set(() => { queueSetting('grindBotAutoOpen', mode); return { grindBotAutoOpen: mode }; }),
@@ -229,6 +229,18 @@ export const useDashboardStore = create<DashboardState>()(
       setGrindBotDesktopPos: (pos) => set(() => { queueSetting('grindBotDesktopPos', pos); return { grindBotDesktopPos: pos }; }),
       grindBotLocked: true,
       setGrindBotLocked: (locked) => set(() => { queueSetting('grindBotLocked', locked); return { grindBotLocked: locked }; }),
+      grindBotDesktopSize: 96,
+      setGrindBotDesktopSize: (size) => set(() => {
+        const safe = Math.max(56, Math.min(150, Math.round(Number(size) || 96)));
+        queueSetting('grindBotDesktopSize', safe);
+        return { grindBotDesktopSize: safe };
+      }),
+      grindBotMobileSize: 76,
+      setGrindBotMobileSize: (size) => set(() => {
+        const safe = Math.max(48, Math.min(120, Math.round(Number(size) || 76)));
+        queueSetting('grindBotMobileSize', safe);
+        return { grindBotMobileSize: safe };
+      }),
 
       grindTargets: [],
       setGrindTargets: (targets) => set(() => { queueSetting('grindTargets', targets); return { grindTargets: targets }; }),

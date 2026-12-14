@@ -118,6 +118,10 @@ export interface DashboardState {
   setGrindBotDesktopPos: (pos: { x: number; y: number } | null) => void;
   grindBotLocked: boolean;
   setGrindBotLocked: (locked: boolean) => void;
+  grindBotDesktopSize: number;
+  setGrindBotDesktopSize: (size: number) => void;
+  grindBotMobileSize: number;
+  setGrindBotMobileSize: (size: number) => void;
 
   grindTargets: GrindTarget[];
   setGrindTargets: (targets: GrindTarget[]) => void;

@@ -42,6 +42,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFiredRef = useRef(false);
   const wasDraggedRef = useRef(false);
+  const backdropPointerDownRef = useRef(false);
 
   const isClockLocked = lockedWidgets.includes('clock');
   const hideConfig = isMobile ? mobileHideConfig : baseHideConfig;
@@ -196,6 +197,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
           touchAction: 'none',
           userSelect: 'none',
           WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -237,11 +239,21 @@ export default function DraggableClock({ children }: { children: React.ReactNode
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9998] bg-black/25 backdrop-blur-[1px]"
-            onClick={() => setMenuCoords(null)}
+            className="fixed inset-0 z-[9998] bg-black/25 backdrop-blur-[1px] touch-none"
+            onPointerDown={(e) => {
+              backdropPointerDownRef.current = e.target === e.currentTarget;
+            }}
+            onClick={(e) => {
+              if (!backdropPointerDownRef.current) return;
+              backdropPointerDownRef.current = false;
+              if (e.target === e.currentTarget) setMenuCoords(null);
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
-              setMenuCoords(null);
+              if (backdropPointerDownRef.current) {
+                backdropPointerDownRef.current = false;
+                setMenuCoords(null);
+              }
             }}
           >
             <div
