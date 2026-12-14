@@ -2,7 +2,8 @@
 import { useDashboardStore } from "@/store/dashboardStore";
 import { useTimetableStore, pushTimetableToDB } from "@/store/timetableStore";
 import TimetableStatsModal from '@/components/modals/timetable/TimetableStatsModal';
-import { CalendarDays, Edit2, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Check, Settings, Plus, Trash, Clock, ArrowUp, ArrowDown, X, Sun, Moon, Copy, ClipboardPaste, Download, Upload, BarChart2, ArrowRightLeft } from "lucide-react";
+import TimetableAiModal from '@/components/modals/timetable/TimetableAiModal';
+import { CalendarDays, Edit2, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Check, Settings, Plus, Trash, Clock, ArrowUp, ArrowDown, X, Sun, Moon, Copy, ClipboardPaste, Download, Upload, BarChart2, ArrowRightLeft, Sparkles } from "lucide-react";
 import { useEffect, useState, useRef, useMemo,  } from "react";
 import {createPortal} from 'react-dom';
 import ConfirmationModal from './ConfirmationModal';
@@ -125,9 +126,8 @@ export default function Timetable() {
   const [showSettings, setShowSettings] = useState(false);
   const [showSwapDaysModal, setShowSwapDaysModal] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
+  const [showAiModal, setShowAiModal] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
-  const timetableRef = useRef<HTMLDivElement>(null);
   const [globalEditingIndex, setGlobalEditingIndex] = useState<number | null>(null);
   const [copiedDay, setCopiedDay] = useState<string | null>(null);
   const [isCopyMode, setIsCopyMode] = useState(false);
@@ -136,49 +136,6 @@ export default function Timetable() {
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
-  };
-
-  const handleExportImage = async () => {
-    if (!timetableRef.current) return;
-    try {
-      setIsExporting(true);
-
-      
-      await new Promise(r => setTimeout(r, 100));
-
-      const { toPng } = await import('html-to-image');
-      const dataUrl = await toPng(timetableRef.current, {
-        backgroundColor: isDark ? '#0a0a0c' : '#f8fafc',
-        pixelRatio: 2,
-        style: {
-           borderRadius: '0px'
-        }
-      });
-
-      // Send to server to bypass Lively download restrictions
-      const response = await fetch('/api/download-echo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          data: dataUrl,
-          name: `timetable-${viewMode}.png`,
-          type: 'Image'
-        })
-      });
-
-      if (!response.ok) throw new Error('Failed to prepare download');
-      const result = await response.json();
-
-      // Open the custom download page
-      window.open(`/download.html?apiId=${result.id}&name=timetable-${viewMode}.png&type=Timetable`, '_blank');
-      
-      showToast("Timetable exported!");
-    } catch (error) {
-      console.warn("Export failed:", error);
-      showToast("Failed to export image");
-    } finally {
-      setIsExporting(false);
-    }
   };
 
   const [confirmModal, setConfirmModal] = useState<{
@@ -666,7 +623,7 @@ useEffect(() => {
 
 
   return (
-    <div ref={timetableRef} suppressHydrationWarning className={` transition-colors duration-500 rounded-[20px] md:rounded-[24px] p-1.5 md:p-2.5 w-full max-w-[100vw] md:w-fit overflow-hidden md:overflow-visible relative mx-auto
+    <div suppressHydrationWarning className={` transition-colors duration-500 rounded-[20px] md:rounded-[24px] p-1.5 md:p-2.5 w-full max-w-[100vw] md:w-fit overflow-hidden md:overflow-visible relative mx-auto
         ${isDark ? 'bg-gradient-to-br from-[#12121a] to-[#0a0a0c] border border-white/10 shadow-[0_8px_30px_rgb(0,0,0,0.4)] text-white/90'
         : 'bg-gradient-to-br from-slate-50 to-slate-100 border border-black/10 shadow-[0_8px_30px_rgb(0,0,0,0.1)] text-slate-800'}`}>
 
@@ -803,13 +760,13 @@ useEffect(() => {
                   </button>
                 </Tooltip>
 
-                <Tooltip text="Export Image" position="top">
+                <Tooltip text="AI Rules, Import & Quick Fill" position="top">
                   <button
-                    onClick={handleExportImage}
-                    disabled={isExporting}
-                    className={`p-1.5 md:p-2 active:scale-95 rounded-lg transition-all shrink-0 border ${isExporting ? 'opacity-50 cursor-not-allowed' : ''} ${isDark ? 'border-transparent hover:bg-white/10 text-white/50 hover:text-white' : 'border-transparent hover:bg-white text-slate-500 hover:text-slate-800 hover:shadow-sm hover:border-slate-200'}`}
+                    onClick={() => setShowAiModal(true)}
+                    className={`p-1.5 md:p-2 active:scale-95 rounded-lg transition-all shrink-0 border flex items-center gap-1 ${isDark ? 'border-violet-400/25 bg-violet-500/10 hover:bg-violet-500/25 text-violet-300 hover:text-white' : 'border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-700'}`}
                   >
-                    <Download size={14} className={`md:w-4 md:h-4 ${isExporting ? "animate-bounce" : ""}`} />
+                    <Sparkles size={14} className="md:w-4 md:h-4" />
+                    <span className="hidden sm:inline text-[10px] font-bold">AI Sync</span>
                   </button>
                 </Tooltip>
 
@@ -1290,6 +1247,14 @@ useEffect(() => {
         confirmText={confirmModal.confirmText}
         cancelText={confirmModal.cancelText}
         hideCancel={confirmModal.hideCancel}
+      />
+
+      <TimetableAiModal
+        isOpen={showAiModal}
+        initialViewMode={viewMode}
+        isDark={isDark}
+        onClose={() => setShowAiModal(false)}
+        onSuccessToast={showToast}
       />
     </div>
   );
