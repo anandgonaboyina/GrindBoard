@@ -54,6 +54,7 @@ const processTimerChunks = (currentRemainingSecs: number, forceFinalize: boolean
          taskStoreState.updateTaskDuration(storeState.activeTaskId, diffMins);
       }
       storeState.incrementGroupTaskTimeSpent(storeState.activeTaskId, diffMins);
+      storeState.logGrindTargetFocus(storeState.activeTaskId, getLocalDateString(), diffMins);
     }
     
     forcePushTimerState();

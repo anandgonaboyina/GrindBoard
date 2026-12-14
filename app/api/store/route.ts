@@ -47,10 +47,9 @@ const SETTING_ARRAY_KEYS = [
   'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets',
   'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'manifestationDesktopPhotos', 'manifestationMobilePhotos',
-  'activeManifestationDesktopIndex', 'activeManifestationMobileIndex',
-  'manifestationCustomQuotes', 'customQuotes', 'customAlarmSounds',
-  'showManifestationBoard', 'hasSeenOnboarding',
+  'customQuotes', 'customAlarmSounds',
+  'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+  'hasSeenOnboarding',
   'hideConfig', 'mobileHideConfig', 'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey',
   'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
@@ -336,7 +335,8 @@ export async function POST(request: Request) {
           'showTimer', 'showStopwatch', 'showCountdowns', 'showDeadlines', 'showNotes',
           'showPlans', 'showStats', 'showLeaderboard', 'showTimetable', 'showNews',
           'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
-          'manifestationDesktopPhotos', 'manifestationMobilePhotos', 'manifestationCustomQuotes',
+          'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+          'isSlideshowEnabled', 'slideshowIntervalMins',
           'customQuotes', 'customAlarmSounds', 'lockedWidgets', 'rightWidgetsOffset',
           'enableRightToolbarPeek', 'autoOpenCountdowns', 'selectedLocalWallpaperName',
         ],
@@ -374,7 +374,6 @@ export async function POST(request: Request) {
     // CRITICAL: Strip any base64 strings from local IndexedDB media arrays.
     const LOCAL_MEDIA_ARRAY_KEYS = [
       'customDesktopWallpapers', 'customMobileWallpapers',
-      'manifestationDesktopPhotos', 'manifestationMobilePhotos',
     ];
     if (state) {
       LOCAL_MEDIA_ARRAY_KEYS.forEach(key => {

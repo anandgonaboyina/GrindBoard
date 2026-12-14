@@ -59,9 +59,28 @@ export async function POST(request: Request) {
     });
 
     // Mark newly registered account explicitly in Settings so tour shows only for brand-new users
+    // and seed 1 universal starter quest once (never recreated if user deletes/edits it)
+    const starterQuest = {
+      id: `starter-${result.insertedId.toString()}`,
+      title: "Review today's plan & finish 1 deep focus sprint",
+      cadence: 'daily',
+      category: 'Study',
+      priority: 'normal',
+      durationMins: 25,
+      completedDates: [],
+      paused: false,
+      createdAt: Date.now(),
+    };
+
     await db.collection('Settings').updateOne(
       { userId: result.insertedId.toString() },
-      { $setOnInsert: { hasSeenOnboarding: false, lastModified: Date.now() } },
+      {
+        $setOnInsert: {
+          hasSeenOnboarding: false,
+          grindTargets: [starterQuest],
+          lastModified: Date.now(),
+        },
+      },
       { upsert: true }
     );
 

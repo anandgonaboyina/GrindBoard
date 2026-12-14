@@ -89,7 +89,7 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
       // PEEK MODE (Focus)
       if (checkShortcut(e, fKey)) {
         e.preventDefault();
-        state.setIsManifestationOpen(false);
+        state.setIsGrindBotOpen(false);
         // MUTUALLY EXCLUSIVE RULE: If turning ON Peek while Panic is ON -> Turn OFF Panic first
         if (!state.isHidden && state.isPanicHidden) {
           state.togglePanicHide();
@@ -100,7 +100,7 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
       // PANIC MODE
       if (checkShortcut(e, pKey)) {
         e.preventDefault();
-        state.setIsManifestationOpen(false);
+        state.setIsGrindBotOpen(false);
         // MUTUALLY EXCLUSIVE RULE: If turning ON Panic while Peek is ON -> Turn OFF Peek first
         if (!state.isPanicHidden && state.isHidden) {
           state.toggleHide();

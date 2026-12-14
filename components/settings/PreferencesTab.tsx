@@ -26,7 +26,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     currentBgSrc, resetAllOffsets,
     lockedWidgets, toggleWidgetLock,
     showQuote, showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
-    showManifestationBoard, setShowManifestationBoard,
+    showGrindBot, setShowGrindBot, grindBotSkin, setGrindBotSkin,
     startTour, toggleSettings
   } = useDashboardStore();
 
@@ -89,25 +89,52 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
           </button>
         </div>
 
-        {/* Manifestation Button Toggle */}
-        <div className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-amber-900/20 to-orange-900/10 border border-amber-500/20 gap-3 shadow-sm">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0">
-              <Sparkles className="w-4 h-4" />
+        {/* GrindBot Companion Toggle & Skin Switcher */}
+        <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-gradient-to-r from-sky-900/25 to-indigo-900/15 border border-sky-400/25 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/25 shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="flex flex-col min-w-0">
+                <h4 className="text-[11px] md:text-xs font-bold text-sky-200 break-words">GrindBot Quest Companion</h4>
+                <p className="text-[9px] md:text-[10px] text-white/55 leading-snug mt-0.5 break-words">
+                  Animated companion with Solo Leveling quest system, live today&apos;s rank, and daily/weekday/spaced targets.
+                </p>
+              </div>
             </div>
-            <div className="flex flex-col min-w-0">
-              <h4 className="text-[11px] md:text-xs font-bold text-amber-200 break-words">Manifestation Button</h4>
-              <p className="text-[9px] md:text-[10px] text-white/50 leading-snug mt-0.5 break-words">
-                Toggle visibility of the Vision Board launcher on your dashboard.
-              </p>
-            </div>
+            <button
+              onClick={() => setShowGrindBot(!showGrindBot)}
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${showGrindBot ? 'bg-sky-500' : 'bg-white/20'}`}
+            >
+              <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${showGrindBot ? 'translate-x-4.5' : 'translate-x-1'}`} />
+            </button>
           </div>
-          <button
-            onClick={() => setShowManifestationBoard(!showManifestationBoard)}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${showManifestationBoard ? 'bg-amber-500' : 'bg-white/20'}`}
-          >
-            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${showManifestationBoard ? 'translate-x-4.5' : 'translate-x-1'}`} />
-          </button>
+          {showGrindBot && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <span className="text-[10px] text-white/60 font-semibold">Companion Form:</span>
+              <div className="flex items-center gap-1.5">
+                {([
+                  { id: 'orb', label: 'Spirit Orb' },
+                  { id: 'fox', label: 'Holo-Fox' },
+                  { id: 'ember', label: 'Ember' },
+                ] as const).map((skin) => (
+                  <button
+                    key={skin.id}
+                    type="button"
+                    onClick={() => setGrindBotSkin(skin.id)}
+                    className={`px-2 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
+                      grindBotSkin === skin.id
+                        ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                        : 'bg-black/30 border-white/10 text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {skin.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

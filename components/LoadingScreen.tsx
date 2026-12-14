@@ -149,9 +149,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   const [isExtraDataFetched, setIsExtraDataFetched] = useState(false);
   const [hasFinishedRendering, setHasFinishedRendering] = useState(false);
 
-  // Play the 8s/5s split showcase on every open, refresh, and reload
+  // Play showcase animations naturally while loading, without forcing an artificial wait once fetch finishes
   const shouldPlayShowcase = true;
-  const [minShowcaseElapsed, setMinShowcaseElapsed] = useState<boolean>(false);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
 
   // NEW: State to detect if we have an empty local cache and must wait for the cloud
@@ -176,12 +175,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     isExtraDataFetchedRef.current = isExtraDataFetched;
   }, [isExtraDataFetched]);
 
-  // Showcase clock: runs 5s Stage 1 + 5s Stage 2 (looping every 10s until load finishes)
+  // Showcase clock: animates while data is loading (no forced delay after fetch completes)
   useEffect(() => {
-    if (!shouldPlayShowcase) {
-      setMinShowcaseElapsed(true);
-      return;
-    }
     try {
       sessionStorage.setItem(SHOWCASE_SESSION_KEY, '1');
     } catch {
@@ -190,23 +185,13 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
     const start = performance.now();
     const tick = setInterval(() => {
-      const diff = performance.now() - start;
-      setElapsedMs(diff);
-      if (diff >= STAGE1_DURATION_MS) {
-        setMinShowcaseElapsed(true);
-      }
+      setElapsedMs(performance.now() - start);
     }, 60);
-
-    const minTimer = setTimeout(() => {
-      setElapsedMs(STAGE1_DURATION_MS);
-      setMinShowcaseElapsed(true);
-    }, STAGE1_DURATION_MS);
 
     return () => {
       clearInterval(tick);
-      clearTimeout(minTimer);
     };
-  }, [shouldPlayShowcase]);
+  }, []);
 
   // Main Orchestration & Real-time Fetching
   useEffect(() => {
@@ -262,8 +247,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     
     fetchExtraData();
 
-    // Fallback: If sync/hydration stalls after 14s (or 5s when skipping showcase), execute automated local recovery
-    const safetyMs = shouldPlayShowcase ? 14000 : 5000;
+    // Fallback: If sync/hydration stalls after 5s, execute automated local recovery
+    const safetyMs = 5000;
     const timerSafety = setTimeout(() => {
       if (!checkAllStoresHydrated() || isAwaitingCloudInjection) {
         console.warn("Hydration safety trigger activated: bypassing cloud hang.");
@@ -277,7 +262,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     return () => {
       clearTimeout(timerSafety);
     };
-  }, [shouldPlayShowcase]);
+  }, []);
 
   // Listen for the moment the cloud data gets injected into the local state
   useEffect(() => {
@@ -289,13 +274,13 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     }
   }, [_hasHydratedDashboard, history, isAwaitingCloudInjection]);
 
-  // Completion sequence & smooth real-time progress steps
+  // Completion sequence: open immediately as soon as fetch & hydration finish
   useEffect(() => {
     const dataReady = _hasHydrated && isExtraDataFetched && !isAwaitingCloudInjection;
-    if (dataReady && minShowcaseElapsed) {
+    if (dataReady) {
       setLoadingState({ progress: 100, statusText: 'Workspace Ready!' });
 
-      const settlementDelay = shouldPlayShowcase ? 180 : (initialHydratedRef.current ? 50 : 150);
+      const settlementDelay = initialHydratedRef.current ? 50 : 120;
 
       const timerFade = setTimeout(() => {
         setIsFadingOut(true);
@@ -304,22 +289,20 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       const timerUnmount = setTimeout(() => {
         setHasFinishedRendering(true);
         if (onFinished) onFinished();
-      }, settlementDelay + 300);
+      }, settlementDelay + 280);
 
       return () => {
         clearTimeout(timerFade);
         clearTimeout(timerUnmount);
       };
-    } else if (dataReady && !minShowcaseElapsed) {
-      setLoadingState({ progress: 92, statusText: 'Finalizing Workspace Showcase...' });
     } else if (_hasHydrated && (!isExtraDataFetched || isAwaitingCloudInjection)) {
       setLoadingState({ progress: 75, statusText: 'Synchronizing Cloud Data...' });
     } else if (!_hasHydrated && isExtraDataFetched) {
       setLoadingState({ progress: 75, statusText: 'Decrypting Workspace & Timetable...' });
     }
-  }, [_hasHydrated, isExtraDataFetched, isAwaitingCloudInjection, minShowcaseElapsed, shouldPlayShowcase, onFinished]);
+  }, [_hasHydrated, isExtraDataFetched, isAwaitingCloudInjection, onFinished]);
 
-  // handler to bypass stalled connections or skip showcase instantly
+  // handler to bypass stalled connections instantly
   const handleLoadOffline = () => {
     try {
       sessionStorage.setItem(SHOWCASE_SESSION_KEY, '1');
@@ -328,7 +311,6 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     }
     setAbortInstantLoad(true);
     setBypassCloudSync(true);
-    setMinShowcaseElapsed(true);
     setLoadingState({ progress: 100, statusText: 'Loading Offline Instantly...' });
     setIsExtraDataFetched(true);
     setIsAwaitingCloudInjection(false);
@@ -350,11 +332,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     ? SHOWCASE_SLIDES.filter((s) => s.stage === currentStage)
     : [];
 
-  // Smooth eased visual bar during the 8s showcase so progress glides fluidly like a promo reel
-  const showcaseEasedProgress = shouldPlayShowcase && rawProgress < 100
-    ? Math.min(94, Math.max(10, Math.round(10 + 84 * Math.min(1, elapsedMs / STAGE1_DURATION_MS))))
-    : rawProgress;
-  const progress = Math.max(rawProgress === 100 ? 100 : Math.min(rawProgress, showcaseEasedProgress), showcaseEasedProgress);
+  const progress = rawProgress;
   
   return (
     <div

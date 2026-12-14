@@ -5,6 +5,7 @@ import { useDashboardStore } from "@/store/dashboardStore";
 import { Edit2, Check, ChevronLeft, ChevronRight, Plus, Trash2, Hourglass, Calendar } from "lucide-react";
 import { createPortal } from "react-dom";
 import CustomDatePicker from "@/components/CustomDatePicker";
+import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs } from "@/lib/grindBotEngine";
 
 export default function Countdown({
   id,
@@ -19,7 +20,7 @@ export default function Countdown({
   id?: string;
   onPrev?: () => void;
   onNext?: () => void;
-  onAddNew?: () => void;
+  onAddNew?: (newId?: string) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
   currentIndex?: number;
@@ -29,6 +30,7 @@ export default function Countdown({
   const examCountdown = countdowns.find(c => c.id === id) || { title: '', endDate: null };
 
   const [timeLeft, setTimeLeft] = useState({ days: 0, hours: 0, mins: 0 });
+  const [autoDeleteLeftSecs, setAutoDeleteLeftSecs] = useState<number>(300);
   const [status, setStatus] = useState<'calculating' | 'active' | 'reached' | 'expired'>('calculating');
   const [isEditing, setIsEditing] = useState(() => !examCountdown.title && !examCountdown.endDate);
   
@@ -61,39 +63,32 @@ export default function Countdown({
     }
   }, [isEditing, examCountdown.title, examCountdown.endDate, id]);
 
-  // Unified calculation & auto-delete logic
+  // Unified calculation & silent 5-minute auto-delete logic after target reached
   useEffect(() => {
     if (!examCountdown.endDate) return;
 
     const calculateTimeLeft = () => {
-      const now = new Date().getTime();
-      let targetTime = 0;
-      
-      if (examCountdown.endDate && examCountdown.endDate.includes('T')) {
-        targetTime = new Date(examCountdown.endDate).getTime();
-      } else if (examCountdown.endDate) {
-        // Fallback for dates without time
-        targetTime = new Date(`${examCountdown.endDate}T23:59:59`).getTime();
+      const now = Date.now();
+      const targetTime = parseCountdownTargetMs(examCountdown.endDate);
+
+      if (targetTime === Infinity || isNaN(targetTime)) {
+        setStatus('expired');
+        return false;
       }
 
       const distance = targetTime - now;
 
-      // Safe-guard against NaN Date generation
-      if (isNaN(distance)) {
+      // Silent auto-delete 5 minutes after target is reached
+      if (distance <= -COUNTDOWN_AUTO_DELETE_MS) {
         setStatus('expired');
         return false;
       }
 
-      // Auto-Delete if older than 1 day (86400000 ms)
-      if (distance < -86400000) {
-        setStatus('expired');
-        return false;
-      }
-      
-      // Reached Target (Today/Time hit)
       if (distance <= 0) {
+        const secsLeft = Math.max(0, Math.ceil((COUNTDOWN_AUTO_DELETE_MS + distance) / 1000));
+        setAutoDeleteLeftSecs(secsLeft);
         setStatus('reached');
-        return false;
+        return true;
       }
 
       setStatus('active');
@@ -111,15 +106,15 @@ export default function Countdown({
     const interval = setInterval(() => {
       const keepGoing = calculateTimeLeft();
       if (!keepGoing) clearInterval(interval);
-    }, 1000 * 60); // Update every minute since seconds are removed
+    }, 1000);
 
     return () => clearInterval(interval);
   }, [examCountdown.endDate]);
 
-  // Execute Auto-Delete safely outside render cycle
+  // Execute silent Auto-Delete safely outside render cycle
   useEffect(() => {
     if (status === 'expired' && id) {
-      const timer = setTimeout(() => deleteCountdown(id), 500);
+      const timer = setTimeout(() => deleteCountdown(id), 150);
       return () => clearTimeout(timer);
     }
   }, [status, id, deleteCountdown]);
@@ -169,7 +164,7 @@ export default function Countdown({
     }
     const newId = addCountdown('', null);
     if (newId) {
-      if (onAddNew) onAddNew();
+      if (onAddNew) onAddNew(newId);
       setIsEditing(true);
     }
   };
@@ -278,12 +273,15 @@ export default function Countdown({
             </div>
           </div>
         ) : status === 'reached' ? (
-          /* GREETING MODE UI */
+          /* GREETING MODE UI + 5-MIN AUTO-DELETE TIMER */
           <div className="flex flex-col items-center justify-center gap-0.5 animate-in zoom-in py-1">
             <span className="text-2xl mb-1">🎉</span>
             <span className="text-sm font-black text-emerald-400 uppercase tracking-widest text-center leading-tight">Target Reached!</span>
             <span className="text-[10px] font-bold text-emerald-300/80 uppercase truncate w-full text-center px-1">
               {examCountdown.title || "It's Time!"}
+            </span>
+            <span className="mt-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[9px] font-mono font-bold text-emerald-300/90">
+              Auto-deleting in {Math.floor(autoDeleteLeftSecs / 60)}:{String(autoDeleteLeftSecs % 60).padStart(2, '0')}
             </span>
           </div>
         ) : (

@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { DashboardState, CustomAlarmSound } from './types';
 import { getLocalDateString } from '@/utils/date';
 import { filterActiveDeadlines, mergeDailyTimes } from './helpers';
+import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/lib/grindBotEngine';
 import { useTaskStore } from '@/store/taskStore';
 
 import {
@@ -60,8 +61,8 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
 const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'manifestationDesktopPhotos', 'manifestationMobilePhotos', 'activeManifestationDesktopIndex', 'activeManifestationMobileIndex',
-  'manifestationCustomQuotes', 'customQuotes', 'customAlarmSounds', 'showManifestationBoard', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
+  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+  'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
   'selectedLocalWallpaperName', 'timetableGrid', 'timetableColors', 'weekdayTimes', 'weekendTimes', 'timetableStartTime', 'timetableWeekendStartTime'
@@ -208,21 +209,85 @@ export const useDashboardStore = create<DashboardState>()(
       activeMobileCustomIndex: null,
       setActiveMobileCustomIndex: (index) => set((state) => { queueSetting('activeMobileCustomIndex', index); return { activeMobileCustomIndex: index }; }),
 
-      showManifestationBoard: true,
-      setShowManifestationBoard: (show) => set((state) => { queueSetting('showManifestationBoard', show); return { showManifestationBoard: show }; }),
-      isManifestationOpen: false,
-      setIsManifestationOpen: (open) => set({ isManifestationOpen: open }),
-      toggleManifestationOpen: () => set((state) => ({ isManifestationOpen: !state.isManifestationOpen })),
+      showGrindBot: true,
+      setShowGrindBot: (show) => set(() => { queueSetting('showGrindBot', show); return { showGrindBot: show }; }),
+      isGrindBotOpen: false,
+      setIsGrindBotOpen: (open) => set({ isGrindBotOpen: open }),
+      toggleGrindBotOpen: () => set((state) => ({ isGrindBotOpen: !state.isGrindBotOpen })),
 
-      manifestationDesktopPhotos: [],
-      setManifestationDesktopPhotos: (urls) => set((state) => { queueSetting('manifestationDesktopPhotos', urls); return { manifestationDesktopPhotos: urls }; }),
-      activeManifestationDesktopIndex: null,
-      setActiveManifestationDesktopIndex: (index) => set((state) => { queueSetting('activeManifestationDesktopIndex', index); return { activeManifestationDesktopIndex: index }; }),
+      grindBotSkin: 'orb',
+      setGrindBotSkin: (skin) => set(() => { queueSetting('grindBotSkin', skin); return { grindBotSkin: skin }; }),
+      grindBotAutoOpen: 'always',
+      setGrindBotAutoOpen: (mode) => set(() => { queueSetting('grindBotAutoOpen', mode); return { grindBotAutoOpen: mode }; }),
+      grindBotDailyFocusGoalMins: 240,
+      setGrindBotDailyFocusGoalMins: (mins) => set(() => {
+        const safe = Math.max(30, Math.min(960, Math.round(Number(mins) || 240)));
+        queueSetting('grindBotDailyFocusGoalMins', safe);
+        return { grindBotDailyFocusGoalMins: safe };
+      }),
 
-      manifestationMobilePhotos: [],
-      setManifestationMobilePhotos: (urls) => set((state) => { queueSetting('manifestationMobilePhotos', urls); return { manifestationMobilePhotos: urls }; }),
-      activeManifestationMobileIndex: null,
-      setActiveManifestationMobileIndex: (index) => set((state) => { queueSetting('activeManifestationMobileIndex', index); return { activeManifestationMobileIndex: index }; }),
+      grindTargets: [],
+      setGrindTargets: (targets) => set(() => { queueSetting('grindTargets', targets); return { grindTargets: targets }; }),
+      addGrindTarget: (target) => set((state) => {
+        const genId = typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `gb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const newTarget = {
+          ...target,
+          id: genId,
+          completedDates: [],
+          createdAt: Date.now(),
+        };
+        const updated = [newTarget, ...(state.grindTargets || [])];
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
+      updateGrindTarget: (id, updates) => set((state) => {
+        const updated = (state.grindTargets || []).map((t) => (t.id === id ? { ...t, ...updates } : t));
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
+      deleteGrindTarget: (id) => set((state) => {
+        const updated = (state.grindTargets || []).filter((t) => t.id !== id);
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
+      toggleGrindTargetToday: (id, dateKey) => set((state) => {
+        const updated = (state.grindTargets || []).map((t) => {
+          if (t.id !== id) return t;
+          return isTargetCompletedOn(t, dateKey)
+            ? undoTargetOnDate(t, dateKey)
+            : completeTargetOnDate(t, dateKey);
+        });
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
+      snoozeGrindTargetToDate: (id, nextDateKey) => set((state) => {
+        const updated = (state.grindTargets || []).map((t) =>
+          t.id === id ? { ...t, snoozedUntilDate: nextDateKey } : t
+        );
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
+      logGrindTargetFocus: (id, dateKey, mins) => set((state) => {
+        if (!id || mins <= 0) return state;
+        let touched = false;
+        const updated = (state.grindTargets || []).map((t) => {
+          if (t.id !== id) return t;
+          touched = true;
+          const prevMap = { ...(t.focusSpentByDate || {}) };
+          prevMap[dateKey] = (prevMap[dateKey] || 0) + mins;
+          // Prune to recent 14 date keys to keep synced settings compact
+          const keys = Object.keys(prevMap).sort();
+          if (keys.length > 14) {
+            keys.slice(0, keys.length - 14).forEach((k) => delete prevMap[k]);
+          }
+          return { ...t, focusSpentByDate: prevMap };
+        });
+        if (!touched) return state;
+        queueSetting('grindTargets', updated);
+        return { grindTargets: updated };
+      }),
 
         addMins: (dateKey, mins) => {
         if (mins <= 0) return;
@@ -300,7 +365,7 @@ export const useDashboardStore = create<DashboardState>()(
         const willClose = state.isSettingsOpen;
         if (willClose && typeof window !== 'undefined') { triggerInstantSave(); }
         return {
-          isSettingsOpen: !state.isSettingsOpen, isAlarmPlaying: false, isManifestationOpen: false,
+          isSettingsOpen: !state.isSettingsOpen, isAlarmPlaying: false, isGrindBotOpen: false,
           ...(willClose ? { connectInitialTab: undefined } : { settingsActiveTab: state.settingsActiveTab === 'connect' ? 'preferences' : state.settingsActiveTab, connectInitialTab: undefined })
         };
       }),
@@ -501,10 +566,6 @@ export const useDashboardStore = create<DashboardState>()(
       setCustomQuotes: (quotes) => set((state) => { queueSetting('customQuotes', quotes); return { customQuotes: quotes }; }),
       useCustomQuotes: false,
       setUseCustomQuotes: (useCustom) => set((state) => { queueSetting('useCustomQuotes', useCustom); return { useCustomQuotes: useCustom }; }),
-      manifestationCustomQuotes: [],
-      setManifestationCustomQuotes: (quotes) => set((state) => { const trimmedQuotes = (quotes || []).slice(0, 30); queueSetting('manifestationCustomQuotes', trimmedQuotes); return { manifestationCustomQuotes: trimmedQuotes }; }),
-      addManifestationCustomQuote: (quote) => set((state) => { const trimmed = quote.trim(); const current = state.manifestationCustomQuotes || []; if (!trimmed || current.length >= 30) return state; const newArr = [...current, trimmed]; queueSetting('manifestationCustomQuotes', newArr); return { manifestationCustomQuotes: newArr }; }),
-      deleteManifestationCustomQuote: (index) => set((state) => { const newArr = (state.manifestationCustomQuotes || []).filter((_, i) => i !== index); queueSetting('manifestationCustomQuotes', newArr); return { manifestationCustomQuotes: newArr }; }),
 
       isNotesOpen: false,
       toggleNotes: () => set((state) => ({ isNotesOpen: !state.isNotesOpen })),
@@ -585,13 +646,13 @@ export const useDashboardStore = create<DashboardState>()(
 
       showQuote: true, showTimer: true, showCountdowns: true, showVideoControls: true, showClock: true, showTasks: true, showCalendar: true, showTodayWork: true, showStats: true, showPlans: true, showNotes: true, showTimetable: true, showDock: true, showDeadlineAlerts: true, showBgSwitcher: true, showSettingsBtn: true, showStopwatch: true,
       toggleVisibility: (key) => set((state) => { const nextVal = !state[key]; queueSetting(key, nextVal); return { [key]: nextVal }; }),
-      hideConfig: { quote: true, timer: false, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, manifestation: true },
+      hideConfig: { quote: true, timer: false, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, grindBot: true },
       setHideConfig: (key, value) => set((state) => { queueSettingsAction({ [`hideConfig.${key}`]: value }); return { hideConfig: { ...state.hideConfig, [key]: value } }; }),
-      setHideAll: (hide) => set((state) => { const newConfig = (hide ? { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, manifestation: true } : {}) as Record<string, boolean>; queueSettingsAction({ hideConfig: newConfig }); return { hideConfig: newConfig }; }),
+      setHideAll: (hide) => set((state) => { const newConfig = (hide ? { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, grindBot: true } : {}) as Record<string, boolean>; queueSettingsAction({ hideConfig: newConfig }); return { hideConfig: newConfig }; }),
 
-      mobileHideConfig: { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, manifestation: true },
+      mobileHideConfig: { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, grindBot: true },
       setMobileHideConfig: (key, value) => set((state) => { queueSettingsAction({ [`mobileHideConfig.${key}`]: value }); return { mobileHideConfig: { ...state.mobileHideConfig, [key]: value } }; }),
-      setMobileHideAll: (hide) => set((state) => { const newConfig = (hide ? { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, manifestation: true } : {}) as Record<string, boolean>; queueSettingsAction({ mobileHideConfig: newConfig }); return { mobileHideConfig: newConfig }; }),
+      setMobileHideAll: (hide) => set((state) => { const newConfig = (hide ? { quote: true, timer: true, countdowns: true, videoControls: true, clock: true, tasks: true, calendar: true, todayFocusPill: false, timerPill: false, stats: true, plans: true, notes: true, timetable: true, dock: true, deadlineAlerts: true, bgSwitcher: true, settingsBtn: true, stopwatch: true, grindBot: true } : {}) as Record<string, boolean>; queueSettingsAction({ mobileHideConfig: newConfig }); return { mobileHideConfig: newConfig }; }),
 
       isPanicHidden: false,
       togglePanicHide: () => set((state) => {
@@ -629,7 +690,6 @@ export const useDashboardStore = create<DashboardState>()(
       clearAllTasksAndPlans: () => { useTaskStore.setState({ tasks: [], tomorrowTasks: [] }); triggerInstantSave(); },
       resetTimetable: () => { queueSettingsAction({ timetableGrid: {}, timetableColors: {} }); set({ timetableGrid: {}, timetableColors: {} }); },
       forceInstantSave: () => { triggerInstantSave(); },
-      pushManifestationToDB: () => { triggerInstantSave(); },
       pushWallpapersToDB: () => { triggerInstantSave(); },
     }),
     {
@@ -642,14 +702,17 @@ export const useDashboardStore = create<DashboardState>()(
           'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
-          'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isManifestationOpen', 'isNewsOpen',
+          'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isGrindBotOpen', 'isNewsOpen',
           'isHidden', 'isPanicHidden'
         ].includes(key))
       ),
       merge: (persistedState: any, currentState: DashboardState) => {
         if (!persistedState) return currentState;
-        const transientKeys = [ 'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isManifestationOpen', 'selectedGroupId', 'isHidden', 'isPanicHidden' ];
+        const transientKeys = [ 'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId', 'isHidden', 'isPanicHidden' ];
         transientKeys.forEach(key => { if (persistedState[key] !== undefined) delete persistedState[key]; });
+        if (persistedState.showGrindBot === undefined && persistedState.showManifestationBoard !== undefined) {
+          persistedState.showGrindBot = persistedState.showManifestationBoard;
+        }
         if (persistedState.wallpaper === "/wallpapers/defaultWallpaper2.jpeg") persistedState.wallpaper = "/wallpapers/naruto.webp";
         
         if (persistedState.timerEndAt && persistedState.timerEndAt < Date.now()) {

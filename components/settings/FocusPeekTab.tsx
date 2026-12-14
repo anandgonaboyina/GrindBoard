@@ -74,7 +74,7 @@ export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModa
     { key: 'bgSwitcher', label: 'Bg Switcher', icon: ImageIcon },
     { key: 'stopwatch', label: 'Stopwatch', icon: TimerReset },
     { key: 'settingsBtn', label: 'Settings Btn', icon: Settings },
-    { key: 'manifestation', label: 'Manifestation Board', icon: Sparkles }
+    { key: 'grindBot', label: 'GrindBot Companion', icon: Sparkles }
   ], []);
 
   const allWallpapers = useMemo(() => {

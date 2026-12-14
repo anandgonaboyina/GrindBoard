@@ -291,7 +291,7 @@ export const performSave = async () => {
         'isStatsOpen', 'isMobileCountdownsVisible', 'isCalendarBusy', 'expandedLeaderboardUserId',
         'pendingValue', 'saveTimeout', 'activeNoteId', 'activeCountdownIndex',
         'settingsActiveTab', 'connectInitialTab', 
-        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isQuotePopupOpen', 'isHidden', 'isPanicHidden'
+        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isQuotePopupOpen', 'isGrindBotOpen', 'isHidden', 'isPanicHidden'
       ];
 
       Object.keys(newState).forEach(key => {
@@ -319,7 +319,7 @@ export const performSave = async () => {
     }
 
     if (parsedData?.state) {
-      const LOCAL_ONLY_MEDIA_KEYS = ['customDesktopWallpapers', 'customMobileWallpapers', 'manifestationDesktopPhotos', 'manifestationMobilePhotos'];
+      const LOCAL_ONLY_MEDIA_KEYS = ['customDesktopWallpapers', 'customMobileWallpapers'];
       LOCAL_ONLY_MEDIA_KEYS.forEach(key => {
         if (Array.isArray(parsedData.state[key])) {
           parsedData.state[key] = parsedData.state[key].filter((v: string) => typeof v === 'string' && !v.startsWith('data:'));
@@ -360,12 +360,9 @@ export const performSave = async () => {
       delete parsedData.state.customDesktopWallpapers;
       delete parsedData.state.customMobileWallpapers;
       delete parsedData.state.customQuotes;
-      delete parsedData.state.manifestationCustomQuotes;
       delete parsedData.state.customAlarmSounds;
       delete parsedData.state.hiddenWallpapers;
       delete parsedData.state.lockedWidgets;
-      delete parsedData.state.manifestationDesktopPhotos;
-      delete parsedData.state.manifestationMobilePhotos;
 
       if (modifiedKeys && modifiedKeys.length > 0) {
         const diffState: any = {};
@@ -415,7 +412,7 @@ export const performSave = async () => {
         dailyTimes: mergeDailyTimes(parsedLocal.state?.dailyTimes || {}, parsedCloud.state?.dailyTimes || {}),
       };
 
-      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isManifestationOpen', 'selectedGroupId'];
+      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId'];
       transientKeys.forEach(key => delete (mergedState as any)[key]);
 
       const mergedStr = JSON.stringify({ version: 2, state: mergedState });
@@ -561,7 +558,7 @@ if (typeof window !== 'undefined') {
       if (!stateObj || typeof stateObj !== 'object' || !stateObj._hasHydrated) return;
 
       const filteredState = { ...stateObj } as any;
-      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isManifestationOpen', 'settingsActiveTab', 'connectInitialTab'];
+      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
       transientKeys.forEach(key => delete filteredState[key]);
 
       pendingValue = JSON.stringify({ state: filteredState });
@@ -647,8 +644,6 @@ export const fileStorage = createJSONStorage(() => ({
               dailyTimes: mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {}),
               activeDesktopCustomIndex: localState.activeDesktopCustomIndex !== undefined ? localState.activeDesktopCustomIndex : cloudState.activeDesktopCustomIndex,
               activeMobileCustomIndex: localState.activeMobileCustomIndex !== undefined ? localState.activeMobileCustomIndex : cloudState.activeMobileCustomIndex,
-              activeManifestationDesktopIndex: localState.activeManifestationDesktopIndex !== undefined ? localState.activeManifestationDesktopIndex : cloudState.activeManifestationDesktopIndex,
-              activeManifestationMobileIndex: localState.activeManifestationMobileIndex !== undefined ? localState.activeManifestationMobileIndex : cloudState.activeManifestationMobileIndex,
               activePeekModeCustomIndex: localState.activePeekModeCustomIndex !== undefined ? localState.activePeekModeCustomIndex : cloudState.activePeekModeCustomIndex,
             };
 

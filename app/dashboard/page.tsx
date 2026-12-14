@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { 
   ChevronDown, CalendarDays, Calendar, ListTodo, 
   ImageIcon, Newspaper, Trophy, Users, Hourglass, Sparkles, Loader2 
@@ -34,7 +34,7 @@ import NewsModal from "@/components/NewsModal";
 import ConnectionStatusToast from "@/components/ConnectionStatusToast";
 import Tooltip from "@/components/Tooltip";
 import GuidedTour from "@/components/GuidedTour";
-import ManifestationBoard from "@/components/ManifestationBoard";
+import GrindBot from "@/components/GrindBot";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 // Logic & Stores
 import { useDashboardStore } from "@/store/dashboardStore";
@@ -43,10 +43,11 @@ import { useTimetableStore } from "@/store/timetableStore";
 import { useNoteStore } from "@/store/noteStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic } from "@/hooks";
+import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
 
 export default function Dashboard() {
   const [isMobile, setIsMobile] = useState(false);
-  const [activeCountdownIndex, setActiveCountdownIndex] = useState(1);
+  const [activeCountdownId, setActiveCountdownId] = useState<string | null>(null);
   const dragStartX = useRef<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
 
@@ -91,7 +92,6 @@ export default function Dashboard() {
   const isAlarmPlaying = useDashboardStore((state) => state.isAlarmPlaying);
 
   // Toggles & Actions
-  const toggleManifestationOpen = useDashboardStore((state) => state.toggleManifestationOpen);
   const setIsTimetableOpen = useDashboardStore((state) => state.setIsTimetableOpen);
   const bringToFront = useDashboardStore((state) => state.bringToFront);
 
@@ -111,7 +111,6 @@ export default function Dashboard() {
   const showDock = useDashboardStore((state) => state.showDock);
   const showDeadlineAlerts = useDashboardStore((state) => state.showDeadlineAlerts);
   const showBgSwitcher = useDashboardStore((state) => state.showBgSwitcher);
-  const showManifestationBoard = useDashboardStore((state) => state.showManifestationBoard);
   const showSettingsBtn = useDashboardStore((state) => state.showSettingsBtn);
   const  isTourOpen = useDashboardStore((state)=>state.isTourOpen);
 
@@ -190,6 +189,27 @@ export default function Dashboard() {
     }
   }, []);
 
+  // Sort countdowns so nearest upcoming target is always shown first, and silently prune >5m expired ones
+  const sortedCountdowns = useMemo(() => sortCountdownsNearestFirst(countdowns || []), [countdowns]);
+
+  useEffect(() => {
+    if (!_hasHydrated || !countdowns || countdowns.length === 0) return;
+    const pruneExpired = () => {
+      const now = Date.now();
+      const deleteFn = useDashboardStore.getState().deleteCountdown;
+      countdowns.forEach((c) => {
+        if (!c.endDate) return;
+        const targetMs = parseCountdownTargetMs(c.endDate);
+        if (targetMs !== Infinity && now - targetMs >= COUNTDOWN_AUTO_DELETE_MS) {
+          deleteFn(c.id);
+        }
+      });
+    };
+    pruneExpired();
+    const timer = setInterval(pruneExpired, 15000);
+    return () => clearInterval(timer);
+  }, [_hasHydrated, countdowns]);
+
   // ALL HOOKS MUST BE ABOVE THIS LINE
   const bottomRightZ = Math.max(50, widgetZIndices.tasks || 50, widgetZIndices.stopwatch || 50, widgetZIndices.timer || 50, widgetZIndices.toolbar || 50);
 
@@ -233,14 +253,6 @@ export default function Dashboard() {
         )}
 
         <div className={isPanicHidden ? 'hidden' : 'block'}>
-          
-          {showManifestationBoard && (
-            <div data-tour="manifestation-toggle"
-              className={`fixed z-[90] sm:z-[40] cursor-pointer flex flex-col items-center justify-center transition-all duration-700 text-amber-300 hover:bg-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.2)] group left-0 top-[calc(26vh-46px)] sm:left-auto sm:top-10 sm:right-3 glass-btn sm:bg-transparent sm:glass-btn-none border-l-0 sm:border-l sm:border sm:border-amber-500/40 rounded-l-none rounded-r-xl sm:rounded-xl p-1.5 py-2 sm:p-2 ${(!isHidden || !hideConfig.manifestation) ? 'block' : 'hidden'} ${isCalendarOpen ? 'max-sm:-translate-x-[120%]' : 'translate-x-0'}`}
-              onClick={toggleManifestationOpen}>
-              <Sparkles className="w-5 h-5 sm:w-4 sm:h-4 animate-pulse text-amber-300" />
-            </div>
-          )}
 
           {/* Independent UI Components */}
           {showQuote && <div className={(!isHidden || !hideConfig.quote) ? 'block' : 'hidden'}><QuotePopup /></div>}
@@ -276,10 +288,24 @@ export default function Dashboard() {
                   dragStartX.current = null;
                 }}
               >
-                {countdowns.length > 0 ? (() => {
-                  const safeIndex = Math.min(activeCountdownIndex, Math.max(0, countdowns.length - 1));
-                  return <Countdown key={countdowns[safeIndex].id} id={countdowns[safeIndex].id} hasPrev={safeIndex > 0} hasNext={safeIndex < countdowns.length - 1} onPrev={() => setActiveCountdownIndex(p => p - 1)} onNext={() => setActiveCountdownIndex(p => p + 1)} onAddNew={() => setActiveCountdownIndex(countdowns.length)} currentIndex={safeIndex} totalCount={countdowns.length} />;
-                })() : (<Countdown totalCount={0} onAddNew={() => setActiveCountdownIndex(0)} />)}
+                {sortedCountdowns.length > 0 ? (() => {
+                  const foundIdx = activeCountdownId ? sortedCountdowns.findIndex((c) => c.id === activeCountdownId) : -1;
+                  const safeIndex = foundIdx >= 0 ? foundIdx : 0;
+                  const currentItem = sortedCountdowns[safeIndex];
+                  return (
+                    <Countdown
+                      key={currentItem.id}
+                      id={currentItem.id}
+                      hasPrev={safeIndex > 0}
+                      hasNext={safeIndex < sortedCountdowns.length - 1}
+                      onPrev={() => setActiveCountdownId(sortedCountdowns[safeIndex - 1]?.id || null)}
+                      onNext={() => setActiveCountdownId(sortedCountdowns[safeIndex + 1]?.id || null)}
+                      onAddNew={(newId) => setActiveCountdownId(newId || null)}
+                      currentIndex={safeIndex}
+                      totalCount={sortedCountdowns.length}
+                    />
+                  );
+                })() : (<Countdown totalCount={0} onAddNew={(newId) => setActiveCountdownId(newId || null)} />)}
               </div>
             )}
             {showDeadlineAlerts && (
@@ -372,7 +398,7 @@ export default function Dashboard() {
         <BurnoutRadar/>
         <SettingsModal />
         <StartupUpdateChecker />
-        <ManifestationBoard />
+        <GrindBot />
         <FriendRequestPopup />
         <GroupRequestPopup />
         <GlobalBroadcastPopup />

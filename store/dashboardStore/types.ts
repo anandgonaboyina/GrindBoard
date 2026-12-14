@@ -33,6 +33,28 @@ export interface DailyTime {
   customFields?: Record<string, number>;
 }
 
+export type GrindTargetCadence = 'daily' | 'weekdays' | 'interval' | 'spaced';
+export type GrindCompanionSkin = 'orb' | 'fox' | 'ember';
+export type GrindBotAutoOpenMode = 'always' | 'pending' | 'off';
+
+export interface GrindTarget {
+  id: string;
+  title: string;
+  cadence: GrindTargetCadence;
+  weekdays?: number[];
+  intervalDays?: number;
+  spacedStepIndex?: number;
+  category?: string;
+  priority?: 'high' | 'normal';
+  durationMins?: number;
+  focusSpentByDate?: Record<string, number>;
+  completedDates: string[];
+  snoozedUntilDate?: string | null;
+  nextDueDate?: string | null;
+  paused?: boolean;
+  createdAt: number;
+}
+
 export interface DashboardState {
   history: Record<string, number>;
   addMins: (dateKey: string, mins: number) => void;
@@ -58,21 +80,27 @@ export interface DashboardState {
   activeMobileCustomIndex: number | null;
   setActiveMobileCustomIndex: (index: number | null) => void;
 
-  showManifestationBoard: boolean;
-  setShowManifestationBoard: (show: boolean) => void;
-  isManifestationOpen: boolean;
-  setIsManifestationOpen: (open: boolean) => void;
-  toggleManifestationOpen: () => void;
+  showGrindBot: boolean;
+  setShowGrindBot: (show: boolean) => void;
+  isGrindBotOpen: boolean;
+  setIsGrindBotOpen: (open: boolean) => void;
+  toggleGrindBotOpen: () => void;
 
-  manifestationDesktopPhotos: string[];
-  setManifestationDesktopPhotos: (urls: string[]) => void;
-  activeManifestationDesktopIndex: number | null;
-  setActiveManifestationDesktopIndex: (index: number | null) => void;
+  grindBotSkin: GrindCompanionSkin;
+  setGrindBotSkin: (skin: GrindCompanionSkin) => void;
+  grindBotAutoOpen: GrindBotAutoOpenMode;
+  setGrindBotAutoOpen: (mode: GrindBotAutoOpenMode) => void;
+  grindBotDailyFocusGoalMins: number;
+  setGrindBotDailyFocusGoalMins: (mins: number) => void;
 
-  manifestationMobilePhotos: string[];
-  setManifestationMobilePhotos: (urls: string[]) => void;
-  activeManifestationMobileIndex: number | null;
-  setActiveManifestationMobileIndex: (index: number | null) => void;
+  grindTargets: GrindTarget[];
+  setGrindTargets: (targets: GrindTarget[]) => void;
+  addGrindTarget: (target: Omit<GrindTarget, 'id' | 'completedDates' | 'createdAt'>) => void;
+  updateGrindTarget: (id: string, updates: Partial<GrindTarget>) => void;
+  deleteGrindTarget: (id: string) => void;
+  toggleGrindTargetToday: (id: string, dateKey: string) => void;
+  snoozeGrindTargetToDate: (id: string, nextDateKey: string) => void;
+  logGrindTargetFocus: (id: string, dateKey: string, mins: number) => void;
   isHidden: boolean;
   lockedWallpaper: string | null;
   setLockedWallpaper: (filename: string | null) => void;
@@ -190,10 +218,6 @@ export interface DashboardState {
   setCustomQuotes: (quotes: { text: string; author: string }[]) => void;
   useCustomQuotes: boolean;
   setUseCustomQuotes: (useCustom: boolean) => void;
-  manifestationCustomQuotes: string[];
-  setManifestationCustomQuotes: (quotes: string[]) => void;
-  addManifestationCustomQuote: (quote: string) => void;
-  deleteManifestationCustomQuote: (index: number) => void;
 
   isNotesOpen: boolean;
   toggleNotes: () => void;
@@ -332,7 +356,6 @@ export interface DashboardState {
   setMobileHideAll: (hide: boolean) => void;
 
   forceInstantSave: () => void;
-  pushManifestationToDB: () => void;
   pushWallpapersToDB: () => void;
 
   isPanicHidden: boolean;

@@ -30,9 +30,7 @@ const NESTED_SETTING_KEYS = [
 
 const LOCAL_MEDIA_ARRAY_KEYS = [
   'customDesktopWallpapers', 
-  'customMobileWallpapers',
-  'manifestationDesktopPhotos', 
-  'manifestationMobilePhotos'
+  'customMobileWallpapers'
 ];
 
 function buildDotNotation(updates: any) {
