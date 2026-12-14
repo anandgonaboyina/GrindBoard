@@ -375,10 +375,19 @@ export const performSave = async () => {
       }
     }
 
+    const DEADLINE_SYNC_KEYS = [
+      'deadlines', 'syntheticDeadlines', 'deadlineAlertDays',
+      'dismissedDeadlineAlerts', 'disableDeadlineLockOnToday', 'hideYouInLeaderboard'
+    ];
+    const hasDeadlineChange = modifiedKeys.some((k) => DEADLINE_SYNC_KEYS.includes(k));
+    if (hasDeadlineChange && !modifiedCollections.includes('Deadlines')) {
+      modifiedCollections.push('Deadlines');
+    }
+
     const payload = JSON.stringify({ 
       data: parsedData, 
       lastModified, 
-      modifiedCollections: ['DashboardStorage'], 
+      modifiedCollections, 
       modifiedKeys,
       isFullSync: false // HARDCODED FALSE: Kills the "First Load Nuke"
     });

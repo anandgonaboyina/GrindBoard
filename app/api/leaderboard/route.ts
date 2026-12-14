@@ -217,6 +217,7 @@ export async function GET(request: Request) {
       return {
         id: uIdStr,
         displayName,
+        stealthName: u.alias || `User${index + 1000}`,
         isMe,
         todayFocused,
         yesterdayFocused,

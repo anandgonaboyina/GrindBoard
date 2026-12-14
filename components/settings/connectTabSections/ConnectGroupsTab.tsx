@@ -151,7 +151,7 @@ function GroupSearchLoadingSkeleton() {
 }
 
 export default React.memo(function ConnectGroupsTab() {
-  const { userGroups, setUserGroups, selectedGroupId, setSelectedGroupId } = useDashboardStore();
+  const { userGroups, setUserGroups, selectedGroupId, setSelectedGroupId, hideYouInLeaderboard } = useDashboardStore();
   const [activeSubTab, setActiveSubTab] = useState<'groups' | 'search'>('groups');
   const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1448,13 +1448,13 @@ export default React.memo(function ConnectGroupsTab() {
                     >
                       {isGroupAdmin ? (
                         <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-amber-400 border border-amber-500/40 flex items-center gap-1 w-fit uppercase">
-                          <ShieldAlert size={9} /> {isMe ? 'ADMIN (YOU)' : 'ADMIN'}
+                          <ShieldAlert size={9} /> {isMe && !hideYouInLeaderboard ? 'ADMIN (YOU)' : 'ADMIN'}
                         </span>
                       ) : isCoAdmin ? (
                         <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-sky-400 border border-sky-500/40 flex items-center gap-1 w-fit uppercase">
-                          <ShieldAlert size={9} /> {isMe ? 'CO-ADMIN (YOU)' : 'CO-ADMIN'}
+                          <ShieldAlert size={9} /> {isMe && !hideYouInLeaderboard ? 'CO-ADMIN (YOU)' : 'CO-ADMIN'}
                         </span>
-                      ) : isMe ? (
+                      ) : isMe && !hideYouInLeaderboard ? (
                         <span className="px-1.5 py-0.5 bg-slate-900/95 rounded-md text-[8.5px] font-black tracking-widest text-blue-400 border border-blue-500/40 w-fit uppercase">
                           YOU
                         </span>
@@ -1507,7 +1507,7 @@ export default React.memo(function ConnectGroupsTab() {
                               <span className="text-sm sm:text-base font-bold text-white/95 truncate">
                                 {member.username}
                               </span>
-                              {isMe && (
+                              {isMe && !hideYouInLeaderboard && (
                                 <span className="text-[9px] bg-blue-500/25 text-blue-300 border border-blue-500/30 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
                                   You
                                 </span>

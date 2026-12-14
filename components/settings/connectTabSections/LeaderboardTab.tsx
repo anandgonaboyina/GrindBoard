@@ -4,8 +4,9 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Trophy, Info, RefreshCw, WifiOff, Clock, ShieldAlert, Flame, Search, Sparkles, X } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useIsMobile } from '@/hooks';
 import { getLocalDateString } from '@/utils/date';
-import {LeaderboardInfo} from '@/components/modals/info/LeaderboardInfo'
+import { LeaderboardInfo } from '@/components/modals/info/LeaderboardInfo';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { getCompanionMeta } from '@/lib/grindBotCharacters';
 import { computeLeaderboardMood, type GrindBotMood } from '@/lib/grindBotEngine';
@@ -15,8 +16,202 @@ interface LeaderboardTabProps {
   isActive?: boolean;
 }
 
+interface RoutineTimelineProps {
+  wakeupTime?: string;
+  workStartedTime?: string;
+  bedTime?: string;
+}
+
+function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimelineProps) {
+  const wakeText = wakeupTime
+    ? new Date(wakeupTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
+  const startText = workStartedTime
+    ? new Date(workStartedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  const activeInfo = bedTime
+    ? (() => {
+        const d = new Date(bedTime);
+        const today = new Date();
+        const isToday =
+          d.getDate() === today.getDate() &&
+          d.getMonth() === today.getMonth() &&
+          d.getFullYear() === today.getFullYear();
+
+        if (isToday) {
+          return {
+            label: 'Active',
+            value: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+        }
+        return {
+          label: 'Last Active',
+          value: d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        };
+      })()
+    : null;
+
+  const nodes = [
+    wakeText
+      ? {
+          key: 'wake',
+          label: 'Wake',
+          value: wakeText,
+          boxClass: 'bg-blue-500/15 border-blue-500/35',
+          labelClass: 'text-blue-300/90',
+          valClass: 'text-blue-100',
+          stroke: '#60a5fa',
+        }
+      : null,
+    startText
+      ? {
+          key: 'start',
+          label: 'Start',
+          value: startText,
+          boxClass: 'bg-orange-500/15 border-orange-500/35',
+          labelClass: 'text-orange-300/90',
+          valClass: 'text-orange-100',
+          stroke: '#fb923c',
+        }
+      : null,
+    activeInfo
+      ? {
+          key: 'active',
+          label: activeInfo.label,
+          value: activeInfo.value,
+          boxClass: 'bg-indigo-500/15 border-indigo-500/35',
+          labelClass: 'text-indigo-300/90',
+          valClass: 'text-indigo-100',
+          stroke: '#818cf8',
+        }
+      : null,
+  ].filter(Boolean) as Array<{
+    key: string;
+    label: string;
+    value: string;
+    boxClass: string;
+    labelClass: string;
+    valClass: string;
+    stroke: string;
+  }>;
+
+  if (nodes.length === 0) return null;
+
+  const renderBadge = (n: (typeof nodes)[number], extraClass = '') => (
+    <div
+      key={n.key}
+      className={`flex items-center justify-center gap-1 border px-2 py-0.5 sm:px-2 sm:py-1 rounded-md shrink-0 ${n.boxClass} ${extraClass}`}
+    >
+      <span className={`text-[9px] sm:text-[10.5px] font-semibold leading-none ${n.labelClass}`}>
+        {n.label}:
+      </span>
+      <span className={`text-[9.5px] sm:text-[11.5px] font-extrabold leading-none whitespace-nowrap ${n.valClass}`}>
+        {n.value}
+      </span>
+    </div>
+  );
+
+  const renderHorizontalArrow = (id: string, fromColor: string, toColor: string) => (
+    <svg
+      key={id}
+      className="w-4 sm:w-5 h-3 shrink-0"
+      viewBox="0 0 20 12"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={id} x1="0" y1="6" x2="20" y2="6" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={fromColor} />
+          <stop offset="100%" stopColor={toColor} />
+        </linearGradient>
+      </defs>
+      <line x1="0" y1="6" x2="14" y2="6" stroke={`url(#${id})`} strokeWidth="1.75" strokeLinecap="round" />
+      <polygon points="13,2.5 20,6 13,9.5" fill={toColor} />
+    </svg>
+  );
+
+  const hasAllThree = Boolean(wakeText && startText && activeInfo);
+
+  return (
+    <>
+      {/* DESKTOP: Single Horizontal Line with Pointing Arrows */}
+      <div className="hidden sm:flex items-center gap-1 shrink-0">
+        {nodes.map((node, idx) => (
+          <React.Fragment key={node.key}>
+            {renderBadge(node)}
+            {idx < nodes.length - 1 &&
+              renderHorizontalArrow(
+                `desk-arrow-${node.key}-${nodes[idx + 1].key}`,
+                node.stroke,
+                nodes[idx + 1].stroke
+              )}
+          </React.Fragment>
+        ))}
+      </div>
+
+      {/* MOBILE: Snake Zig-Zag Grid (Wake -> Start on top, Active / Last Active centered below) */}
+      <div className="flex sm:hidden flex-col items-center shrink-0">
+        {hasAllThree ? (
+          <div className="flex flex-col items-center">
+            {/* Top Row: Wake ──▶ Start */}
+            <div className="flex items-center justify-center gap-0.5">
+              {renderBadge(nodes[0])}
+              {renderHorizontalArrow('mob-wake-start', nodes[0].stroke, nodes[1].stroke)}
+              {renderBadge(nodes[1])}
+            </div>
+
+            {/* Snake Zig-Zag Connector: Drops from Start (right), cuts left to center, points down onto Active */}
+            <svg
+              className="w-[176px] h-[15px] overflow-visible"
+              viewBox="0 0 176 15"
+              fill="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="mob-snake-grad" x1="136" y1="0" x2="88" y2="15" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#fb923c" />
+                  <stop offset="100%" stopColor="#818cf8" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M 136 0 L 136 6.5 L 88 6.5 L 88 11.5"
+                stroke="url(#mob-snake-grad)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polygon points="84.5,11 91.5,11 88,15.5" fill="#818cf8" />
+            </svg>
+
+            {/* Bottom Row: Active / Last Active Centered Below Both */}
+            <div className="flex justify-center">
+              {renderBadge(nodes[2])}
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1">
+            {nodes.map((node, idx) => (
+              <React.Fragment key={node.key}>
+                {renderBadge(node)}
+                {idx < nodes.length - 1 &&
+                  renderHorizontalArrow(
+                    `mob-pair-${node.key}-${nodes[idx + 1].key}`,
+                    node.stroke,
+                    nodes[idx + 1].stroke
+                  )}
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isActive = false }: LeaderboardTabProps) {
   const { hideYouInLeaderboard, theme, grindBotSkin: myGrindBotSkin } = useDashboardStore();
+  const isMobileViewport = useIsMobile(640);
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
   const [leaderboardFilter, setLeaderboardFilter] = useState<'today' | 'week' | 'month'>('today');
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<'current' | 'previous'>('current');
@@ -127,12 +322,12 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
           </span>
           <Sparkles className="w-3.5 h-3.5 text-yellow-400 animate-spin" style={{ animationDuration: '3s' }} />
         </div>
-        <div className="w-full flex flex-col gap-2 mt-2">
+        <div className="w-full flex flex-col gap-1.5 mt-2">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-amber-950/20 via-black/40 to-yellow-950/20 border border-yellow-500/10 animate-pulse">
-              <div className="flex items-center gap-3">
-                <div className="w-6 h-6 rounded-full bg-yellow-500/20 flex items-center justify-center text-[10px] font-bold text-yellow-400">#{i}</div>
-                <div className="w-7 h-7 rounded-full bg-white/10"></div>
+            <div key={i} className="flex items-center justify-between p-2 rounded-xl bg-gradient-to-r from-amber-950/20 via-black/40 to-yellow-950/20 border border-yellow-500/10 animate-pulse">
+              <div className="flex items-center gap-2.5">
+                <div className="w-5 h-5 rounded-full bg-yellow-500/20 flex items-center justify-center text-[10px] font-bold text-yellow-400">#{i}</div>
+                <div className="w-10 h-10 rounded-full bg-white/10"></div>
                 <div className="h-3 w-24 bg-white/15 rounded"></div>
               </div>
               <div className="h-4 w-16 bg-yellow-500/20 rounded-md"></div>
@@ -145,7 +340,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
 
   return (
     <>
-      <div className="flex flex-col gap-1 md:gap-2 w-full lg:max-w-3xl mx-auto min-w-0 h-full overflow-hidden">
+      <div className="flex flex-col gap-1 md:gap-1.5 w-full lg:max-w-3xl mx-auto min-w-0 h-full overflow-hidden">
         {/* Search Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-1 min-w-0 w-full shrink-0">
           <h4 className="text-xs md:text-sm font-bold flex items-center gap-1 truncate">
@@ -161,9 +356,9 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
           </button>
         </div>
 
-        <div className="flex flex-col gap-1 md:gap-2 w-full lg:max-w-3xl mx-auto min-w-0 h-full overflow-hidden">
+        <div className="flex flex-col gap-1 md:gap-1.5 w-full lg:max-w-3xl mx-auto min-w-0 h-full overflow-hidden">
           {typeof navigator !== 'undefined' && !navigator.onLine && (
-            <div className="w-full px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] md:text-xs font-medium flex items-center justify-between gap-2 shadow-sm my-1 shrink-0 animate-in fade-in">
+            <div className="w-full px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] md:text-xs font-medium flex items-center justify-between gap-2 shadow-sm shrink-0 animate-in fade-in">
               <div className="flex items-center gap-1.5 min-w-0">
                 <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="truncate">Offline Mode: Live ranks won't update.</span>
@@ -172,7 +367,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
             </div>
           )}
 
-          <div className="flex flex-col gap-1.5 w-full shrink-0 items-center justify-center">
+          <div className="flex flex-col gap-1 w-full shrink-0 items-center justify-center">
             <div className="w-full">
               <div className="relative flex w-full bg-black/40 p-0.5 md:p-1 rounded-full border border-white/10 isolate">
                 {(() => {
@@ -205,7 +400,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                           >
                             {opt.label}
                           </button>
-                        )
+                        );
                       })}
                     </>
                   );
@@ -220,7 +415,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                 placeholder="Search user..."
                 value={leaderboardSearch}
                 onChange={(e) => setLeaderboardSearch(e.target.value)}
-                className="w-full bg-black/40 border border-white/10 rounded-full pl-7 pr-3 py-1 md:py-1.5 text-[9px] md:text-xs outline-none focus:border-blue-500/50 transition-colors"
+                className="w-full bg-black/40 border border-white/10 rounded-full pl-7 pr-3 py-1 text-[9px] md:text-xs outline-none focus:border-blue-500/50 transition-colors"
               />
             </div>
           </div>
@@ -229,7 +424,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
             <LeaderboardLoadingSkeleton />
           ) : (
             <div className="flex-1 relative overflow-hidden min-h-0 w-full pb-1">
-              <ScrollableWithArrows className="flex flex-col gap-1.5 w-full min-w-0 pr-1 h-full pb-10">
+              <ScrollableWithArrows className="flex flex-col gap-1 sm:gap-1.5 w-full min-w-0 pr-1 h-full pb-10">
                 {sortedAndFilteredData.length === 0 ? (
                   <p className="text-white/40 italic text-center py-2 text-[9px] md:text-xs">No user found.</p>
                 ) : (
@@ -238,9 +433,12 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                     return sortedAndFilteredData.map((user, index) => {
                       const val = getVal(user) || 0;
                       const isTop3 = index < 3 && val > 0;
-                      const isUserMe = user.isMe && !hideYouInLeaderboard;
+                      const isUserMe = Boolean(user.isMe && !hideYouInLeaderboard);
                       const safeId = user._id || user.id;
-                      const displayName = user.displayName.replace(/\s*\(.*?\)\s*/g, '');
+                      const displayName =
+                        user.isMe && hideYouInLeaderboard
+                          ? (user.stealthName || user.displayName.replace(/\s*\(You\)\s*/gi, '').replace(/\s*\(.*?\)\s*/g, ''))
+                          : user.displayName.replace(/\s*\(.*?\)\s*/g, '');
                       const rowSkin = user.isMe ? myGrindBotSkin : (user.grindBotSkin || 'orb');
                       const rowMood = computeLeaderboardMood({
                         rankIndex: index,
@@ -250,136 +448,150 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                       const rowChar = getCompanionMeta(rowSkin);
 
                       const cardHighlightClass = isUserMe
-                        ? 'bg-gradient-to-r from-blue-500/15 via-indigo-500/10 to-black/50 border-blue-400/45 shadow-[0_0_18px_rgba(59,130,246,0.16)] z-10'
+                        ? 'bg-gradient-to-r from-blue-500/15 via-indigo-500/10 to-black/50 border-blue-400/45 shadow-[0_0_14px_rgba(59,130,246,0.16)] z-10'
                         : isTop3
                           ? index === 0
-                            ? 'bg-gradient-to-r from-amber-500/15 via-yellow-500/5 to-black/55 border-amber-400/40 shadow-[0_0_20px_rgba(245,158,11,0.12)]'
+                            ? 'bg-gradient-to-r from-amber-500/15 via-yellow-500/5 to-black/55 border-amber-400/40 shadow-[0_0_16px_rgba(245,158,11,0.12)]'
                             : index === 1
                               ? 'bg-gradient-to-r from-slate-300/10 via-white/[0.03] to-black/50 border-slate-300/30'
                               : 'bg-gradient-to-r from-orange-500/12 via-amber-700/5 to-black/50 border-amber-600/35'
                           : 'bg-black/45 border-white/10 hover:bg-black/65 hover:border-white/20';
 
+                      const rankCornerClass = isTop3
+                        ? index === 0
+                          ? 'bg-yellow-400 text-slate-950 border-yellow-300 shadow-[0_0_10px_rgba(250,204,21,0.5)]'
+                          : index === 1
+                            ? 'bg-slate-200 text-slate-900 border-slate-100'
+                            : 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-white/10 text-white/80 border-white/15';
+
                       return (
-                        <div key={safeId} className={`flex items-center gap-2.5 sm:gap-3.5 p-2.5 sm:p-3 rounded-2xl border transition-all w-full min-w-0 shadow-md ${cardHighlightClass}`}>
-                        
-                        {/* LEFT: Rank + Unified Time-Alternating Profile / Companion Slot (Same Large Size) */}
-                        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                          <span className={`font-black text-base sm:text-xl md:text-2xl leading-none tracking-tighter min-w-[20px] sm:min-w-[26px] text-center ${isTop3 ? (index === 0 ? 'text-yellow-400 drop-shadow-[0_0_8px_rgba(234,179,8,0.65)]' : index === 1 ? 'text-gray-200' : 'text-amber-500') : 'text-white/55'}`}>
-                            {index + 1}
+                        <div
+                          key={safeId}
+                          className={`relative flex items-center gap-2.5 sm:gap-3.5 px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl border transition-all w-full min-w-0 shadow-sm ${cardHighlightClass}`}
+                        >
+                          {/* TOP-LEFT BORDER RANK BADGE */}
+                          <span
+                            className={`absolute top-0 left-0 z-20 px-1.5 py-0.5 rounded-tl-[11px] rounded-br-lg border-r border-b font-black text-[9.5px] sm:text-[11px] leading-none tracking-tighter ${rankCornerClass}`}
+                          >
+                            #{index + 1}
                           </span>
 
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!showCompanionSlot && user.profilePicture) {
-                                setSelectedImageOverlay({ url: user.profilePicture, title: displayName });
-                              } else {
-                                setSelectedCompanionOverlay({
-                                  skin: rowSkin,
-                                  mood: rowMood,
-                                  displayName,
-                                  rank: index + 1,
-                                  focusMins: val,
-                                  profilePicture: user.profilePicture,
-                                });
+                          {/* LEFT COLUMN: Profile/Companion Slot (Larger on Desktop) */}
+                          <div className="flex flex-col items-center justify-center shrink-0 pt-2 sm:pt-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!showCompanionSlot && user.profilePicture) {
+                                  setSelectedImageOverlay({ url: user.profilePicture, title: displayName });
+                                } else {
+                                  setSelectedCompanionOverlay({
+                                    skin: rowSkin,
+                                    mood: rowMood,
+                                    displayName,
+                                    rank: index + 1,
+                                    focusMins: val,
+                                    profilePicture: user.profilePicture,
+                                  });
+                                }
+                              }}
+                              className="relative w-[46px] h-[46px] sm:w-[72px] sm:h-[72px] md:w-[80px] md:h-[80px] flex items-center justify-center shrink-0 cursor-pointer group/slot hover:scale-105 active:scale-95 transition-transform focus:outline-none"
+                              title={
+                                showCompanionSlot
+                                  ? `${displayName}'s companion: ${rowChar.name} — Tap to enlarge`
+                                  : `${displayName}'s profile — Tap to enlarge`
                               }
-                            }}
-                            className="relative w-[56px] h-[56px] sm:w-[62px] sm:h-[62px] flex items-center justify-center shrink-0 cursor-pointer group/slot hover:scale-105 active:scale-95 transition-transform focus:outline-none"
-                            title={showCompanionSlot ? `${displayName}'s companion: ${rowChar.name} — Tap to enlarge` : `${displayName}'s profile — Tap to enlarge`}
-                          >
-                            {/* Companion Layer */}
-                            <div
-                              className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ${
-                                showCompanionSlot ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
-                              }`}
                             >
-                              <GrindBotAvatar skin={rowSkin} mood={rowMood} size={56} showEmote={true} />
-                            </div>
+                              {/* Companion Layer */}
+                              <div
+                                className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ${
+                                  showCompanionSlot ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
+                                }`}
+                              >
+                                <GrindBotAvatar
+                                  skin={rowSkin}
+                                  mood={rowMood}
+                                  size={isMobileViewport ? 46 : 74}
+                                  showEmote={true}
+                                />
+                              </div>
 
-                            {/* Profile Picture / Initial Layer (Matched Large Companion Size) */}
-                            <div
-                              className={`absolute inset-0.5 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center font-black text-lg sm:text-xl text-white overflow-hidden border-2 border-white/20 shadow-[0_0_14px_rgba(59,130,246,0.28)] transition-all duration-500 ${
-                                !showCompanionSlot ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
-                              }`}
-                            >
-                              {user.profilePicture ? (
-                                <img src={user.profilePicture} alt={displayName} className="w-full h-full object-cover" />
-                              ) : (
-                                <span>{displayName.charAt(0).toUpperCase()}</span>
+                              {/* Profile Picture / Initial Layer */}
+                              <div
+                                className={`absolute inset-0.5 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center font-black text-base sm:text-2xl text-white overflow-hidden border border-white/25 shadow-[0_0_14px_rgba(59,130,246,0.28)] transition-all duration-500 ${
+                                  !showCompanionSlot ? 'opacity-100 scale-100' : 'opacity-0 scale-90 pointer-events-none'
+                                }`}
+                              >
+                                {user.profilePicture ? (
+                                  <img src={user.profilePicture} alt={displayName} className="w-full h-full object-cover" />
+                                ) : (
+                                  <span>{displayName.charAt(0).toUpperCase()}</span>
+                                )}
+                              </div>
+                            </button>
+                          </div>
+
+                          {/* RIGHT CARD BODY: Top Row (Name + Single-Line Streak & Max) + Bottom Row (Focus Time + Timeline) */}
+                          <div className="flex flex-col min-w-0 flex-1 justify-center gap-1.5">
+                            {/* TOP ROW: Name + Single-Line Streak & Max Streak Next To Name */}
+                            <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                <span
+                                  className={`font-extrabold text-[13px] sm:text-base md:text-[17px] tracking-normal break-words whitespace-normal leading-snug min-w-0 ${
+                                    isUserMe ? 'text-sky-300' : isTop3 && index === 0 ? 'text-amber-100' : 'text-white'
+                                  }`}
+                                >
+                                  {displayName}
+                                </span>
+                                {isUserMe && (
+                                  <span className="text-[8.5px] sm:text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 shrink-0 leading-none">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+
+                              {(user.streak > 0 || user.maxStreak > 0) && (
+                                <div className="inline-flex items-center gap-1.5 bg-red-500/20 border border-red-500/35 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shrink-0 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] text-red-200 font-black leading-none">
+                                    <Flame className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-red-400 shrink-0" />
+                                    {user.streak}d
+                                  </span>
+                                  <span className="text-red-300/45 text-[9px] leading-none">•</span>
+                                  <span className="text-[9.5px] sm:text-[10.5px] text-red-200/90 font-bold leading-none">
+                                    Max {user.maxStreak || 0}d
+                                  </span>
+                                </div>
                               )}
                             </div>
-                          </button>
-                        </div>
 
-                        {/* RIGHT CARD BODY: Top (Large Full-Width Name + Streak) & Bottom (Big Focus Time + Timestamps) */}
-                        <div className="flex flex-col min-w-0 flex-1 justify-center gap-1.5">
-                          {/* TOP SECTION: Name expands right up to Streak Count */}
-                          <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                            <span className={`font-black text-sm sm:text-base md:text-lg tracking-wide truncate leading-tight flex-1 min-w-0 ${isUserMe ? 'text-sky-300' : isTop3 && index === 0 ? 'text-amber-100' : 'text-white'}`}>
-                              {displayName}
-                            </span>
-                            {(user.streak > 0 || user.maxStreak > 0) && (
-                              <div className="flex items-center gap-1 bg-red-500/20 border border-red-500/35 px-2 py-0.5 rounded-full shrink-0 shadow-sm">
-                                <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-red-400 shrink-0" />
-                                <span className="text-[10px] sm:text-xs text-red-200 font-extrabold leading-none whitespace-nowrap">
-                                  {user.streak}d <span className="text-red-300/75 font-semibold text-[9px] sm:text-[10px]">(Max:{user.maxStreak || 0})</span>
+                            {/* BOTTOM ROW: Large Focus Time + Bigger Routine Timeline */}
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 w-full min-w-0">
+                              <div className="flex items-baseline shrink-0">
+                                <span
+                                  className={`font-mono font-black text-xl sm:text-2xl md:text-[26px] tracking-tight leading-none ${
+                                    val > 0
+                                      ? isTop3 && index === 0
+                                        ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]'
+                                        : 'text-emerald-300'
+                                      : 'text-white/40'
+                                  }`}
+                                >
+                                  {Math.floor(val / 60)}
+                                  <span className="text-xs sm:text-sm font-bold opacity-70 ml-0.5 mr-1">h</span>
+                                  {val % 60}
+                                  <span className="text-xs sm:text-sm font-bold opacity-70 ml-0.5">m</span>
                                 </span>
                               </div>
-                            )}
-                          </div>
 
-                          {/* RIGHT DOWN BELOW NAME: Prominent Large Focus Time + Routine Badges */}
-                          <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 w-full">
-                            <div className="flex items-baseline gap-1 shrink-0">
-                              <span className={`font-mono font-black text-lg sm:text-xl md:text-2xl tracking-tight leading-none ${
-                                val > 0
-                                  ? isTop3 && index === 0
-                                    ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]'
-                                    : 'text-emerald-300'
-                                  : 'text-white/40'
-                              }`}>
-                                {Math.floor(val / 60)}<span className="text-xs sm:text-sm font-bold opacity-65 ml-0.5 mr-1">h</span>{val % 60}<span className="text-xs sm:text-sm font-bold opacity-65 ml-0.5">m</span>
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 min-w-0">
-                              {user.wakeupTime && (
-                                <div className="flex items-center gap-1 bg-blue-500/15 border border-blue-500/25 px-1.5 py-0.5 rounded-md shrink-0">
-                                  <span className="text-[8.5px] sm:text-[10px] text-blue-300/80 font-medium leading-none">Wake:</span>
-                                  <span className="text-[9px] sm:text-[10.5px] text-blue-100 font-bold leading-none whitespace-nowrap">
-                                    {new Date(user.wakeupTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                  </span>
-                                </div>
-                              )}
-                              {user.workStartedTime && (
-                                <div className="flex items-center gap-1 bg-orange-500/15 border border-orange-500/25 px-1.5 py-0.5 rounded-md shrink-0">
-                                  <span className="text-[8.5px] sm:text-[10px] text-orange-300/80 font-medium leading-none">Start:</span>
-                                  <span className="text-[9px] sm:text-[10.5px] text-orange-100 font-bold leading-none whitespace-nowrap">
-                                    {new Date(user.workStartedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                  </span>
-                                </div>
-                              )}
-                              {user.bedTime && (
-                                <div className="flex items-center gap-1 bg-indigo-500/15 border border-indigo-500/25 px-1.5 py-0.5 rounded-md shrink-0">
-                                  <span className="text-[8.5px] sm:text-[10px] text-indigo-300/80 font-medium leading-none">Active:</span>
-                                  <span className="text-[9px] sm:text-[10.5px] text-indigo-100 font-bold leading-none whitespace-nowrap">
-                                    {(() => {
-                                      const d = new Date(user.bedTime);
-                                      const today = new Date();
-                                      if (d.getDate() === today.getDate() && d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()) {
-                                        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                      }
-                                      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-                                    })()}
-                                  </span>
-                                </div>
-                              )}
+                              <RoutineTimeline
+                                wakeupTime={user.wakeupTime}
+                                workStartedTime={user.workStartedTime}
+                                bedTime={user.bedTime}
+                              />
                             </div>
                           </div>
                         </div>
-                        
-                      </div>
                       );
                     });
                   })()
@@ -390,8 +602,9 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
         </div>
 
         {showInfoModal && (
-          <LeaderboardInfo 
-          close = {()=>setShowInfoModal(false)} />
+          <LeaderboardInfo
+            close={() => setShowInfoModal(false)}
+          />
         )}
       </div>
 
