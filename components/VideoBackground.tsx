@@ -118,20 +118,12 @@ export default function VideoBackground() {
     findValidPeekFallback();
   }, [isMissing, isPeekActive, peekModeWallpaper, isMobile, customMobileWallpapers, customDesktopWallpapers]);
 
-  if (!hasMounted) {
-    return <div className="fixed inset-0 -z-20 bg-[#05070d]" />;
-  }
-
-  // Wait cleanly for IndexedDB custom blob resolution instead of briefly downloading a fallback wallpaper
   const isResolvingCustom = effectiveBgSrc.startsWith('custom-') && !resolvedUrl && !isMissing;
-  if (isResolvingCustom) {
-    return <div className="fixed inset-0 -z-20 bg-[#05070d]" />;
-  }
-
   const finalUrl = isMissing || !resolvedUrl ? fallbackUrl : resolvedUrl;
   const finalIsVideo = isMissing || !resolvedUrl ? Boolean(/\.(mp4|webm)$/i.test(fallbackUrl)) : isVideo;
 
   useEffect(() => {
+    if (!hasMounted || isResolvingCustom) return;
     const el = videoRef.current;
     if (!el || !finalIsVideo) return;
     if (isOccluded) {
@@ -141,7 +133,16 @@ export default function VideoBackground() {
     } else {
       el.play().catch(() => {});
     }
-  }, [isOccluded, finalIsVideo, finalUrl]);
+  }, [hasMounted, isResolvingCustom, isOccluded, finalIsVideo, finalUrl]);
+
+  if (!hasMounted) {
+    return <div className="fixed inset-0 -z-20 bg-[#05070d]" />;
+  }
+
+  // Wait cleanly for IndexedDB custom blob resolution instead of briefly downloading a fallback wallpaper
+  if (isResolvingCustom) {
+    return <div className="fixed inset-0 -z-20 bg-[#05070d]" />;
+  }
 
   return (
     <>
