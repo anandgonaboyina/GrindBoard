@@ -775,6 +775,46 @@ mod win_wallpaper {
         })
     }
 
+    pub fn try_sync_overlay_hit_test_at_cursor() {
+        let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if ov_raw == 0 {
+            return;
+        }
+        let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
+        if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
+            OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
+            return;
+        }
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return;
+        }
+        let Ok(guard) = overlay_rects_store().try_lock() else {
+            return;
+        };
+        let inside = guard.iter().any(|r| {
+            r.width > 0
+                && r.height > 0
+                && pt.x >= r.x
+                && pt.x < r.x + r.width
+                && pt.y >= r.y
+                && pt.y < r.y + r.height
+        });
+        drop(guard);
+        let want_transparent = !inside;
+        if OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent {
+            unsafe {
+                let ex = GetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE);
+                let next_ex = if want_transparent {
+                    ex | (WS_EX_TRANSPARENT.0 as isize)
+                } else {
+                    ex & !(WS_EX_TRANSPARENT.0 as isize)
+                };
+                let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+            }
+        }
+    }
+
     pub fn sync_overlay_hit_test_at_cursor() {
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         if ov_raw == 0 {
@@ -1265,6 +1305,59 @@ mod win_wallpaper {
 
         let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
+
+        // Guarantee button-up always releases desktop drag/press state regardless of active window
+        if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
+            if msg == WM_LBUTTONUP {
+                let was_pressed = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
+                LBUTTON_DOWN.store(false, Ordering::SeqCst);
+                if !MBUTTON_DOWN.load(Ordering::Relaxed) {
+                    PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
+                }
+                if was_pressed {
+                    if let Some(app) = HOOK_APP_HANDLE.get() {
+                        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                        if main_raw != 0 {
+                            let count = LAST_CLICK_COUNT.load(Ordering::Relaxed).max(1);
+                            dispatch_mouse_button(app, main_raw, false, "left", count, ms.pt.x, ms.pt.y);
+                        }
+                    }
+                    return CallNextHookEx(None, code, wparam, lparam);
+                }
+            } else if msg == WM_MBUTTONUP {
+                let was_pressed = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
+                MBUTTON_DOWN.store(false, Ordering::SeqCst);
+                if !LBUTTON_DOWN.load(Ordering::Relaxed) {
+                    PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
+                }
+                if was_pressed {
+                    if let Some(app) = HOOK_APP_HANDLE.get() {
+                        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                        if main_raw != 0 {
+                            let count = LAST_CLICK_COUNT.load(Ordering::Relaxed).max(1);
+                            dispatch_mouse_button(app, main_raw, false, "middle", count, ms.pt.x, ms.pt.y);
+                        }
+                    }
+                    return CallNextHookEx(None, code, wparam, lparam);
+                }
+            } else if RBUTTON_ON_COMPANION.swap(false, Ordering::AcqRel) {
+                if let Some(app) = HOOK_APP_HANDLE.get() {
+                    let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                    if main_raw != 0 {
+                        dispatch_mouse_button(app, main_raw, false, "right", 1, ms.pt.x, ms.pt.y);
+                    }
+                }
+                return LRESULT(1);
+            }
+        }
+
+        // On discrete button presses, update overlay hit-test non-blockingly so first click lands cleanly
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
+            && OVERLAY_VISIBLE.load(Ordering::Relaxed)
+            && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
+        {
+            try_sync_overlay_hit_test_at_cursor();
+        }
 
         // Lock-free fast-path: zero Mutex locks, IPC, or SetWindowLongPtrW inside WH_MOUSE_LL
         if !WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed)
@@ -2346,6 +2439,7 @@ mod win_wallpaper {
         OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
             unsafe {
                 let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 if visible {
@@ -2356,6 +2450,10 @@ mod win_wallpaper {
                     }
                     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
                 } else {
+                    // Always re-arm WS_EX_TRANSPARENT when hiding so invisible overlay never swallows clicks
+                    OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
+                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as isize));
                     let _ = ShowWindow(hwnd, SW_HIDE);
                     let _ = SetWindowPos(
                         hwnd,
@@ -2494,14 +2592,14 @@ mod win_wallpaper {
                     | WS_EX_DLGMODALFRAME.0
                     | WS_EX_STATICEDGE.0
                     | WS_EX_NOACTIVATE.0
-                    | WS_EX_TRANSPARENT.0
-                    | WS_EX_TOPMOST.0) as isize;
-                let new_ex = (ex_style & !strip_ex) | (WS_EX_TOOLWINDOW.0 as isize);
+                    | WS_EX_TRANSPARENT.0) as isize;
+                let new_ex =
+                    (ex_style & !strip_ex) | (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0) as isize;
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
 
                 let _ = SetWindowPos(
                     hwnd,
-                    Some(HWND_TOP),
+                    Some(HWND_TOPMOST),
                     pos.0,
                     pos.1,
                     size.0.max(320),
@@ -2743,7 +2841,7 @@ fn close_all_overlay_windows(app: &AppHandle) {
 }
 
 #[tauri::command]
-fn open_notes_window(
+async fn open_notes_window(
     app: AppHandle,
     x: Option<i32>,
     y: Option<i32>,
@@ -2786,11 +2884,12 @@ fn open_notes_window(
         .decorations(false)
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
+        .always_on_top(true)
         .skip_taskbar(true)
         .shadow(false)
         .resizable(false)
         .focused(true)
-        .visible(false)
+        .visible(true)
         .inner_size(logical_w, logical_h)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
@@ -2830,7 +2929,7 @@ fn set_notes_window_bounds(app: AppHandle, x: i32, y: i32, width: i32, height: i
 }
 
 #[tauri::command]
-fn close_notes_window(app: AppHandle) -> Result<(), String> {
+async fn close_notes_window(app: AppHandle) -> Result<(), String> {
     win_wallpaper::clear_notes_window_tracking();
     if let Some(win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
         let _ = win.hide();
@@ -2840,7 +2939,7 @@ fn close_notes_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
+async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
     let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
     let scale = app
         .primary_monitor()
@@ -2892,7 +2991,7 @@ fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
+async fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
     win_wallpaper::clear_idle_overlay_tracking();
     if let Some(win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
         let _ = win.hide();
@@ -2904,8 +3003,8 @@ fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
 fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
     cfg.quick_toggles = false;
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
-    if cfg.any_enabled() && !plain_desktop {
-        ensure_single_overlay_window(app, true)?;
+    if cfg.any_enabled() {
+        ensure_single_overlay_window(app, !plain_desktop)?;
     } else {
         close_single_overlay_window(app);
     }
@@ -2938,8 +3037,12 @@ fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
         .lock()
         .map(|g| *g)
         .unwrap_or_default();
-    if !cfg.any_enabled() || plain_desktop {
+    if !cfg.any_enabled() {
         close_single_overlay_window(app);
+    } else if plain_desktop {
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+        }
     } else {
         let _ = ensure_single_overlay_window(app, true);
     }

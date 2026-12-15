@@ -1755,10 +1755,13 @@ export function CompanionPickerModal({
 
   if (!mounted || !isOpen) return null;
 
+  const isOverlayRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10060] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+      className={`fixed inset-0 z-[10060] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150 ${
+        isOverlayRoute ? 'bg-transparent' : 'bg-slate-950/80 backdrop-blur-md'
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1949,10 +1952,13 @@ export function GrindBotSettingsModal({
 
   if (!mounted || !isOpen) return null;
 
+  const isOverlayRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10060] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+      className={`fixed inset-0 z-[10060] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150 ${
+        isOverlayRoute ? 'bg-transparent' : 'bg-slate-950/80 backdrop-blur-md'
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

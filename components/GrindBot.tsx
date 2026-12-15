@@ -77,6 +77,7 @@ export interface GrindBotProps {
   overlayOriginCss?: { x: number; y: number };
   overlayWorkAreaCss?: { width: number; height: number };
   onFullscreenOverlayChange?: (isOpen: boolean) => void;
+  onRadialMenuOpenChange?: (isOpen: boolean) => void;
   onDragActiveChange?: (dragging: boolean) => void;
   onIdlePointChanged?: () => void;
   onOpenNotes?: () => void;
@@ -100,6 +101,7 @@ export default function GrindBot({
   overlayOriginCss,
   overlayWorkAreaCss,
   onFullscreenOverlayChange,
+  onRadialMenuOpenChange,
   onDragActiveChange,
   onIdlePointChanged,
   onOpenNotes,
@@ -309,20 +311,29 @@ export default function GrindBot({
     return () => clearInterval(id);
   }, [effectiveGrindBotOpen, pendingToday.length, isOccluded, isOverlayMode]);
 
-  // Overlay fullscreen modal state notifications
+  // Overlay fullscreen modal vs floating radial menu state notifications
   useEffect(() => {
     if (!isOverlayMode) return;
     onFullscreenOverlayChange?.(
-      Boolean(isModalMounted || radialMenuState || isHeroPickerOpen || isSystemSettingsOpen),
+      Boolean(isModalMounted || isHeroPickerOpen || isSystemSettingsOpen),
     );
   }, [
     isOverlayMode,
     isModalMounted,
-    radialMenuState,
     isHeroPickerOpen,
     isSystemSettingsOpen,
     onFullscreenOverlayChange,
   ]);
+
+  useEffect(() => {
+    if (!isOverlayMode) return;
+    const isMenuOpen = Boolean(radialMenuState);
+    onRadialMenuOpenChange?.(isMenuOpen);
+    if (!isMenuOpen) return;
+    const closeOnBlur = () => setRadialMenuState(null);
+    window.addEventListener('blur', closeOnBlur);
+    return () => window.removeEventListener('blur', closeOnBlur);
+  }, [isOverlayMode, radialMenuState, onRadialMenuOpenChange]);
 
   // Live Today Rank Check: triggers on mount & whenever todayMins updates (desktop main window only)
   useEffect(() => {

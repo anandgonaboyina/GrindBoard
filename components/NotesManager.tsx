@@ -1365,29 +1365,6 @@ function NotepadModal({
             <span className="text-[11px] font-bold tracking-wide">New</span>
           </button>
         </div>
-
-        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner) */}
-        {!isFullscreen && (
-          <>
-            <div
-              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
-              title="Drag to resize width"
-              className="hidden sm:block absolute top-12 bottom-4 right-0 w-1.5 cursor-ew-resize z-30 hover:bg-blue-400/30 transition-colors"
-            />
-            <div
-              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
-              title="Drag to resize height"
-              className="hidden sm:block absolute left-4 right-4 bottom-0 h-1.5 cursor-ns-resize z-30 hover:bg-blue-400/30 transition-colors"
-            />
-            <div
-              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
-              title="Drag corner to resize Notes window"
-              className="hidden sm:flex items-end justify-end p-1 absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize z-40 group"
-            >
-              <span className={`w-2.5 h-2.5 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
-            </div>
-          </>
-        )}
       </div>
     </>
   );
@@ -1426,14 +1403,30 @@ function NotepadModal({
         }
         className={`pointer-events-auto ${
           isStandaloneWindow ? 'relative w-full h-full' : 'fixed'
-        } flex flex-col md:flex-row ${
-          isFullscreen || isStandaloneWindow
-            ? 'rounded-2xl border'
-            : 'rounded-2xl border'
-        } ${
+        } flex flex-col rounded-2xl border ${
           isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
         } shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
       >
+        {/* Top Horizontal Drag Handle Bar */}
+        {!isFullscreen && (
+          <div
+            onPointerDown={(e) => startWindowInteraction('drag', e)}
+            title="Drag horizontally/vertically to move Notes"
+            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none border-b cursor-grab active:cursor-grabbing group ${
+              isLight
+                ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
+                : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
+            }`}
+          >
+            <div
+              className={`w-14 h-1.5 rounded-full transition-all group-hover:w-20 ${
+                isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
+              }`}
+            />
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row relative overflow-hidden">
         {/* Desktop Left Sidebar (Collapsible chatbot-style side panel) */}
         <div
           className={`hidden md:flex relative shrink-0 h-full overflow-hidden transition-all duration-200 ${
@@ -2168,6 +2161,7 @@ function NotepadModal({
               )}
             </div>
           )}
+        </div>
         </div>
 
         {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner) */}

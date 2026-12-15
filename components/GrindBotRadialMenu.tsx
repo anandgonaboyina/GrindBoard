@@ -180,18 +180,21 @@ export default function GrindBotRadialMenu({
 
   return (
     <div
-      data-overlay-interactive="true"
-      className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none pointer-events-auto"
+      className={`fixed inset-0 z-[9980] ${
+        isOverlayMode ? 'bg-transparent pointer-events-none' : 'bg-black/30 backdrop-blur-[2px] pointer-events-auto animate-in fade-in duration-150 touch-none'
+      }`}
       onPointerDown={(e) => {
         backdropPointerDownRef.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
+        if (isOverlayMode) return;
         if (!backdropPointerDownRef.current) return;
         backdropPointerDownRef.current = false;
         if (e.target === e.currentTarget) onClose();
       }}
       onContextMenu={(e) => {
         e.preventDefault();
+        if (isOverlayMode) return;
         if (backdropPointerDownRef.current) {
           backdropPointerDownRef.current = false;
           onClose();
@@ -216,7 +219,9 @@ export default function GrindBotRadialMenu({
             borderColor: `${accentHex}55`,
             boxShadow: `0 0 36px ${glowRgba}, inset 0 0 24px rgba(15, 23, 42, 0.75)`,
           }}
-          className="absolute inset-4 rounded-full bg-slate-950/75 border backdrop-blur-xl pointer-events-none"
+          className={`absolute inset-4 rounded-full border pointer-events-none ${
+            isOverlayMode ? 'bg-slate-950/92' : 'bg-slate-950/75 backdrop-blur-xl'
+          }`}
         />
 
         {/* Center Hub Close Button */}

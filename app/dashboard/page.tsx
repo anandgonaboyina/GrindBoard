@@ -412,7 +412,7 @@ export default function Dashboard() {
 
           {showDock && (
             <div style={{ bottom: isMobile ? `${8 + dockOffset}px` : `${72 + dockOffset}px`, transform: `translateX(-50%) scale(${isMobile ? mobileDashboardScale : dockScale})`, transformOrigin: 'bottom center' }} className={(!isHidden || !hideConfig.dock) ? "block absolute left-1/2 z-50 transition-all duration-300 w-[calc(100vw-16px)] max-w-md sm:w-auto sm:max-w-none flex justify-center" : 'hidden'}>
-              <Dock onOpenNotes={() => console.log('Open Notes clicked')} />
+              <Dock onOpenNotes={() => useDashboardStore.getState().toggleNotes()} />
             </div>
           )}
         </div>

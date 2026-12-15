@@ -104,6 +104,7 @@ export default function OverlayPage() {
   const [isCompanionDragging, setIsCompanionDragging] = useState(false);
   const [isPillExpanded, setIsPillExpanded] = useState(false);
   const [isCompanionFullscreen, setIsCompanionFullscreen] = useState(false);
+  const [isCompanionRadialMenuOpen, setIsCompanionRadialMenuOpen] = useState(false);
   const [isTasksModalOpen, setIsTasksModalOpen] = useState(false);
   const [isTimetableModalOpen, setIsTimetableModalOpen] = useState(false);
   const [isLeaderboardModalOpen, setIsLeaderboardModalOpen] = useState(false);
@@ -296,8 +297,8 @@ export default function OverlayPage() {
       }
     }
 
-    // During drag, expand overlay window to full work area so widgets glide freely without edge clipping
-    if (isAnyDragging) {
+    // During drag or open radial menu, expand transparent HWND to full work area while keeping ONLY widget rects clickable
+    if (isAnyDragging || isCompanionRadialMenuOpen) {
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       void tauriInvoke('update_overlay_layout', {
         x: workAreaPhys.x,
@@ -333,7 +334,7 @@ export default function OverlayPage() {
       height: nextWinPhysH,
       rects: interactiveRects,
     });
-  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
@@ -374,6 +375,7 @@ export default function OverlayPage() {
     pillDragPreview,
     isPillExpanded,
     isAnyFullModalOpen,
+    isCompanionRadialMenuOpen,
     isAnyDragging,
     snapshot.isAlarmPlaying,
     snapshot.timerEndAt,
@@ -412,7 +414,7 @@ export default function OverlayPage() {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-  const activeOrigin = isAnyDragging ? { x: 0, y: 0 } : windowOriginCss;
+  const activeOrigin = isAnyDragging || isCompanionRadialMenuOpen ? { x: 0, y: 0 } : windowOriginCss;
 
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
@@ -481,6 +483,7 @@ export default function OverlayPage() {
             overlayOriginCss={activeOrigin}
             overlayWorkAreaCss={{ width: workCssW, height: workCssH }}
             onFullscreenOverlayChange={setIsCompanionFullscreen}
+            onRadialMenuOpenChange={setIsCompanionRadialMenuOpen}
             onDragActiveChange={setIsCompanionDragging}
             onIdlePointChanged={() => {
               syncLayoutToTauri();
