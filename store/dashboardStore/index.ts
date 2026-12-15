@@ -61,7 +61,7 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
 const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
+  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
@@ -240,6 +240,17 @@ export const useDashboardStore = create<DashboardState>()(
         const safe = Math.max(48, Math.min(120, Math.round(Number(size) || 76)));
         queueSetting('grindBotMobileSize', safe);
         return { grindBotMobileSize: safe };
+      }),
+      grindBotIdleNudgeEnabled: true,
+      setGrindBotIdleNudgeEnabled: (enabled) => set(() => {
+        queueSetting('grindBotIdleNudgeEnabled', enabled);
+        return { grindBotIdleNudgeEnabled: enabled };
+      }),
+      grindBotIdleNudgeMins: 15,
+      setGrindBotIdleNudgeMins: (mins) => set(() => {
+        const safe = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
+        queueSetting('grindBotIdleNudgeMins', safe);
+        return { grindBotIdleNudgeMins: safe };
       }),
 
       grindTargets: [],

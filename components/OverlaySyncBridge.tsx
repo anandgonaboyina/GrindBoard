@@ -17,7 +17,9 @@ import {
   isTauriDesktop,
   readOverlayWidgetsConfig,
   saveOverlayWidgetsConfig,
+  setIdleNudgeActiveState,
   tauriInvoke,
+  writeIdleLastFocusAt,
   writeOverlaySnapshot,
 } from '@/lib/desktopOverlay';
 
@@ -78,6 +80,10 @@ export default function OverlaySyncBridge({
   // Publish live dashboard snapshot whenever relevant state updates
   useEffect(() => {
     writeOverlaySnapshot(buildSnapshot());
+    if (timerEndAt || stopwatchStartTime) {
+      writeIdleLastFocusAt(Date.now());
+      setIdleNudgeActiveState(false);
+    }
   }, [
     timerEndAt,
     timerPausedLeft,

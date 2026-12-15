@@ -79,6 +79,7 @@ export type OverlayCommand =
   | { type: 'OPEN_PLANS' }
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
+  | { type: 'IDLE_NUDGE_CHANGED'; active: boolean; cooldownUntil?: number; lastFocusAt?: number }
   | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' };
 
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';
@@ -86,6 +87,10 @@ export const OVERLAY_SNAPSHOT_STORAGE_KEY = 'grindboard_overlay_snapshot';
 export const OVERLAY_PLAIN_DESKTOP_KEY = 'grindboard_overlay_plain_desktop';
 export const TOP_PILL_LAYOUT_STORAGE_KEY = 'grindboard_top_pill_layout_v1';
 export const COMPANION_OVERLAY_LAYOUT_STORAGE_KEY = 'grindboard_companion_overlay_layout_v2';
+export const IDLE_LAST_FOCUS_AT_KEY = 'grindboard_last_focus_active_at';
+export const IDLE_NUDGE_COOLDOWN_UNTIL_KEY = 'grindboard_nudge_cooldown_until';
+export const IDLE_NUDGE_ACTIVE_KEY = 'grindboard_idle_nudge_active';
+export const IDLE_NUDGE_COOLDOWN_MS = 5 * 60 * 1000;
 export const OVERLAY_BROADCAST_CHANNEL = 'grindboard-overlay-sync';
 
 export const DEFAULT_OVERLAY_WIDGETS: OverlayWidgetsConfig = {
@@ -518,6 +523,103 @@ export function useDesktopOverlayVisibility(): {
     isDesktop && Boolean(overlayWidgets[key]) && !plainDesktop;
 
   return { isDesktop, overlayWidgets, plainDesktop, isOverlayActiveFor };
+}
+
+export function readIdleLastFocusAt(): number {
+  if (typeof window === 'undefined') return Date.now();
+  try {
+    const raw = localStorage.getItem(IDLE_LAST_FOCUS_AT_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    const now = Date.now();
+    localStorage.setItem(IDLE_LAST_FOCUS_AT_KEY, String(now));
+    return now;
+  } catch {
+    return Date.now();
+  }
+}
+
+export function writeIdleLastFocusAt(ts: number = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(IDLE_LAST_FOCUS_AT_KEY, String(ts));
+  } catch {}
+}
+
+export function readIdleNudgeCooldownUntil(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem(IDLE_NUDGE_COOLDOWN_UNTIL_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setIdleNudgeActiveState(active: boolean, cooldownUntil?: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(IDLE_NUDGE_ACTIVE_KEY, active ? '1' : '0');
+    if (typeof cooldownUntil === 'number') {
+      localStorage.setItem(IDLE_NUDGE_COOLDOWN_UNTIL_KEY, String(cooldownUntil));
+    }
+  } catch {}
+  window.dispatchEvent(new CustomEvent('grindboard-idle-nudge', { detail: active }));
+  broadcastOverlayMessage({
+    type: 'IDLE_NUDGE_CHANGED',
+    active,
+    cooldownUntil,
+  });
+}
+
+export function triggerIdleNudgeCooldown(ms: number = IDLE_NUDGE_COOLDOWN_MS): number {
+  const until = Date.now() + ms;
+  setIdleNudgeActiveState(false, until);
+  return until;
+}
+
+export function useIdleNudgeActive(): boolean {
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    try {
+      setActive(localStorage.getItem(IDLE_NUDGE_ACTIVE_KEY) === '1');
+    } catch {}
+
+    const onCustom = (ev: Event) => {
+      setActive(Boolean((ev as CustomEvent<boolean>).detail));
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === IDLE_NUDGE_ACTIVE_KEY) {
+        setActive(ev.newValue === '1');
+      }
+    };
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
+        : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data as OverlayCommand;
+        if (msg?.type === 'IDLE_NUDGE_CHANGED') {
+          setActive(Boolean(msg.active));
+        }
+      };
+    }
+
+    window.addEventListener('grindboard-idle-nudge', onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('grindboard-idle-nudge', onCustom);
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, []);
+
+  return active;
 }
 
 export function useWallpaperOccluded(): boolean {

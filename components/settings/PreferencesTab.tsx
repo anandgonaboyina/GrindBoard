@@ -16,6 +16,7 @@ import {
   readOverlayWidgetsConfig,
   saveOverlayWidgetsConfig,
   tauriInvoke,
+  useCompanionOverlayLayout,
 } from '@/lib/desktopOverlay';
 import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette } from 'lucide-react';
 
@@ -92,10 +93,12 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     lockedWidgets, toggleWidgetLock,
     showQuote, showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
     showGrindBot, setShowGrindBot, grindBotSkin,
-    grindBotLocked, setGrindBotLocked, grindBotDesktopPos, setGrindBotDesktopPos,
     grindBotDesktopSize, setGrindBotDesktopSize, grindBotMobileSize, setGrindBotMobileSize,
+    grindBotIdleNudgeEnabled, setGrindBotIdleNudgeEnabled,
+    grindBotIdleNudgeMins, setGrindBotIdleNudgeMins,
     startTour, toggleSettings
   } = useDashboardStore();
+  const [companionLayout, updateCompanionLayout] = useCompanionOverlayLayout();
   const activeCompanionMeta = getCompanionMeta(grindBotSkin);
 
   // Optimized: Memoize the massive array of widget toggles so it doesn't rebuild on every render
@@ -259,23 +262,61 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
             </div>
           )}
           {showGrindBot && (
+            <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[10px] text-white/85 font-bold">Idle Focus Nudge (Auto-Point)</span>
+                  <span className="text-[8.5px] text-white/50 leading-snug">
+                    Companion auto-moves to point at Focus Pill when no timer or stopwatch runs for the set time. Dragging it aside pauses nudging for 5 min.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGrindBotIdleNudgeEnabled(!grindBotIdleNudgeEnabled)}
+                  className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors shrink-0 cursor-pointer ${
+                    grindBotIdleNudgeEnabled ? 'bg-amber-500' : 'bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
+                      grindBotIdleNudgeEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+              {grindBotIdleNudgeEnabled && (
+                <div className="flex items-center justify-between gap-2 bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span className="text-[10px] text-white/75 font-bold">Idle Time Before Pointing</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={grindBotIdleNudgeMins || 15}
+                      onChange={(e) => setGrindBotIdleNudgeMins(Number(e.target.value))}
+                      className="w-14 bg-black/50 border border-amber-400/35 rounded px-1.5 py-0.5 text-[11px] font-mono font-bold text-amber-300 text-center outline-none focus:border-amber-400"
+                    />
+                    <span className="text-[9.5px] text-white/50 font-semibold">min</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {showGrindBot && (
             <div className="hidden sm:flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="flex flex-col">
-                <span className="text-[10px] text-white/75 font-bold">Desktop Position &amp; Drag Lock</span>
+                <span className="text-[10px] text-white/75 font-bold">Companion Position &amp; Drag Lock</span>
                 <span className="text-[8.5px] text-white/45">
-                  {grindBotLocked
-                    ? 'Locked in place (or hold companion to open Quick Wheel).'
-                    : 'Unlocked — drag companion anywhere on desktop, then lock.'}
+                  {companionLayout.locked
+                    ? 'Locked in place (right-click companion to unlock).'
+                    : 'Unlocked — drag companion directly anywhere, or lock via right-click menu.'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {grindBotDesktopPos && (
+                {(companionLayout.x !== null || companionLayout.y !== null) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setGrindBotDesktopPos(null);
-                      setGrindBotLocked(true);
-                    }}
+                    onClick={() => updateCompanionLayout({ x: null, y: null, locked: false })}
                     className="px-2 py-1 rounded-md text-[9.5px] font-bold bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white cursor-pointer transition-all"
                   >
                     Reset Pos
@@ -283,14 +324,14 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                 )}
                 <button
                   type="button"
-                  onClick={() => setGrindBotLocked(!grindBotLocked)}
+                  onClick={() => updateCompanionLayout({ ...companionLayout, locked: !companionLayout.locked })}
                   className={`px-2.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
-                    grindBotLocked
+                    companionLayout.locked
                       ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/30'
-                      : 'bg-amber-500/25 border-amber-400 text-amber-200 hover:bg-amber-500/35'
+                      : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/30'
                   }`}
                 >
-                  {grindBotLocked ? '🔒 Locked (Unlock to Move)' : '🔓 Unlocked (Lock Now)'}
+                  {companionLayout.locked ? 'Locked (Unlock)' : 'Unlocked (Lock)'}
                 </button>
               </div>
             </div>

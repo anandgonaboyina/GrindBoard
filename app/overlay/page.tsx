@@ -249,8 +249,8 @@ export default function OverlayPage() {
       return;
     }
 
-    const originOffsetX = isAnyDragging ? 0 : windowOriginCss.x;
-    const originOffsetY = isAnyDragging ? 0 : windowOriginCss.y;
+    const originOffsetX = 0;
+    const originOffsetY = 0;
 
     const interactiveEls = Array.from(
       document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
@@ -305,19 +305,18 @@ export default function OverlayPage() {
       return;
     }
 
-    const nextWinOriginCss = { x: minCssX, y: minCssY };
-    const nextWinPhysX = workAreaPhys.x + Math.round(minCssX * dpr);
-    const nextWinPhysY = workAreaPhys.y + Math.round(minCssY * dpr);
-    const nextWinPhysW = Math.max(1, Math.round((maxCssX - minCssX) * dpr));
-    const nextWinPhysH = Math.max(1, Math.round((maxCssY - minCssY) * dpr));
+    // Keep overlay HWND origin anchored at (workAreaPhys.x, workAreaPhys.y) at all times so
+    // resizing/expanding the Top Pill never shifts existing Companion CSS coordinates or causes shake.
+    if (windowOriginCss.x !== 0 || windowOriginCss.y !== 0) {
+      setWindowOriginCss({ x: 0, y: 0 });
+    }
 
-    setWindowOriginCss((prev) =>
-      prev.x === nextWinOriginCss.x && prev.y === nextWinOriginCss.y ? prev : nextWinOriginCss,
-    );
+    const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round(maxCssX * dpr)));
+    const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round(maxCssY * dpr)));
 
     void tauriInvoke('update_overlay_layout', {
-      x: nextWinPhysX,
-      y: nextWinPhysY,
+      x: workAreaPhys.x,
+      y: workAreaPhys.y,
       width: nextWinPhysW,
       height: nextWinPhysH,
       rects: interactiveRects,
@@ -401,7 +400,7 @@ export default function OverlayPage() {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-  const activeOrigin = effectiveFullArea ? { x: 0, y: 0 } : windowOriginCss;
+  const activeOrigin = { x: 0, y: 0 };
 
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
@@ -464,11 +463,17 @@ export default function OverlayPage() {
             overlayDailyGoalMins={snapshot.grindBotDailyFocusGoalMins}
             overlayPendingCount={snapshot.pendingTargetsCount}
             overlayAlarmPlaying={snapshot.isAlarmPlaying}
+            overlayTimerEndAt={snapshot.timerEndAt}
+            overlayStopwatchStartTime={snapshot.stopwatchStartTime}
             overlayAnchorPos={{ x: compX, y: compY }}
             overlayOriginCss={activeOrigin}
             overlayWorkAreaCss={{ width: workCssW, height: workCssH }}
             onFullscreenOverlayChange={setIsCompanionFullscreen}
             onDragActiveChange={setIsCompanionDragging}
+            onIdlePointChanged={() => {
+              syncLayoutToTauri();
+              setTimeout(() => syncLayoutToTauri(), 540);
+            }}
             onOpenNotes={() => {
               void useNoteStore.persist.rehydrate();
               useDashboardStore.setState({ isNotesOpen: true });

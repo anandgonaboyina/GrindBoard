@@ -122,6 +122,10 @@ export interface DashboardState {
   setGrindBotDesktopSize: (size: number) => void;
   grindBotMobileSize: number;
   setGrindBotMobileSize: (size: number) => void;
+  grindBotIdleNudgeEnabled: boolean;
+  setGrindBotIdleNudgeEnabled: (enabled: boolean) => void;
+  grindBotIdleNudgeMins: number;
+  setGrindBotIdleNudgeMins: (mins: number) => void;
 
   grindTargets: GrindTarget[];
   setGrindTargets: (targets: GrindTarget[]) => void;

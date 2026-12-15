@@ -18,6 +18,7 @@ import {
 import {
   broadcastOverlayMessage,
   useDesktopOverlayVisibility,
+  useIdleNudgeActive,
   useTopPillLayout,
   useWallpaperOccluded,
 } from '@/lib/desktopOverlay';
@@ -67,6 +68,7 @@ export function TopFloatingPill({
 
   const { isOverlayActiveFor } = useDesktopOverlayVisibility();
   const isOccluded = useWallpaperOccluded();
+  const isIdleNudgeActive = useIdleNudgeActive();
   const [pillLayout, setPillLayout] = useTopPillLayout();
 
   const [isMobile, setIsMobile] = useState(false);
@@ -315,7 +317,9 @@ export function TopFloatingPill({
   };
 
   const hideConfig = isMobile ? mobileHideConfig : baseHideConfig;
-  const focusPillVisible = isOverlayMode || (showTodayWork && (!isHidden || !hideConfig.todayFocusPill));
+  const idlePointingNow = isIdleNudgeActive && activeTimerSecs === null && activeStopwatchSecs === null;
+  const focusPillVisible =
+    isOverlayMode || idlePointingNow || (showTodayWork && (!isHidden || !hideConfig.todayFocusPill));
   const timerPillVisible = isOverlayMode || !isHidden || !hideConfig.timerPill;
 
   const activeDx = dragPreview ? dragPreview.dx : pillLayout.dx;
@@ -398,7 +402,7 @@ export function TopFloatingPill({
         <div className={`${!isOverlayMode && isPanicHidden ? 'hidden' : 'flex'} items-center justify-center gap-1.5 relative`}>
           {focusPillVisible && (
             <div
-              data-tour={isOverlayMode ? undefined : 'focus-pill'}
+              data-tour="focus-pill"
               onClick={handleTogglePillDrawer}
               title={
                 pillLayout.locked
@@ -410,9 +414,11 @@ export function TopFloatingPill({
                   ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400/80 border-amber-300/60 bg-black/85'
                   : effectiveAlarmPlaying
                     ? 'cursor-pointer bg-red-950/90 border-red-400/70 shadow-[0_0_24px_rgba(239,68,68,0.55)] animate-pulse'
-                    : isExpanded
-                      ? 'cursor-pointer bg-black/90 border-sky-400/50'
-                      : 'cursor-pointer bg-black/80 border-white/10 hover:bg-black/90'
+                    : idlePointingNow
+                      ? 'cursor-pointer bg-slate-950/90 border-amber-400/75 ring-2 ring-sky-400/50 shadow-[0_0_26px_rgba(251,191,36,0.45)] animate-pulse'
+                      : isExpanded
+                        ? 'cursor-pointer bg-black/90 border-sky-400/50'
+                        : 'cursor-pointer bg-black/80 border-white/10 hover:bg-black/90'
               }`}
             >
               <div className="flex items-center justify-center bg-orange-500/20 w-5 h-5 md:w-6 md:h-6 rounded-full border-blue-500 shadow-[0_0_10px_rgba(249,115,22,0.3)] shrink-0">
@@ -565,12 +571,16 @@ export function TopFloatingPill({
   return typeof document !== 'undefined'
     ? createPortal(
         <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.stopPropagation()}
           style={{
             left: '50%',
             top: `${activeY}px`,
             transform: `translateX(calc(-50% + ${activeDx}px))`,
           }}
-          className={`fixed z-[40] flex flex-col items-center pointer-events-none ${
+          className={`no-drag fixed z-[40] flex flex-col items-center pointer-events-none ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
           }`}
         >

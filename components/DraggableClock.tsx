@@ -88,6 +88,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     bringToFront('clock');
 
@@ -158,6 +159,10 @@ export default function DraggableClock({ children }: { children: React.ReactNode
       /* ignore */
     }
 
+    if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) {
+      return;
+    }
+
     if (longPressFiredRef.current) {
       longPressFiredRef.current = false;
       return;
@@ -204,6 +209,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onContextMenu={(e) => {
+          if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) return;
           e.preventDefault();
           openClockMenu(e.clientX, e.clientY);
         }}

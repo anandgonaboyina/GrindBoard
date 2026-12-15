@@ -7,13 +7,19 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
+  IDLE_NUDGE_COOLDOWN_MS,
   broadcastOverlayMessage,
   isTauriDesktop,
+  readIdleLastFocusAt,
+  readIdleNudgeCooldownUntil,
   resolveCompanionScreenPos,
+  setIdleNudgeActiveState,
   tauriInvoke,
+  triggerIdleNudgeCooldown,
   useCompanionOverlayLayout,
   useDesktopOverlayVisibility,
   useWallpaperOccluded,
+  writeIdleLastFocusAt,
 } from '@/lib/desktopOverlay';
 import {
   computeGrindBotMood,
@@ -63,11 +69,14 @@ export interface GrindBotProps {
   overlayDailyGoalMins?: number;
   overlayPendingCount?: number;
   overlayAlarmPlaying?: boolean;
+  overlayTimerEndAt?: number | null;
+  overlayStopwatchStartTime?: number | null;
   overlayAnchorPos?: { x: number; y: number };
   overlayOriginCss?: { x: number; y: number };
   overlayWorkAreaCss?: { width: number; height: number };
   onFullscreenOverlayChange?: (isOpen: boolean) => void;
   onDragActiveChange?: (dragging: boolean) => void;
+  onIdlePointChanged?: () => void;
   onOpenNotes?: () => void;
   onOpenTasks?: () => void;
   onOpenTimetable?: () => void;
@@ -83,11 +92,14 @@ export default function GrindBot({
   overlayDailyGoalMins,
   overlayPendingCount,
   overlayAlarmPlaying = false,
+  overlayTimerEndAt,
+  overlayStopwatchStartTime,
   overlayAnchorPos,
   overlayOriginCss,
   overlayWorkAreaCss,
   onFullscreenOverlayChange,
   onDragActiveChange,
+  onIdlePointChanged,
   onOpenNotes,
   onOpenTasks,
   onOpenTimetable,
@@ -108,6 +120,8 @@ export default function GrindBot({
     countdowns,
     history,
     dailyTimes,
+    timerEndAt,
+    stopwatchStartTime,
     isDayStartModalOpen,
     isTourOpen,
     isSettingsOpen,
@@ -123,6 +137,8 @@ export default function GrindBot({
     setGrindBotLocked,
     grindBotDesktopSize,
     grindBotMobileSize,
+    grindBotIdleNudgeEnabled,
+    grindBotIdleNudgeMins,
     toggleHide,
   } = useDashboardStore();
 
@@ -386,36 +402,135 @@ export default function GrindBot({
     setIsGrindBotOpen,
   ]);
 
-  // Pointing helper: glides companion temporarily toward [data-tour="focus-pill"] and glides back
-  const triggerFocusHoursPoint = () => {
-    if (typeof document === 'undefined' || !companionRef.current) return;
+  const [isIdlePointing, setIsIdlePointing] = useState(false);
+  const idlePointingRef = useRef(false);
+  const onIdlePointChangedRef = useRef(onIdlePointChanged);
+  onIdlePointChangedRef.current = onIdlePointChanged;
+
+  const effectiveTimerEndAt = isOverlayMode ? (overlayTimerEndAt ?? timerEndAt) : timerEndAt;
+  const effectiveStopwatchStartTime = isOverlayMode
+    ? (overlayStopwatchStartTime ?? stopwatchStartTime)
+    : stopwatchStartTime;
+  const isFocusRunning = Boolean(effectiveTimerEndAt || effectiveStopwatchStartTime);
+
+  const computeIdlePointDelta = useCallback((): { x: number; y: number } | null => {
+    if (typeof document === 'undefined' || !companionRef.current) return null;
+    const viewW = isOverlayMode ? (overlayWorkAreaCss?.width || 1920) : window.innerWidth;
+    const viewH = isOverlayMode ? (overlayWorkAreaCss?.height || 1040) : window.innerHeight;
+    const anchor = isOverlayMode
+      ? (overlayAnchorPos ?? resolveCompanionScreenPos(companionOverlayLayout, viewW, viewH))
+      : resolveCompanionScreenPos(companionOverlayLayout, viewW, viewH);
+
+    const originX = isOverlayMode ? (overlayOriginCss?.x ?? 0) : 0;
+    const originY = isOverlayMode ? (overlayOriginCss?.y ?? 0) : 0;
     const focusEl = document.querySelector('[data-tour="focus-pill"]');
-    if (!focusEl) return;
+    let targetX = Math.min(viewW - 128, Math.round(viewW / 2) + 160);
+    let targetY = 10;
 
-    const botRect = companionRef.current.getBoundingClientRect();
-    const pillRect = focusEl.getBoundingClientRect();
+    if (focusEl) {
+      const pillRect = focusEl.getBoundingClientRect();
+      if (pillRect.width > 0 && pillRect.height > 0) {
+        targetX = Math.max(12, Math.min(viewW - 128, Math.round(originX + pillRect.right + 22)));
+        targetY = Math.max(8, Math.min(viewH - 130, Math.round(originY + pillRect.top - 2)));
+      }
+    }
 
-    // Target just below-right of the Focus Pill so we don't block clicking it
-    const targetX = pillRect.right + 14;
-    const targetY = pillRect.top + 4;
-    const dx = Math.max(-window.innerWidth + 120, Math.min(window.innerWidth - 120, targetX - botRect.left));
-    const dy = Math.max(-botRect.top + 8, Math.min(window.innerHeight - 120, targetY - botRect.top));
+    return {
+      x: Math.round(targetX - anchor.x),
+      y: Math.round(targetY - anchor.y),
+    };
+  }, [
+    isOverlayMode,
+    overlayWorkAreaCss?.width,
+    overlayWorkAreaCss?.height,
+    overlayAnchorPos,
+    overlayOriginCss?.x,
+    overlayOriginCss?.y,
+    companionOverlayLayout,
+  ]);
 
-    setPointDelta({ x: dx, y: dy });
-    setTimeout(() => {
-      setPointDelta(null);
-    }, 3600);
-  };
-
-  // Gently nudge/point toward Focus Hours once after wake-up if 0m focused today & collapsed
+  // Persistent wall-clock idle focus nudge: glides Companion to point at Focus Pill until a Timer/Stopwatch runs
+  // (or until dragged aside, which triggers a 5-minute cooldown).
   useEffect(() => {
-    if (isOverlayMode || !_hasHydrated || isGrindBotOpen || todayMins > 0 || pendingToday.length === 0) return;
-    if (isDayStartModalOpen || isHidden || isPanicHidden) return;
-    const nudgeTimer = setTimeout(() => {
-      triggerFocusHoursPoint();
-    }, 9000);
-    return () => clearTimeout(nudgeTimer);
-  }, [isOverlayMode, _hasHydrated, isGrindBotOpen, todayMins, pendingToday.length, isDayStartModalOpen, isHidden, isPanicHidden]);
+    if (!_hasHydrated && !isOverlayMode) return;
+    if (typeof window === 'undefined') return;
+
+    const clearNudge = () => {
+      if (idlePointingRef.current) {
+        idlePointingRef.current = false;
+        setIsIdlePointing(false);
+        setPointDelta(null);
+        setIdleNudgeActiveState(false);
+        onIdlePointChangedRef.current?.();
+      }
+    };
+
+    if (isFocusRunning) {
+      writeIdleLastFocusAt(Date.now());
+      clearNudge();
+      return;
+    }
+
+    const activeHide = isMobile ? mobileHideConfig : hideConfig;
+    const hiddenDesktop = !isOverlayMode && isHidden && (activeHide?.grindBot ?? activeHide?.manifestation ?? true);
+    const hiddenOverlayComp = !isOverlayMode && isOverlayActiveFor('companion');
+
+    if (
+      !grindBotIdleNudgeEnabled ||
+      (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenDesktop || hiddenOverlayComp)) ||
+      effectiveGrindBotOpen ||
+      Boolean(radialMenuState) ||
+      Boolean(dragPreviewPos)
+    ) {
+      clearNudge();
+      return;
+    }
+
+    const evaluateIdle = () => {
+      const now = Date.now();
+      const lastActiveAt = readIdleLastFocusAt();
+      const cooldownUntil = readIdleNudgeCooldownUntil();
+      const thresholdMs = Math.max(1, Number(grindBotIdleNudgeMins) || 15) * 60 * 1000;
+
+      if (now >= cooldownUntil && now - lastActiveAt >= thresholdMs) {
+        const delta = computeIdlePointDelta();
+        if (delta) {
+          setPointDelta((prev) =>
+            prev && prev.x === delta.x && prev.y === delta.y ? prev : delta,
+          );
+          if (!idlePointingRef.current) {
+            idlePointingRef.current = true;
+            setIsIdlePointing(true);
+            setIdleNudgeActiveState(true);
+            onIdlePointChangedRef.current?.();
+          }
+        }
+      } else {
+        clearNudge();
+      }
+    };
+
+    evaluateIdle();
+    const interval = setInterval(evaluateIdle, 3000);
+    return () => clearInterval(interval);
+  }, [
+    _hasHydrated,
+    isOverlayMode,
+    isFocusRunning,
+    grindBotIdleNudgeEnabled,
+    grindBotIdleNudgeMins,
+    showGrindBot,
+    isPanicHidden,
+    isHidden,
+    isMobile,
+    mobileHideConfig,
+    hideConfig,
+    isOverlayActiveFor,
+    effectiveGrindBotOpen,
+    radialMenuState,
+    dragPreviewPos,
+    computeIdlePointDelta,
+  ]);
 
   const activeHideConfig = isMobile ? mobileHideConfig : hideConfig;
   const hiddenInFocusMode = isHidden && (activeHideConfig?.grindBot ?? activeHideConfig?.manifestation ?? true);
@@ -520,22 +635,22 @@ export default function GrindBot({
     const cy = originY + rect.top + rect.height / 2;
     const vw = isOverlayMode ? (overlayWorkAreaCss?.width || 1920) : window.innerWidth;
     const vh = isOverlayMode ? (overlayWorkAreaCss?.height || 1040) : window.innerHeight;
-    const wheelR = isMobile ? 102 : 112;
+    // Wheel diameter reaches ~116px radius when 7-8 items are shown; companion half-width is ~52px.
+    // Offset >= 178px prevents radial menu items from overlapping the companion avatar or rank pill.
+    const wheelR = isMobile ? 102 : 118;
+    const clearOffset = isMobile ? 132 : 178;
     const ratioX = cx / vw;
 
     let wheelCenterX = cx;
     let shiftX = 0;
 
     if (isMobile || ratioX < 0.34) {
-      // Left edge: open wheel on the right side
-      wheelCenterX = Math.min(vw - wheelR - 10, cx + (isMobile ? 116 : 134));
+      wheelCenterX = Math.min(vw - wheelR - 10, cx + clearOffset);
     } else if (ratioX > 0.66) {
-      // Right edge: open wheel on the left side
-      wheelCenterX = Math.max(wheelR + 10, cx - 134);
+      wheelCenterX = Math.max(wheelR + 10, cx - clearOffset);
     } else {
-      // Middle zone: replace companion's center with menu and glide companion smoothly beside it
       wheelCenterX = Math.max(wheelR + 10, Math.min(vw - wheelR - 10, cx));
-      const preferredShift = ratioX >= 0.5 ? 124 : -124;
+      const preferredShift = ratioX >= 0.5 ? clearOffset : -clearOffset;
       const shiftedX = cx + preferredShift;
       shiftX = shiftedX < 64 || shiftedX > vw - 64 ? -preferredShift : preferredShift;
     }
@@ -557,6 +672,8 @@ export default function GrindBot({
     longPressTriggeredRef.current = false;
     wasDraggedRef.current = false;
 
+    const nudgeX = pointDelta?.x ?? 0;
+    const nudgeY = pointDelta?.y ?? 0;
     const rect = companionRef.current?.getBoundingClientRect();
     dragSessionRef.current = {
       pointerId: e.pointerId,
@@ -564,12 +681,14 @@ export default function GrindBot({
       startClientY: e.clientY,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      startElemX: isOverlayMode
-        ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
-        : resolvedDesktopPos.x,
-      startElemY: isOverlayMode
-        ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
-        : resolvedDesktopPos.y,
+      startElemX:
+        (isOverlayMode
+          ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
+          : resolvedDesktopPos.x) + nudgeX,
+      startElemY:
+        (isOverlayMode
+          ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
+          : resolvedDesktopPos.y) + nudgeY,
     };
 
     try {
@@ -601,6 +720,14 @@ export default function GrindBot({
         clearLongPressTimer();
         if (!wasDraggedRef.current && isOverlayMode) {
           onDragActiveChange?.(true);
+        }
+        // Dragging the companion aside while nudging activates a 5-minute cooldown before nudging again
+        if (idlePointingRef.current || pointDelta) {
+          idlePointingRef.current = false;
+          setIsIdlePointing(false);
+          setPointDelta(null);
+          triggerIdleNudgeCooldown(IDLE_NUDGE_COOLDOWN_MS);
+          onIdlePointChangedRef.current?.();
         }
         wasDraggedRef.current = true;
         const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
@@ -688,7 +815,7 @@ export default function GrindBot({
           } ${
             dragPreviewPos
               ? 'transition-none select-none'
-              : 'transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              : 'transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
           } ${
             isOverlayMode
               ? ''
@@ -697,6 +824,24 @@ export default function GrindBot({
                 : ''
           }`}
         >
+          {/* Idle Nudge Speech Cue (stays active until Timer/Stopwatch starts or user drags aside for 5m cooldown) */}
+          {isIdlePointing && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerIdleNudgeCooldown(IDLE_NUDGE_COOLDOWN_MS);
+                idlePointingRef.current = false;
+                setIsIdlePointing(false);
+                setPointDelta(null);
+                onIdlePointChangedRef.current?.();
+              }}
+              className="px-2.5 py-0.5 rounded-full bg-amber-400/95 hover:bg-amber-300 text-slate-950 text-[9.5px] font-black shadow-[0_0_16px_rgba(251,191,36,0.6)] flex items-center gap-1 cursor-pointer transition-all animate-bounce whitespace-nowrap"
+              title="Start a Timer or Stopwatch on the Focus Pill — or drag Companion / click to pause nudging for 5m"
+            >
+              <span>Idle {Math.max(1, Number(grindBotIdleNudgeMins) || 15)}m · Start Timer!</span>
+            </button>
+          )}
           {/* Companion Clickable Body (Click: System | Right-click: Menu | Unlocked: Direct Drag) */}
           <button
             type="button"
