@@ -2,9 +2,11 @@
 
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useNoteStore } from '@/store/noteStore';
 import { getLocalDateString } from '@/utils/date';
-import { attachGlobalAudioUnlockListeners, claimMainSoundLeader } from '@/lib/alarmAudio';
+import { attachGlobalAudioUnlockListeners, claimMainSoundLeader, stopAlarmPlayback } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
+import { forcePushTimerState } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import {
   OVERLAY_BROADCAST_CHANNEL,
@@ -40,7 +42,7 @@ function buildSnapshot(): OverlayDashboardSnapshot {
     todayMins,
     isHidden: Boolean(st.isHidden),
     isPanicHidden: Boolean(st.isPanicHidden),
-    grindBotSkin: st.grindBotSkin || 'system_hero',
+    grindBotSkin: st.grindBotSkin || 'orb',
     grindBotDailyFocusGoalMins: st.grindBotDailyFocusGoalMins || 240,
     pendingTargetsCount,
     updatedAt: Date.now(),
@@ -58,6 +60,11 @@ export default function OverlaySyncBridge({
   const timerPausedLeft = useDashboardStore((s) => s.timerPausedLeft);
   const timerInitialMins = useDashboardStore((s) => s.timerInitialMins);
   const stopwatchStartTime = useDashboardStore((s) => s.stopwatchStartTime);
+  const stopwatchAddToStats = useDashboardStore((s) => s.stopwatchAddToStats);
+  const isTimerIntervalEnabled = useDashboardStore((s) => s.isTimerIntervalEnabled);
+  const timerIntervalMins = useDashboardStore((s) => s.timerIntervalMins);
+  const isStopwatchIntervalEnabled = useDashboardStore((s) => s.isStopwatchIntervalEnabled);
+  const stopwatchIntervalMins = useDashboardStore((s) => s.stopwatchIntervalMins);
   const isAlarmPlaying = useDashboardStore((s) => s.isAlarmPlaying);
   const history = useDashboardStore((s) => s.history);
   const isHidden = useDashboardStore((s) => s.isHidden);
@@ -74,6 +81,11 @@ export default function OverlaySyncBridge({
     timerPausedLeft,
     timerInitialMins,
     stopwatchStartTime,
+    stopwatchAddToStats,
+    isTimerIntervalEnabled,
+    timerIntervalMins,
+    isStopwatchIntervalEnabled,
+    stopwatchIntervalMins,
     isAlarmPlaying,
     history,
     isHidden,
@@ -83,7 +95,7 @@ export default function OverlaySyncBridge({
     grindTargets,
   ]);
 
-  // Listen to control actions sent from floating overlay windows & keep Rust state synced
+  // Listen to control actions sent from floating overlay window & keep Rust state synced
   useEffect(() => {
     if (typeof window === 'undefined') return;
     attachGlobalAudioUnlockListeners();
@@ -111,16 +123,19 @@ export default function OverlaySyncBridge({
           break;
         case 'STOP_ALARM':
           st.setIsAlarmPlaying(false);
+          stopAlarmPlayback('timer');
           break;
         case 'TOGGLE_TIMER_PAUSE':
           if (st.timerEndAt) {
             const left = Math.max(0, Math.floor((st.timerEndAt - Date.now()) / 1000));
             st.setTimerPausedLeft(left);
             st.setTimerEndAt(null);
+            forcePushTimerState();
           } else if (st.timerPausedLeft !== null) {
             st.setTimerEndAt(Date.now() + st.timerPausedLeft * 1000);
             st.setTimerPausedLeft(null);
             st.setTimerDeviceId(getDeviceId());
+            forcePushTimerState();
           } else {
             st.triggerTimer(25);
           }
@@ -128,9 +143,19 @@ export default function OverlaySyncBridge({
         case 'START_QUICK_TIMER':
           st.triggerTimer(Math.max(1, msg.mins || 25));
           break;
+        case 'START_CUSTOM_TIMER':
+          st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
+          break;
         case 'STOP_TIMER':
           st.setIsAlarmPlaying(false);
+          stopAlarmPlayback('timer');
           st.clearTimerState();
+          break;
+        case 'TOGGLE_TIMER_INTERVAL':
+          st.setIsTimerIntervalEnabled(!st.isTimerIntervalEnabled);
+          break;
+        case 'SET_TIMER_INTERVAL_MINS':
+          st.setTimerIntervalMins(Math.max(0, msg.mins || 0));
           break;
         case 'TOGGLE_STOPWATCH':
           if (st.stopwatchStartTime) {
@@ -144,7 +169,58 @@ export default function OverlaySyncBridge({
             st.setStopwatchDeviceId(getDeviceId());
             st.setStopwatchStartTime(Date.now() - paused * 1000);
           }
+          forcePushTimerState();
           writeOverlaySnapshot(buildSnapshot());
+          break;
+        case 'START_STOPWATCH': {
+          const paused = parseInt(localStorage.getItem('stopwatch_paused_secs') || '0', 10) || 0;
+          localStorage.removeItem('stopwatch_paused_secs');
+          if (paused === 0) {
+            st.setStopwatchLastSavedChunks(0);
+          }
+          st.setStopwatchAddToStats(Boolean(msg.addToStats));
+          st.setStopwatchDeviceId(getDeviceId());
+          st.setStopwatchStartTime(Date.now() - paused * 1000);
+          forcePushTimerState();
+          writeOverlaySnapshot(buildSnapshot());
+          break;
+        }
+        case 'PAUSE_STOPWATCH':
+          if (st.stopwatchStartTime) {
+            const elapsed = Math.max(0, Math.floor((Date.now() - st.stopwatchStartTime) / 1000));
+            localStorage.setItem('stopwatch_paused_secs', String(elapsed));
+            st.setStopwatchStartTime(null);
+            forcePushTimerState();
+            writeOverlaySnapshot(buildSnapshot());
+          }
+          break;
+        case 'STOP_STOPWATCH': {
+          const liveElapsedSecs = st.stopwatchStartTime
+            ? Math.max(0, Math.floor((Date.now() - st.stopwatchStartTime) / 1000))
+            : parseInt(localStorage.getItem('stopwatch_paused_secs') || '0', 10) || 0;
+          if (msg.saveToStats && liveElapsedSecs >= 300 && st.stopwatchAddToStats) {
+            const totalMinsToSave = Math.floor(liveElapsedSecs / 60);
+            const savedMinsSoFar = (st.stopwatchLastSavedChunks || 0) * 5;
+            const diffMins = totalMinsToSave - savedMinsSoFar;
+            if (diffMins > 0) {
+              st.addMins(getLocalDateString(), diffMins);
+            }
+          }
+          st.setStopwatchStartTime(null);
+          st.setStopwatchDeviceId(null);
+          st.setStopwatchLastSavedChunks(0);
+          localStorage.removeItem('stopwatch_paused_secs');
+          localStorage.removeItem('stopwatch_last_active');
+          localStorage.removeItem('stopwatch_last_tick');
+          forcePushTimerState();
+          writeOverlaySnapshot(buildSnapshot());
+          break;
+        }
+        case 'TOGGLE_STOPWATCH_INTERVAL':
+          st.setIsStopwatchIntervalEnabled(!st.isStopwatchIntervalEnabled);
+          break;
+        case 'SET_STOPWATCH_INTERVAL_MINS':
+          st.setStopwatchIntervalMins(Math.max(0, msg.mins || 0));
           break;
         case 'TOGGLE_HIDE':
           st.toggleHide();
@@ -161,6 +237,19 @@ export default function OverlaySyncBridge({
         case 'OPEN_GRINDBOT':
           st.setIsGrindBotOpen(!st.isGrindBotOpen);
           break;
+        case 'OPEN_NOTES':
+          useDashboardStore.setState({ isNotesOpen: true });
+          break;
+        case 'OPEN_PLANS':
+          useDashboardStore.setState({ isPlansOpen: true });
+          break;
+        case 'STORE_REHYDRATE':
+          if (msg.target === 'notes') {
+            void useNoteStore.persist.rehydrate();
+          } else {
+            void useDashboardStore.persist.rehydrate();
+          }
+          break;
         default:
           break;
       }
@@ -174,6 +263,15 @@ export default function OverlaySyncBridge({
       channel.onmessage = (ev) => handleCmd(ev.data as OverlayCommand);
     }
 
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'dashboard-storage') {
+        void useDashboardStore.persist.rehydrate();
+      } else if (ev.key === 'notes-storage') {
+        void useNoteStore.persist.rehydrate();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
     const onTauriTraySync = (ev: Event) => {
       const detail = (ev as CustomEvent).detail;
       if (detail) {
@@ -185,6 +283,7 @@ export default function OverlaySyncBridge({
     return () => {
       clearInterval(leaderHeartbeat);
       channel?.close();
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
     };
   }, []);

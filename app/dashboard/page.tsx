@@ -45,12 +45,23 @@ import { useNoteStore } from "@/store/noteStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
+import { useDesktopOverlayVisibility, useWallpaperOccluded } from "@/lib/desktopOverlay";
 
 export default function Dashboard() {
   const isMobile = useIsMobile(769);
   const [activeCountdownId, setActiveCountdownId] = useState<string | null>(null);
   const dragStartX = useRef<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
+  const isWallpaperOccluded = useWallpaperOccluded();
+  const { isOverlayActiveFor } = useDesktopOverlayVisibility();
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('wallpaper-occluded', isWallpaperOccluded);
+    return () => {
+      document.documentElement.classList.remove('wallpaper-occluded');
+    };
+  }, [isWallpaperOccluded]);
 
   // Hydration - MUST BE AT THE TOP AND UNCONDITIONAL
   const _hasHydratedDashboard = useDashboardStore((state) => state._hasHydrated);
@@ -386,7 +397,7 @@ export default function Dashboard() {
               <div className={((!isHidden || !hideConfig.timer) && showTimer) || isAlarmPlaying ? '' : 'hidden'}><Timer /></div>
             </div>
           </div>
-          <div className="pointer-events-none relative z-10"><RightToolbar /></div>
+          <div className={isOverlayActiveFor('quickToggles') && !isHidden && !isPanicHidden ? 'hidden' : 'pointer-events-none relative z-10'}><RightToolbar /></div>
         </div>
 
         <BurnoutRadar/>

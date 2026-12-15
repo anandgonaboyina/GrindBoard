@@ -18,6 +18,7 @@ import { getDeviceId } from '@/utils/deviceId';
 import { triggerInstantSave, checkTimerStillActiveInDB, forcePushTimerState, pushStreakToDB } from '@/store/dashboardStore/sync';
 import Tooltip from './Tooltip';
 import ConfirmationModal from './ConfirmationModal';
+import { broadcastOverlayMessage } from '@/lib/desktopOverlay';
 
 // ----------------------------------------------------------------------------------
 //  ATOMIC LOCK (Placed OUTSIDE React to prevent duplicate-mount bugs)
@@ -59,8 +60,19 @@ const processTimerChunks = (currentRemainingSecs: number, forceFinalize: boolean
   }
 };
 
-export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boolean } = {}) {
+export default function Timer({
+  isOverlayMode = false,
+  forceVisible = false,
+  overlayAlarmPlaying,
+}: {
+  isOverlayMode?: boolean;
+  forceVisible?: boolean;
+  overlayAlarmPlaying?: boolean;
+} = {}) {
   const store = useDashboardStore();
+  const effectiveAlarmPlaying = isOverlayMode
+    ? Boolean(overlayAlarmPlaying ?? store.isAlarmPlaying)
+    : store.isAlarmPlaying;
   
   const [customMins, setCustomMins] = useState<string>('');
   const [isIntervalRinging, setIsIntervalRinging] = useState(false);
@@ -144,6 +156,10 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
       clearTimeout(alarmTimeoutRef.current);
       alarmTimeoutRef.current = null;
     }
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'STOP_ALARM' });
+      return;
+    }
     store.setIsAlarmPlaying(false);
     stopAlarmPlayback('timer');
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -213,6 +229,17 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
         if (!st.timerEndAt) return clearInterval(interval);
 
         const remaining = Math.floor((st.timerEndAt - now) / 1000);
+
+        if (isOverlayMode) {
+          if (remaining <= 0) {
+            clearInterval(interval);
+            setLocalTimeLeft(0);
+          } else {
+            setLocalTimeLeft(remaining);
+          }
+          return;
+        }
+
         const isOwner = st.timerDeviceId === getDeviceId();
 
         if (wasSleeping) {
@@ -310,10 +337,11 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
       }, 250);
     }
     return () => clearInterval(interval);
-  }, [store.timerEndAt, store.timerInitialMins, store.timerDeviceId]);
+  }, [store.timerEndAt, store.timerInitialMins, store.timerDeviceId, isOverlayMode]);
 
-  // Cross-device timer sync
+  // Cross-device timer sync (main dashboard window only)
   useEffect(() => {
+    if (isOverlayMode) return;
     if (!store.timerEndAt || !store.timerInitialMins) return;
     const isOwner = store.timerDeviceId === getDeviceId();
 
@@ -365,6 +393,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   }, [store.timerEndAt, store.timerDeviceId, store.timerInitialMins]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     if (store.timerTrigger) {
       if (store.timerTrigger.taskId && store.timerTrigger.taskId === store.activeTaskId && store.timerPausedLeft !== null) {
         store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000);
@@ -381,6 +410,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   }, [store.timerTrigger]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     let vibe: NodeJS.Timeout;
     if (store.isAlarmPlaying && store.enableAlarmVibration && typeof navigator !== 'undefined' && navigator.vibrate) {
       try { navigator.vibrate([500, 500, 500, 500, 500]); vibe = setInterval(() => { try { navigator.vibrate([500, 500, 500, 500, 500]); } catch(e){} }, 2500); } catch(e){}
@@ -389,6 +419,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   }, [store.isAlarmPlaying, store.enableAlarmVibration]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     if (store.isAlarmPlaying && store.enableAlarmSound) {
       void startAlarmLoop({
         soundUrl: store.alarmSound,
@@ -402,6 +433,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   }, [store.isAlarmPlaying, store.enableAlarmSound, store.alarmVolume, store.alarmSound, isOverlayMode]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     if (isIntervalRinging && store.enableAlarmSound) {
       void playIntervalChime({
         soundUrl: store.alarmSound,
@@ -416,13 +448,14 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   }, [isIntervalRinging, store.enableAlarmSound, store.alarmVolume, store.alarmSound, store.taskIntervalRingSecs, isOverlayMode]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     return () => {
       if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
       if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
       stopAlarmPlayback('timer');
       stopIntervalChime('timer');
     };
-  }, []);
+  }, [isOverlayMode]);
 
   const getAlarmTitle = () => store.enableAlarmSound && store.enableAlarmVibration ? 'PWA_ALARM_RING_VIBRATE' : store.enableAlarmSound ? 'PWA_ALARM_RING' : store.enableAlarmVibration ? 'PWA_ALARM_VIBRATE' : 'PWA_ALARM_TRIGGER';
 
@@ -446,6 +479,10 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   };
 
   const startTimer = (seconds: number, isTask = false) => {
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'START_CUSTOM_TIMER', seconds });
+      return;
+    }
     if (!isTask) saveAndClearActiveTaskTimer();
     store.setTimerInitialMins(Math.round(seconds / 60)); 
     store.setTimerPausedLeft(null); 
@@ -477,6 +514,10 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   };
 
   const togglePause = () => {
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'TOGGLE_TIMER_PAUSE' });
+      return;
+    }
     if (store.timerEndAt) {
       store.setTimerPausedLeft(localTimeLeft); 
       store.setTimerEndAt(null); 
@@ -496,6 +537,10 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
   };
 
   const handleStopClick = async () => {
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'STOP_TIMER' });
+      return;
+    }
     if (!store.timerInitialMins || typeof window === 'undefined') { saveAndClearActiveTaskTimer(); return stopAlarm(); }
     saveAndClearActiveTaskTimer(); 
     store.clearTimerState(); 
@@ -563,21 +608,23 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
 
   return (
     <>
-      <div onPointerDown={updateInteraction} className={`relative pointer-events-auto select-none ${store.isTimerOpen || store.isAlarmPlaying || isIntervalRinging ? '' : 'hidden'}`}>
-        <div className="w-64 rounded-3xl glass-panel border border-white/20 text-white flex flex-col shadow-2xl overflow-hidden relative">
+      <div onPointerDown={updateInteraction} className={`relative pointer-events-auto select-none ${forceVisible || store.isTimerOpen || effectiveAlarmPlaying || isIntervalRinging ? '' : 'hidden'}`}>
+        <div className={`${forceVisible ? 'w-full rounded-2xl bg-transparent border-0 shadow-none' : 'w-64 rounded-3xl glass-panel border border-white/20 shadow-2xl'} text-white flex flex-col overflow-hidden relative`}>
           
-          <div className="pt-1 px-3 pb-1 flex justify-center items-center w-full border-b border-white/10 bg-black/40">
-            <Tooltip text={displayTaskTitle || 'Timer'} position="bottom">
-              <span className="px-2 py-0.5 rounded-md text-[10.5px] font-bold tracking-wider text-blue-300 uppercase max-w-full text-center flex items-center justify-center gap-1.5 whitespace-normal break-words leading-tight">
-                {displayTaskTitle ? <><span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0"></span><span>{displayTaskTitle}</span></> : <span className="font-black text-blue-400 tracking-widest">Timer</span>}
-              </span>
-            </Tooltip>
-          </div>
+          {!forceVisible && (
+            <div className="pt-1 px-3 pb-1 flex justify-center items-center w-full border-b border-white/10 bg-black/40">
+              <Tooltip text={displayTaskTitle || 'Timer'} position="bottom">
+                <span className="px-2 py-0.5 rounded-md text-[10.5px] font-bold tracking-wider text-blue-300 uppercase max-w-full text-center flex items-center justify-center gap-1.5 whitespace-normal break-words leading-tight">
+                  {displayTaskTitle ? <><span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0"></span><span>{displayTaskTitle}</span></> : <span className="font-black text-blue-400 tracking-widest">Timer</span>}
+                </span>
+              </Tooltip>
+            </div>
+          )}
 
           <div className="p-3 flex flex-col gap-2 cursor-default">
             <div className="text-center min-h-[60px] flex flex-col items-center justify-center relative">
               <div className="flex items-center justify-center w-full relative">
-                {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !store.isAlarmPlaying && (
+                {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
                   <div className="absolute right-1 top-1 mt-[18px] ml-[5px] -translate-y-1/2 flex flex-col gap-1">
                     {[5, 15, 25].map(p => <button key={p} onClick={() => startTimer(p * 60)} className="w-8 py-0.5 text-xs bg-white/10 hover:bg-white/20 rounded-lg transition-colors border border-white/20 font-medium">{p}m</button>)}
                   </div>
@@ -612,7 +659,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
               </div>
             )}
 
-            {store.isAlarmPlaying && (
+            {effectiveAlarmPlaying && (
               showContinuePrompt ? (
                 <div className="flex flex-col items-center gap-3 w-full py-2">
                   <p className="text-sm font-semibold text-amber-300">Session paused (Away)</p>
@@ -624,7 +671,7 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
               ) : <button onClick={stopAlarm} className="w-full py-2 flex items-center justify-center gap-2 bg-red-500/80 hover:bg-red-500 rounded-xl font-medium transition-colors animate-pulse"><VolumeX size={20} /> STOP TIMER</button>
             )}
 
-            {!isIntervalRinging && !store.isAlarmPlaying && !isEditingTime && (store.timerEndAt || store.timerPausedLeft) && (
+            {!isIntervalRinging && !effectiveAlarmPlaying && !isEditingTime && (store.timerEndAt || store.timerPausedLeft) && (
               <div className="flex justify-center gap-2">
                 <Tooltip text={store.timerEndAt ? "Pause" : "Resume"} position="top">
                   <button onClick={togglePause} className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors border border-white/10 shadow-sm">{store.timerEndAt ? <Pause size={20} /> : <Play size={20} />}</button>
@@ -635,17 +682,21 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
               </div>
             )}
 
-            {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !store.isAlarmPlaying && (
+            {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
               <div className="flex flex-col gap-1.5 pt-1.5 border-t border-white/10">
                 <div className="flex items-center gap-1.5">
-                  <Tooltip text="Set target end clock time" position="top" className="flex-1">
-                    <button onClick={() => setIsClockModalOpen(true)} className={`w-full border rounded-xl px-2 py-1.5 text-xs font-black flex items-center justify-center gap-1.5 transition-all shadow-inner shrink-0 truncate cursor-pointer ${highlightedField === 'clock' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 hover:bg-white/20 border-white/20 hover:border-sky-400/60 text-sky-200'}`}>
-                      <Clock size={13} className={highlightedField === 'clock' ? 'text-white shrink-0' : 'text-sky-300 shrink-0'} />
-                      <span className="truncate tracking-wide">{selectedHr}:{selectedMin} {selectedAmPm}</span>
-                    </button>
-                  </Tooltip>
-                  <span className="text-[10px] font-black text-white/70 uppercase px-0.5 shrink-0 select-none tracking-wider">OR</span>
-                  <input type="number" placeholder="Mins" value={customMins} onChange={e => handleCustomMinsChange(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleCustomStart()} className={`w-16 border rounded-xl px-1.5 py-1.5 text-xs font-black text-center outline-none transition-all placeholder:text-white/40 text-white shadow-inner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ${highlightedField === 'minutes' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 border-white/20 focus:border-sky-400'}`} min="1" />
+                  {!isOverlayMode && (
+                    <>
+                      <Tooltip text="Set target end clock time" position="top" className="flex-1">
+                        <button onClick={() => setIsClockModalOpen(true)} className={`w-full border rounded-xl px-2 py-1.5 text-xs font-black flex items-center justify-center gap-1.5 transition-all shadow-inner shrink-0 truncate cursor-pointer ${highlightedField === 'clock' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 hover:bg-white/20 border-white/20 hover:border-sky-400/60 text-sky-200'}`}>
+                          <Clock size={13} className={highlightedField === 'clock' ? 'text-white shrink-0' : 'text-sky-300 shrink-0'} />
+                          <span className="truncate tracking-wide">{selectedHr}:{selectedMin} {selectedAmPm}</span>
+                        </button>
+                      </Tooltip>
+                      <span className="text-[10px] font-black text-white/70 uppercase px-0.5 shrink-0 select-none tracking-wider">OR</span>
+                    </>
+                  )}
+                  <input type="number" placeholder="Mins" value={customMins} onChange={e => handleCustomMinsChange(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleCustomStart()} className={`${isOverlayMode ? 'flex-1' : 'w-16'} border rounded-xl px-1.5 py-1.5 text-xs font-black text-center outline-none transition-all placeholder:text-white/40 text-white shadow-inner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ${highlightedField === 'minutes' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 border-white/20 focus:border-sky-400'}`} min="1" />
                   <Tooltip text="Start timer" position="top">
                     <button onClick={handleCustomStart} className="p-1.5 bg-sky-500 hover:bg-sky-400 rounded-lg text-white transition-all active:scale-95 shadow-md shrink-0 flex items-center justify-center border border-sky-400/30"><Play className="w-3.5 h-3.5 fill-current" /></button>
                   </Tooltip>
@@ -653,9 +704,12 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
               </div>
             )}
 
-            {!store.activeTaskId && !isEditingTime && !store.isAlarmPlaying && !isIntervalRinging && (
+            {!store.activeTaskId && !isEditingTime && !effectiveAlarmPlaying && !isIntervalRinging && (
               <div className="flex items-center justify-between gap-1 mt-1 pt-1 pb-1 px-3 -mx-3 -mb-3 bg-black/40 border-t border-white/10">
-                <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => store.setIsTimerIntervalEnabled(!store.isTimerIntervalEnabled)}>
+                <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => {
+                  if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_TIMER_INTERVAL' });
+                  else store.setIsTimerIntervalEnabled(!store.isTimerIntervalEnabled);
+                }}>
                   <BellRing size={12} className={store.isTimerIntervalEnabled ? "text-sky-400" : "text-white/40"} />
                   <span className="text-[10px] font-bold text-white/70 tracking-wide">Interval</span>
                   <button className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ml-1 ${store.isTimerIntervalEnabled ? 'bg-sky-500' : 'bg-white/20'}`}>
@@ -667,7 +721,11 @@ export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boole
                   <input 
                     type="number" 
                     value={store.timerIntervalMins || ''} 
-                    onChange={e => store.setTimerIntervalMins(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value) || 0))} 
+                    onChange={e => {
+                      const val = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value) || 0);
+                      if (isOverlayMode) broadcastOverlayMessage({ type: 'SET_TIMER_INTERVAL_MINS', mins: val });
+                      else store.setTimerIntervalMins(val);
+                    }} 
                     className="w-8 bg-black/50 border border-white/20 rounded px-1 py-0.5 text-[12px] text-center font-bold text-sky-300 outline-none focus:border-sky-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none shadow-inner" 
                     min="1" 
                   />

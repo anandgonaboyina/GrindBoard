@@ -310,3 +310,19 @@ input[type="password"]::-ms-clear {
   color: #3b82f6;
   text-decoration: underline;
 }
+
+/* Pause heavy GPU backdrop-blur and CSS animations while wallpaper is occluded by an app window */
+html.wallpaper-occluded *,
+html.wallpaper-occluded *::before,
+html.wallpaper-occluded *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}
+
+html.wallpaper-occluded .glass-panel,
+html.wallpaper-occluded .glass-btn,
+html.wallpaper-occluded .glass-btn-active,
+html.wallpaper-occluded [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

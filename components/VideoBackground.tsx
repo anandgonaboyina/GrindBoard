@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useWallpaperUrl, useIsMobile, preloadWallpaperSource } from '@/hooks';
 import { getWallpaperFromDB } from '@/lib/indexedDB';
+import { useWallpaperOccluded } from '@/lib/desktopOverlay';
 
 export default function VideoBackground() {
   const isPanicHidden = useDashboardStore((state) => state.isPanicHidden);
@@ -18,6 +19,8 @@ export default function VideoBackground() {
 
   const isMobile = useIsMobile(769);
   const [hasMounted, setHasMounted] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const isOccluded = useWallpaperOccluded();
 
   useEffect(() => {
     setHasMounted(true);
@@ -128,13 +131,26 @@ export default function VideoBackground() {
   const finalUrl = isMissing || !resolvedUrl ? fallbackUrl : resolvedUrl;
   const finalIsVideo = isMissing || !resolvedUrl ? Boolean(/\.(mp4|webm)$/i.test(fallbackUrl)) : isVideo;
 
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !finalIsVideo) return;
+    if (isOccluded) {
+      try {
+        el.pause();
+      } catch {}
+    } else {
+      el.play().catch(() => {});
+    }
+  }, [isOccluded, finalIsVideo, finalUrl]);
+
   return (
     <>
       {finalIsVideo ? (
         <video
+          ref={videoRef}
           key={finalUrl}
           src={finalUrl}
-          autoPlay
+          autoPlay={!isOccluded}
           muted
           loop
           playsInline

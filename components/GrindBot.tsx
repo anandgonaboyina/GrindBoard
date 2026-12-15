@@ -1,10 +1,16 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock, ChevronDown, ChevronUp } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock, StickyNote, Map as MapIcon, GripVertical } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
+import {
+  broadcastOverlayMessage,
+  useDesktopOverlayVisibility,
+  useWallpaperOccluded,
+} from '@/lib/desktopOverlay';
 import {
   computeGrindBotMood,
   computeTodayRankFromLeaderboard,
@@ -24,7 +30,31 @@ import { getCompanionMeta } from '@/lib/grindBotCharacters';
 import ScrollableWithArrows from './ScrollableWithArrows';
 import { TodaySystemView, WeeklyPlannerView, ManageAndStyleView, CompanionPickerModal, GrindBotSettingsModal } from './GrindBotSystemViews';
 
-export default function GrindBot() {
+const DynamicCompanionQuickPanels = dynamic(() => import('./overlay/CompanionQuickPanels'), {
+  ssr: false,
+});
+
+export interface GrindBotProps {
+  isOverlayMode?: boolean;
+  overlaySkin?: string;
+  overlayTodayMins?: number;
+  overlayDailyGoalMins?: number;
+  overlayPendingCount?: number;
+  overlayAlarmPlaying?: boolean;
+  onDragHandlePointerDown?: (e: React.PointerEvent) => void;
+  onPopoverChange?: (isOpen: boolean) => void;
+}
+
+export default function GrindBot({
+  isOverlayMode = false,
+  overlaySkin,
+  overlayTodayMins,
+  overlayDailyGoalMins,
+  overlayPendingCount,
+  overlayAlarmPlaying = false,
+  onDragHandlePointerDown,
+  onPopoverChange,
+}: GrindBotProps = {}) {
   const {
     _hasHydrated,
     showGrindBot,
@@ -57,6 +87,12 @@ export default function GrindBot() {
   } = useDashboardStore();
 
   const isMobile = useIsMobile(769);
+  const { isOverlayActiveFor } = useDesktopOverlayVisibility();
+  const isOccluded = useWallpaperOccluded();
+  const [activeQuickPanel, setActiveQuickPanel] = useState<'notes' | 'roadmap' | null>(null);
+  const [popoverOpenBelow, setPopoverOpenBelow] = useState(false);
+  const [popoverAlignLeft, setPopoverAlignLeft] = useState(false);
+  const overlayRootRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<'today' | 'weekly' | 'manage'>('today');
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const [tickerIdx, setTickerIdx] = useState(0);
@@ -140,41 +176,76 @@ export default function GrindBot() {
     return () => clearInterval(t);
   }, [isGrindBotOpen]);
 
-  const companionMeta = useMemo(() => getCompanionMeta(grindBotSkin), [grindBotSkin]);
+  const activeSkin = isOverlayMode ? (overlaySkin || grindBotSkin) : grindBotSkin;
+  const companionMeta = useMemo(() => getCompanionMeta(activeSkin), [activeSkin]);
+
+  const effectiveTodayMins = isOverlayMode ? (overlayTodayMins ?? todayMins) : todayMins;
+  const effectiveDailyGoalMins = isOverlayMode
+    ? (overlayDailyGoalMins ?? grindBotDailyFocusGoalMins ?? 240)
+    : (grindBotDailyFocusGoalMins || 240);
+  const effectivePendingCount = isOverlayMode
+    ? (overlayPendingCount ?? pendingToday.length)
+    : pendingToday.length;
 
   const currentHour = new Date().getHours();
-  const mood = computeGrindBotMood({
-    todayMins,
-    dailyGoalMins: grindBotDailyFocusGoalMins || 240,
-    pendingCount: pendingToday.length,
-    hour: currentHour,
-  });
+  const mood = isOverlayMode && overlayAlarmPlaying
+    ? 'urgent'
+    : computeGrindBotMood({
+        todayMins: effectiveTodayMins,
+        dailyGoalMins: effectiveDailyGoalMins,
+        pendingCount: effectivePendingCount,
+        hour: currentHour,
+      });
 
   const dynamicQuote = useMemo(() => {
     const sysLine = getDynamicSystemQuote({
       hour: new Date().getHours(),
-      todayMins,
-      dailyGoalMins: grindBotDailyFocusGoalMins || 240,
-      pendingCount: pendingToday.length,
+      todayMins: effectiveTodayMins,
+      dailyGoalMins: effectiveDailyGoalMins,
+      pendingCount: effectivePendingCount,
       totalTodayCount: scheduledToday.length,
       todayRank,
     });
     const charLine = companionMeta.moodLines[mood];
     return `${companionMeta.badgeIcon} ${companionMeta.name}: "${charLine}" • ${sysLine}`;
-  }, [companionMeta, mood, todayMins, grindBotDailyFocusGoalMins, pendingToday.length, scheduledToday.length, todayRank]);
+  }, [companionMeta, mood, effectiveTodayMins, effectiveDailyGoalMins, effectivePendingCount, scheduledToday.length, todayRank]);
 
   // Rotate speech ticker through pending targets when collapsed
   useEffect(() => {
-    if (isGrindBotOpen || pendingToday.length === 0) return;
+    if (isGrindBotOpen || pendingToday.length === 0 || (isOccluded && !isOverlayMode)) return;
     const id = setInterval(() => {
       setTickerIdx((prev) => (prev + 1) % pendingToday.length);
     }, 3600);
     return () => clearInterval(id);
-  }, [isGrindBotOpen, pendingToday.length]);
+  }, [isGrindBotOpen, pendingToday.length, isOccluded, isOverlayMode]);
 
-  // Live Today Rank Check: triggers on mount & whenever todayMins updates
+  // Overlay quick-panel popover collapse on click-outside / Escape & layout callback
   useEffect(() => {
-    if (!_hasHydrated) return;
+    if (!isOverlayMode) return;
+    onPopoverChange?.(Boolean(activeQuickPanel));
+  }, [isOverlayMode, activeQuickPanel, onPopoverChange]);
+
+  useEffect(() => {
+    if (!isOverlayMode || !activeQuickPanel) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (overlayRootRef.current && !overlayRootRef.current.contains(e.target as Node)) {
+        setActiveQuickPanel(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveQuickPanel(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOverlayMode, activeQuickPanel]);
+
+  // Live Today Rank Check: triggers on mount & whenever todayMins updates (desktop main window only)
+  useEffect(() => {
+    if (isOverlayMode || !_hasHydrated) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
     const timer = setTimeout(async () => {
@@ -206,7 +277,7 @@ export default function GrindBot() {
 
   // Auto-open strictly AFTER DayStartModal settles/closes
   useEffect(() => {
-    if (!_hasHydrated || hasAutoOpenedRef.current) return;
+    if (isOverlayMode || !_hasHydrated || hasAutoOpenedRef.current) return;
     if (grindBotAutoOpen === 'off') {
       hasAutoOpenedRef.current = true;
       return;
@@ -275,17 +346,18 @@ export default function GrindBot() {
 
   // Gently nudge/point toward Focus Hours once after wake-up if 0m focused today & collapsed
   useEffect(() => {
-    if (!_hasHydrated || isGrindBotOpen || todayMins > 0 || pendingToday.length === 0) return;
+    if (isOverlayMode || !_hasHydrated || isGrindBotOpen || todayMins > 0 || pendingToday.length === 0) return;
     if (isDayStartModalOpen || isHidden || isPanicHidden) return;
     const nudgeTimer = setTimeout(() => {
       triggerFocusHoursPoint();
     }, 9000);
     return () => clearTimeout(nudgeTimer);
-  }, [_hasHydrated, isGrindBotOpen, todayMins, pendingToday.length, isDayStartModalOpen, isHidden, isPanicHidden]);
+  }, [isOverlayMode, _hasHydrated, isGrindBotOpen, todayMins, pendingToday.length, isDayStartModalOpen, isHidden, isPanicHidden]);
 
   const activeHideConfig = isMobile ? mobileHideConfig : hideConfig;
   const hiddenInFocusMode = isHidden && (activeHideConfig?.grindBot ?? activeHideConfig?.manifestation ?? true);
-  if (!showGrindBot || isPanicHidden || hiddenInFocusMode) return null;
+  const hiddenByOverlay = !isOverlayMode && isOverlayActiveFor('companion');
+  if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
   const activeDesktopPx = Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
   const activeMobilePx = Math.max(48, Math.min(120, Number(grindBotMobileSize) || 76));
@@ -416,10 +488,10 @@ export default function GrindBot() {
   };
 
   const tickerItem = pendingToday[tickerIdx % Math.max(1, pendingToday.length)];
-  const focusProgressPct = Math.min(100, Math.round((todayMins / (grindBotDailyFocusGoalMins || 240)) * 100));
-  const hrsText = todayMins >= 60 ? `${Math.floor(todayMins / 60)}h ${todayMins % 60}m` : `${todayMins}m`;
+  const focusProgressPct = Math.min(100, Math.round((effectiveTodayMins / effectiveDailyGoalMins) * 100));
+  const hrsText = effectiveTodayMins >= 60 ? `${Math.floor(effectiveTodayMins / 60)}h ${effectiveTodayMins % 60}m` : `${effectiveTodayMins}m`;
 
-  const effectiveDesktopPos = !isMobile
+  const effectiveDesktopPos = !isMobile && !isOverlayMode
     ? dragPreviewPos || (grindBotDesktopPos ? clampDesktopPos(grindBotDesktopPos.x, grindBotDesktopPos.y) : null)
     : null;
 
@@ -432,10 +504,116 @@ export default function GrindBot() {
     ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
   };
 
+  if (isOverlayMode) {
+    const toggleQuickPanel = (target: 'notes' | 'roadmap') => {
+      setActiveQuickPanel((prev) => {
+        const next = prev === target ? null : target;
+        if (next && overlayRootRef.current) {
+          const rect = overlayRootRef.current.getBoundingClientRect();
+          // Approximate screen position from viewport/window coords
+          const approxScreenY = (typeof window !== 'undefined' ? window.screenY : 0) + rect.top;
+          const approxScreenX = (typeof window !== 'undefined' ? window.screenX : 0) + rect.right;
+          setPopoverOpenBelow(approxScreenY < 340);
+          setPopoverAlignLeft(approxScreenX < 340);
+        }
+        return next;
+      });
+    };
+
+    return (
+      <div
+        ref={overlayRootRef}
+        className="relative flex flex-col items-end gap-1.5 pointer-events-auto select-none"
+      >
+        {/* Smooth Inline Quick-Access Popover (Notebook / Roadmap) */}
+        {activeQuickPanel && (
+          <div
+            data-overlay-interactive="true"
+            className={`absolute z-40 ${
+              popoverOpenBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+            } ${popoverAlignLeft ? 'left-0' : 'right-0'}`}
+          >
+            <DynamicCompanionQuickPanels
+              panel={activeQuickPanel}
+              onClose={() => setActiveQuickPanel(null)}
+            />
+          </div>
+        )}
+
+        <div data-overlay-interactive="true" className="flex flex-col items-center gap-1.5">
+          {/* Drag Handle + Compact Shortcut Triggers Row */}
+          <div className="flex items-center gap-1 bg-black/75 border border-white/15 backdrop-blur-xl rounded-full px-2 py-1 shadow-lg">
+            {onDragHandlePointerDown && (
+              <span
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onDragHandlePointerDown(e);
+                }}
+                title="Drag Companion"
+                className="cursor-grab active:cursor-grabbing text-white/45 hover:text-white/90 pr-0.5 flex items-center"
+              >
+                <GripVertical className="w-3 h-3" />
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => toggleQuickPanel('notes')}
+              title="Quick Notebook"
+              className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                activeQuickPanel === 'notes'
+                  ? 'bg-yellow-400/25 border border-yellow-400/50 text-yellow-200'
+                  : 'bg-white/5 hover:bg-white/15 border border-transparent text-white/80 hover:text-white'
+              }`}
+            >
+              <StickyNote className="w-3 h-3 text-yellow-300" />
+              <span>Notes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleQuickPanel('roadmap')}
+              title="Quick Roadmap"
+              className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                activeQuickPanel === 'roadmap'
+                  ? 'bg-indigo-500/30 border border-indigo-400/55 text-indigo-100'
+                  : 'bg-white/5 hover:bg-white/15 border border-transparent text-white/80 hover:text-white'
+              }`}
+            >
+              <MapIcon className="w-3 h-3 text-indigo-300" />
+              <span>Roadmap</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => broadcastOverlayMessage({ type: 'OPEN_GRINDBOT' })}
+            title={`Toggle ${companionMeta.name} System on Desktop`}
+            className="relative group active:scale-95 transition-transform focus:outline-none cursor-pointer"
+          >
+            <GrindBotAvatar skin={companionMeta.id} mood={mood} size={104} showEmote={true} />
+            {effectivePendingCount > 0 && (
+              <span className="absolute -top-1 -right-1 z-30 min-w-[20px] h-[20px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.85)]">
+                {effectivePendingCount}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/80 border border-sky-400/35 text-[10px] font-extrabold text-sky-200 shadow-md backdrop-blur-md">
+            <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+            <span>
+              {todayRank !== null
+                ? `Rank #${todayRank}${totalRankedPlayers > 0 ? `/${totalRankedPlayers}` : ''} • ${hrsText}`
+                : hrsText}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
-      {/* 1. FLOATING COMPANION + SUBTEXT RANK PILL (Collapses back cleanly here) */}
-      {!isGrindBotOpen && (
+      {/* 1. FLOATING COMPANION + SUBTEXT RANK PILL (Hidden on desktop while overlay copy is active) */}
+      {!isGrindBotOpen && !hiddenByOverlay && (
         <div
           ref={companionRef}
           data-tour="grindbot-toggle"

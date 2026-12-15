@@ -1,25 +1,9 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
-import {
-  Clock,
-  Eye,
-  EyeOff,
-  Flame,
-  GripVertical,
-  Image as ImageIcon,
-  Pause,
-  Play,
-  Settings,
-  Square,
-  Timer as TimerIcon,
-  VolumeX,
-} from 'lucide-react';
-import GrindBotAvatar from '@/components/GrindBotAvatar';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { getLocalDateString } from '@/utils/date';
-import { getCompanionMeta } from '@/lib/grindBotCharacters';
-import type { GrindBotMood } from '@/lib/grindBotEngine';
+import { useDashboardStore } from '@/store/dashboardStore';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -27,27 +11,47 @@ import {
   OVERLAY_WIDGETS_STORAGE_KEY,
   OverlayCommand,
   OverlayDashboardSnapshot,
+  OverlayInteractiveRect,
+  OverlayWidgetKey,
   OverlayWidgetsConfig,
   broadcastOverlayMessage,
+  isTauriDesktop,
   normalizeOverlayWidgetsConfig,
   readOverlaySnapshot,
   readOverlayWidgetsConfig,
-  tauriStartDraggingCurrentWindow,
+  tauriInvoke,
 } from '@/lib/desktopOverlay';
 
-const OVERLAY_POSITIONS_KEY = 'grindboard_overlay_positions';
+const DynamicTopFloatingPill = dynamic(
+  () => import('@/components/BigClock').then((m) => m.TopFloatingPill),
+  { ssr: false },
+);
 
-interface SavedPositions {
-  topPill: { x: number; y: number };
-  companion: { x: number; y: number };
-  quickToggles: { x: number; y: number };
+const DynamicGrindBot = dynamic(() => import('@/components/GrindBot'), {
+  ssr: false,
+});
+
+const DynamicQuickToggles = dynamic(
+  () => import('@/components/overlay/QuickTogglesOverlayWidget'),
+  { ssr: false },
+);
+
+const OVERLAY_POSITIONS_KEY = 'grindboard_overlay_screen_positions_v2';
+
+interface WidgetAnchorPos {
+  x: number; // CSS px relative to primary work-area left
+  y: number; // CSS px relative to primary work-area top
 }
 
-const DEFAULT_POSITIONS: SavedPositions = {
-  topPill: { x: 24, y: 14 },
-  companion: { x: 24, y: 120 },
-  quickToggles: { x: 24, y: 92 },
-};
+type SavedOverlayPositions = Record<OverlayWidgetKey, WidgetAnchorPos>;
+
+function getDefaultPositions(workCssW: number, workCssH: number): SavedOverlayPositions {
+  return {
+    topPill: { x: Math.max(12, Math.round((workCssW - 320) / 2)), y: 10 },
+    quickToggles: { x: Math.max(12, workCssW - 248), y: 12 },
+    companion: { x: Math.max(12, workCssW - 180), y: Math.max(80, workCssH - 210) },
+  };
+}
 
 function readInitialSnapshotFromDashboardStorage(): OverlayDashboardSnapshot {
   const existing = readOverlaySnapshot();
@@ -81,370 +85,97 @@ function readInitialSnapshotFromDashboardStorage(): OverlayDashboardSnapshot {
     todayMins: st.history?.[today] || 0,
     isHidden: Boolean(st.isHidden),
     isPanicHidden: Boolean(st.isPanicHidden),
-    grindBotSkin: st.grindBotSkin || 'system_hero',
+    grindBotSkin: st.grindBotSkin || 'orb',
     grindBotDailyFocusGoalMins: st.grindBotDailyFocusGoalMins || 240,
     pendingTargetsCount: 0,
     updatedAt: Date.now(),
   };
 }
 
-function formatClockSecs(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const hrs = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function TopPillOverlayWidget({
-  snapshot,
-  nowMs,
-  nativeWindowDrag,
-}: {
-  snapshot: OverlayDashboardSnapshot;
-  nowMs: number;
-  nativeWindowDrag: boolean;
-}) {
-  const todayHours = Math.floor((snapshot.todayMins || 0) / 60);
-  const todayRemMins = (snapshot.todayMins || 0) % 60;
-  const focusText = todayHours > 0 ? `${todayHours}h ${todayRemMins}m` : `${todayRemMins}m`;
-
-  const nowDate = new Date(nowMs);
-  const eod = new Date(nowDate);
-  eod.setHours(23, 59, 59, 999);
-  const msLeft = Math.max(0, eod.getTime() - nowMs);
-  const hrsLeft = Math.floor(msLeft / (1000 * 60 * 60));
-  const minsLeft = Math.floor((msLeft % (1000 * 60 * 60)) / (1000 * 60));
-  const timeLeftText = `${hrsLeft}h ${minsLeft}m left`;
-
-  const timerSecs = snapshot.timerEndAt
-    ? Math.max(0, Math.floor((snapshot.timerEndAt - nowMs) / 1000))
-    : snapshot.timerPausedLeft;
-  const stopwatchSecs = snapshot.stopwatchStartTime
-    ? Math.max(0, Math.floor((nowMs - snapshot.stopwatchStartTime) / 1000))
-    : snapshot.stopwatchPausedSecs > 0
-      ? snapshot.stopwatchPausedSecs
-      : null;
-
-  const isTimerRunning = Boolean(snapshot.timerEndAt);
-  const isTimerActive = timerSecs !== null && (isTimerRunning || timerSecs > 0);
-
-  return (
-    <div className="flex items-center justify-center gap-2 select-none px-1 py-1">
-      <div
-        data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-        onPointerDown={(e) => {
-          if (!nativeWindowDrag) return;
-          const target = e.target as HTMLElement;
-          if (target.closest('button')) return;
-          if (e.button === 0) tauriStartDraggingCurrentWindow();
-        }}
-        className={`flex items-center gap-2 rounded-full backdrop-blur-xl border px-3 py-1.5 text-xs font-medium text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-colors ${
-          snapshot.isAlarmPlaying
-            ? 'bg-red-950/90 border-red-400/70 shadow-[0_0_24px_rgba(239,68,68,0.55)] animate-pulse'
-            : 'bg-black/80 border-white/15'
-        }`}
-      >
-        <div
-          data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-          title="Drag Top Pill"
-          className="cursor-grab active:cursor-grabbing text-white/40 hover:text-white/80 pr-0.5 flex items-center"
-        >
-          <GripVertical className="w-3.5 h-3.5" />
-        </div>
-
-        <div className="flex items-center justify-center bg-orange-500/20 w-5 h-5 rounded-full shrink-0">
-          <Flame className="text-orange-400 w-3.5 h-3.5" />
-        </div>
-
-        <div className="flex items-center whitespace-nowrap text-[12px]">
-          <span>
-            Today: <strong className="font-bold text-white">{focusText}</strong>
-          </span>
-          <span className="text-white/30 mx-1.5">|</span>
-          <span className="text-white/75">{timeLeftText}</span>
-        </div>
-
-        {snapshot.isAlarmPlaying ? (
-          <button
-            type="button"
-            onClick={() => broadcastOverlayMessage({ type: 'STOP_ALARM' })}
-            className="ml-1 px-2.5 py-0.5 rounded-full bg-red-500 hover:bg-red-400 text-white font-bold text-[11px] flex items-center gap-1 shadow active:scale-95 transition-all cursor-pointer"
-          >
-            <VolumeX className="w-3.5 h-3.5" />
-            <span>Stop</span>
-          </button>
-        ) : isTimerActive ? (
-          <div className="flex items-center gap-1 ml-1 pl-2 border-l border-white/15">
-            <TimerIcon
-              className={`w-3.5 h-3.5 ${isTimerRunning ? 'text-sky-400 animate-pulse' : 'text-amber-300'}`}
-            />
-            <span className="font-mono font-bold text-sky-300 text-[12px] tabular-nums">
-              {formatClockSecs(timerSecs || 0)}
-            </span>
-            <button
-              type="button"
-              title={isTimerRunning ? 'Pause Timer' : 'Resume Timer'}
-              onClick={() => broadcastOverlayMessage({ type: 'TOGGLE_TIMER_PAUSE' })}
-              className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-            >
-              {isTimerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            </button>
-            <button
-              type="button"
-              title="Stop Timer"
-              onClick={() => broadcastOverlayMessage({ type: 'STOP_TIMER' })}
-              className="p-1 rounded-full bg-white/10 hover:bg-red-500/40 text-white/80 hover:text-white transition-colors cursor-pointer"
-            >
-              <Square className="w-2.5 h-2.5 fill-current" />
-            </button>
-          </div>
-        ) : stopwatchSecs !== null ? (
-          <div className="flex items-center gap-1 ml-1 pl-2 border-l border-white/15">
-            <Clock
-              className={`w-3.5 h-3.5 ${snapshot.stopwatchStartTime ? 'text-emerald-400 animate-pulse' : 'text-white/60'}`}
-            />
-            <span className="font-mono font-bold text-emerald-300 text-[12px] tabular-nums">
-              {formatClockSecs(stopwatchSecs)}
-            </span>
-            <button
-              type="button"
-              title={snapshot.stopwatchStartTime ? 'Pause Stopwatch' : 'Resume Stopwatch'}
-              onClick={() => broadcastOverlayMessage({ type: 'TOGGLE_STOPWATCH' })}
-              className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-            >
-              {snapshot.stopwatchStartTime ? (
-                <Pause className="w-3 h-3" />
-              ) : (
-                <Play className="w-3 h-3" />
-              )}
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            title="Start 25m Focus Timer"
-            onClick={() => broadcastOverlayMessage({ type: 'START_QUICK_TIMER', mins: 25 })}
-            className="ml-1 px-2 py-0.5 rounded-full bg-sky-500/25 hover:bg-sky-500/40 border border-sky-400/40 text-sky-200 font-bold text-[11px] flex items-center gap-1 transition-all active:scale-95 cursor-pointer"
-          >
-            <Play className="w-2.5 h-2.5 fill-current" />
-            <span>25m</span>
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CompanionOverlayWidget({
-  snapshot,
-  nowMs,
-  nativeWindowDrag,
-}: {
-  snapshot: OverlayDashboardSnapshot;
-  nowMs: number;
-  nativeWindowDrag: boolean;
-}) {
-  const meta = useMemo(() => getCompanionMeta(snapshot.grindBotSkin), [snapshot.grindBotSkin]);
-
-  const mood: GrindBotMood = useMemo(() => {
-    const hour = new Date(nowMs).getHours();
-    if (snapshot.isAlarmPlaying || (snapshot.pendingTargetsCount > 0 && hour >= 20)) return 'urgent';
-    if (
-      snapshot.pendingTargetsCount === 0 &&
-      snapshot.todayMins >= (snapshot.grindBotDailyFocusGoalMins || 240)
-    ) {
-      return 'proud';
-    }
-    if (snapshot.timerEndAt || snapshot.stopwatchStartTime) return 'focused';
-    return snapshot.todayMins < 30 ? 'nudge' : 'focused';
-  }, [snapshot, nowMs]);
-
-  const hrs = Math.floor((snapshot.todayMins || 0) / 60);
-  const mins = (snapshot.todayMins || 0) % 60;
-  const focusStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-
-  return (
-    <div
-      data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-      onPointerDown={(e) => {
-        if (!nativeWindowDrag) return;
-        const target = e.target as HTMLElement;
-        if (target.closest('button')) return;
-        if (e.button === 0) tauriStartDraggingCurrentWindow();
-      }}
-      className="flex flex-col items-center justify-center p-1.5 select-none cursor-grab active:cursor-grabbing"
-    >
-      <div className="relative flex flex-col items-center">
-        <div
-          data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-          className="pointer-events-none"
-        >
-          <GrindBotAvatar skin={meta.id} mood={mood} size={112} showEmote={true} />
-        </div>
-
-        <button
-          type="button"
-          onClick={() => broadcastOverlayMessage({ type: 'OPEN_GRINDBOT' })}
-          title={`Toggle ${meta.name} System`}
-          className="mt-1 px-2.5 py-0.5 rounded-full bg-black/80 hover:bg-black/95 border border-white/15 backdrop-blur-xl text-[10px] font-bold text-white/90 shadow-lg flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-        >
-          <span className="text-orange-300">{focusStr}</span>
-          {snapshot.pendingTargetsCount > 0 && (
-            <>
-              <span className="text-white/30">•</span>
-              <span className="text-amber-300">{snapshot.pendingTargetsCount} left</span>
-            </>
-          )}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function QuickTogglesOverlayWidget({
-  snapshot,
-  nativeWindowDrag,
-}: {
-  snapshot: OverlayDashboardSnapshot;
-  nativeWindowDrag: boolean;
-}) {
-  const isTimerRunning = Boolean(snapshot.timerEndAt);
-  const isSwRunning = Boolean(snapshot.stopwatchStartTime);
-
-  return (
-    <div className="flex items-center justify-center p-1 select-none">
-      <div
-        data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-        onPointerDown={(e) => {
-          if (!nativeWindowDrag) return;
-          const target = e.target as HTMLElement;
-          if (target.closest('button')) return;
-          if (e.button === 0) tauriStartDraggingCurrentWindow();
-        }}
-        className="flex items-center gap-1.5 rounded-full bg-black/80 backdrop-blur-xl border border-white/15 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
-      >
-        <div
-          data-tauri-drag-region={nativeWindowDrag ? true : undefined}
-          title="Drag Quick Toggles"
-          className="cursor-grab active:cursor-grabbing text-white/40 hover:text-white/80 flex items-center pr-0.5"
-        >
-          <GripVertical className="w-3.5 h-3.5" />
-        </div>
-
-        {snapshot.isAlarmPlaying && (
-          <button
-            type="button"
-            title="Stop Ringing Alarm"
-            onClick={() => broadcastOverlayMessage({ type: 'STOP_ALARM' })}
-            className="p-1.5 rounded-full bg-red-500 hover:bg-red-400 text-white animate-pulse shadow cursor-pointer"
-          >
-            <VolumeX className="w-3.5 h-3.5" />
-          </button>
-        )}
-
-        <button
-          type="button"
-          title={isTimerRunning ? 'Pause Focus Timer' : 'Start / Resume Focus Timer'}
-          onClick={() => broadcastOverlayMessage({ type: 'TOGGLE_TIMER_PAUSE' })}
-          className={`p-1.5 rounded-full border transition-all active:scale-95 cursor-pointer ${
-            isTimerRunning
-              ? 'bg-sky-500/30 border-sky-400/50 text-sky-300'
-              : 'bg-white/10 border-white/10 text-white/80 hover:bg-white/20 hover:text-white'
-          }`}
-        >
-          {isTimerRunning ? <Pause className="w-3.5 h-3.5" /> : <TimerIcon className="w-3.5 h-3.5" />}
-        </button>
-
-        <button
-          type="button"
-          title={isSwRunning ? 'Pause Stopwatch' : 'Start Stopwatch'}
-          onClick={() => broadcastOverlayMessage({ type: 'TOGGLE_STOPWATCH' })}
-          className={`p-1.5 rounded-full border transition-all active:scale-95 cursor-pointer ${
-            isSwRunning
-              ? 'bg-emerald-500/30 border-emerald-400/50 text-emerald-300'
-              : 'bg-white/10 border-white/10 text-white/80 hover:bg-white/20 hover:text-white'
-          }`}
-        >
-          <Clock className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          title={snapshot.isHidden ? 'Show Dashboard Widgets' : 'Focus Hide Widgets'}
-          onClick={() => broadcastOverlayMessage({ type: 'TOGGLE_HIDE' })}
-          className={`p-1.5 rounded-full border transition-all active:scale-95 cursor-pointer ${
-            snapshot.isHidden
-              ? 'bg-amber-500/30 border-amber-400/50 text-amber-300'
-              : 'bg-white/10 border-white/10 text-white/80 hover:bg-white/20 hover:text-white'
-          }`}
-        >
-          {snapshot.isHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-        </button>
-
-        <button
-          type="button"
-          title="Next Wallpaper"
-          onClick={() => broadcastOverlayMessage({ type: 'NEXT_WALLPAPER' })}
-          className="p-1.5 rounded-full bg-white/10 border border-white/10 text-white/80 hover:bg-white/20 hover:text-white transition-all active:scale-95 cursor-pointer"
-        >
-          <ImageIcon className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          title="Open Settings on Desktop"
-          onClick={() => broadcastOverlayMessage({ type: 'OPEN_SETTINGS' })}
-          className="p-1.5 rounded-full bg-white/10 border border-white/10 text-white/80 hover:bg-white/20 hover:text-white transition-all active:scale-95 cursor-pointer"
-        >
-          <Settings className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function OverlayContent() {
-  const searchParams = useSearchParams();
-  const widgetParam = searchParams.get('widget'); // 'pill' | 'companion' | 'toggles' | null
+export default function OverlayPage() {
   const [config, setConfig] = useState<OverlayWidgetsConfig>(DEFAULT_OVERLAY_WIDGETS);
   const [snapshot, setSnapshot] = useState<OverlayDashboardSnapshot>(
     readInitialSnapshotFromDashboardStorage,
   );
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [positions, setPositions] = useState<SavedPositions>(DEFAULT_POSITIONS);
-  const dragRef = useRef<{
-    key: keyof SavedPositions;
-    startX: number;
-    startY: number;
+  const [workAreaPhys, setWorkAreaPhys] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }>({ x: 0, y: 0, w: 1920, h: 1040 });
+  const [positions, setPositions] = useState<SavedOverlayPositions>(() =>
+    getDefaultPositions(1920, 1040),
+  );
+  const [windowOriginCss, setWindowOriginCss] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPillExpanded, setIsPillExpanded] = useState(false);
+  const [isCompanionPopoverOpen, setIsCompanionPopoverOpen] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<OverlayWidgetKey | null>(null);
+
+  const topPillRef = useRef<HTMLDivElement>(null);
+  const togglesRef = useRef<HTMLDivElement>(null);
+  const companionRef = useRef<HTMLDivElement>(null);
+  const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevExpandedAnyRef = useRef(false);
+
+  const dragSessionRef = useRef<{
+    key: OverlayWidgetKey;
+    startScreenX: number;
+    startScreenY: number;
     origX: number;
     origY: number;
   } | null>(null);
 
+  // Ensure completely transparent html/body with zero scrollbars
   useEffect(() => {
-    // Ensure root html/body remain completely transparent and free of scrollbars
     if (typeof document !== 'undefined') {
       document.documentElement.style.background = 'transparent';
       document.body.style.background = 'transparent';
       document.body.style.overflow = 'hidden';
+      document.body.style.margin = '0';
     }
 
     setConfig(readOverlayWidgetsConfig());
     setSnapshot(readInitialSnapshotFromDashboardStorage());
 
-    try {
-      const savedPos = localStorage.getItem(OVERLAY_POSITIONS_KEY);
-      if (savedPos) {
-        setPositions((prev) => ({ ...prev, ...JSON.parse(savedPos) }));
+    const loadBoundsAndPositions = async () => {
+      const dpr = window.devicePixelRatio || 1;
+      let wa = {
+        x: 0,
+        y: 0,
+        w: Math.round(window.screen.availWidth * dpr),
+        h: Math.round(window.screen.availHeight * dpr),
+      };
+      if (isTauriDesktop()) {
+        const rustCfg = await tauriInvoke<OverlayWidgetsConfig>('get_overlay_widgets');
+        if (rustCfg) setConfig(normalizeOverlayWidgetsConfig(rustCfg));
+        const bounds = await tauriInvoke<[number, number, number, number]>(
+          'get_primary_work_area_bounds',
+        );
+        if (Array.isArray(bounds) && bounds.length === 4) {
+          wa = { x: bounds[0], y: bounds[1], w: bounds[2], h: bounds[3] };
+        }
       }
-    } catch {}
+      setWorkAreaPhys(wa);
+      const cssW = Math.round(wa.w / dpr);
+      const cssH = Math.round(wa.h / dpr);
+      const defaults = getDefaultPositions(cssW, cssH);
+      try {
+        const savedRaw = localStorage.getItem(OVERLAY_POSITIONS_KEY);
+        if (savedRaw) {
+          const parsed = JSON.parse(savedRaw) as Partial<SavedOverlayPositions>;
+          setPositions({
+            topPill: parsed.topPill || defaults.topPill,
+            quickToggles: parsed.quickToggles || defaults.quickToggles,
+            companion: parsed.companion || defaults.companion,
+          });
+          return;
+        }
+      } catch {}
+      setPositions(defaults);
+    };
 
+    void loadBoundsAndPositions();
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
-
-    const tick = setInterval(() => setNowMs(Date.now()), 1000);
 
     const onStorage = (e: StorageEvent) => {
       if (e.key === OVERLAY_WIDGETS_STORAGE_KEY && e.newValue) {
@@ -455,6 +186,8 @@ function OverlayContent() {
         try {
           setSnapshot(JSON.parse(e.newValue));
         } catch {}
+      } else if (e.key === 'dashboard-storage') {
+        void useDashboardStore.persist.rehydrate();
       }
     };
     window.addEventListener('storage', onStorage);
@@ -470,30 +203,194 @@ function OverlayContent() {
           setSnapshot(msg.snapshot);
         } else if (msg?.type === 'OVERLAY_CONFIG_UPDATED') {
           setConfig(normalizeOverlayWidgetsConfig(msg.config));
+        } else if (msg?.type === 'STORE_REHYDRATE' && msg.target === 'dashboard') {
+          void useDashboardStore.persist.rehydrate();
         }
       };
     }
 
     return () => {
-      clearInterval(tick);
       window.removeEventListener('storage', onStorage);
       channel?.close();
     };
   }, []);
 
-  // Custom DOM drag handlers for unified /overlay page (when no ?widget= is passed)
+  const syncLayoutToTauri = useCallback(() => {
+    if (!isTauriDesktop()) return;
+    const dpr = window.devicePixelRatio || 1;
+    const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
+    const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
+    const pad = 10;
+
+    const interactiveEls = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
+    );
+
+    const interactiveRects: OverlayInteractiveRect[] = [];
+    let minCssX = Infinity;
+    let minCssY = Infinity;
+    let maxCssX = -Infinity;
+    let maxCssY = -Infinity;
+
+    for (const el of interactiveEls) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+
+      const absCssX = windowOriginCss.x + rect.left;
+      const absCssY = windowOriginCss.y + rect.top;
+      const left = Math.max(0, Math.floor(absCssX - pad));
+      const top = Math.max(0, Math.floor(absCssY - pad));
+      const right = Math.min(workCssW, Math.ceil(absCssX + rect.width + pad));
+      const bottom = Math.min(workCssH, Math.ceil(absCssY + rect.height + pad));
+
+      if (right > left && bottom > top) {
+        minCssX = Math.min(minCssX, left);
+        minCssY = Math.min(minCssY, top);
+        maxCssX = Math.max(maxCssX, right);
+        maxCssY = Math.max(maxCssY, bottom);
+
+        interactiveRects.push({
+          x: workAreaPhys.x + Math.round(left * dpr),
+          y: workAreaPhys.y + Math.round(top * dpr),
+          width: Math.round((right - left) * dpr),
+          height: Math.round((bottom - top) * dpr),
+        });
+      }
+    }
+
+    // During drag, expand overlay window to full work area so widgets glide freely without edge clipping
+    if (draggingKey) {
+      setWindowOriginCss({ x: 0, y: 0 });
+      void tauriInvoke('update_overlay_layout', {
+        x: workAreaPhys.x,
+        y: workAreaPhys.y,
+        width: workAreaPhys.w,
+        height: workAreaPhys.h,
+        rects: interactiveRects,
+      });
+      return;
+    }
+
+    if (!Number.isFinite(minCssX)) {
+      return;
+    }
+
+    const nextWinOriginCss = { x: minCssX, y: minCssY };
+    const nextWinPhysX = workAreaPhys.x + Math.round(minCssX * dpr);
+    const nextWinPhysY = workAreaPhys.y + Math.round(minCssY * dpr);
+    const nextWinPhysW = Math.max(1, Math.round((maxCssX - minCssX) * dpr));
+    const nextWinPhysH = Math.max(1, Math.round((maxCssY - minCssY) * dpr));
+
+    setWindowOriginCss((prev) =>
+      prev.x === nextWinOriginCss.x && prev.y === nextWinOriginCss.y ? prev : nextWinOriginCss,
+    );
+
+    void tauriInvoke('update_overlay_layout', {
+      x: nextWinPhysX,
+      y: nextWinPhysY,
+      width: nextWinPhysW,
+      height: nextWinPhysH,
+      rects: interactiveRects,
+    });
+  }, [draggingKey, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+
+  // Schedule layout measurement & resize immediately on expand, and slightly after collapse animation
   useEffect(() => {
-    if (widgetParam) return;
-    const onMove = (e: PointerEvent) => {
-      if (!dragRef.current) return;
-      const { key, startX, startY, origX, origY } = dragRef.current;
-      const nextX = Math.max(0, origX + (e.clientX - startX));
-      const nextY = Math.max(0, origY + (e.clientY - startY));
-      setPositions((prev) => ({ ...prev, [key]: { x: nextX, y: nextY } }));
+    if (shrinkTimerRef.current) {
+      clearTimeout(shrinkTimerRef.current);
+      shrinkTimerRef.current = null;
+    }
+    const expandedAny = isPillExpanded || isCompanionPopoverOpen;
+    const wasExpanded = prevExpandedAnyRef.current;
+    prevExpandedAnyRef.current = expandedAny;
+
+    const raf = requestAnimationFrame(() => syncLayoutToTauri());
+
+    if (wasExpanded && !expandedAny) {
+      shrinkTimerRef.current = setTimeout(() => {
+        syncLayoutToTauri();
+      }, 320);
+    }
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (shrinkTimerRef.current) clearTimeout(shrinkTimerRef.current);
     };
+  }, [
+    config,
+    positions,
+    isPillExpanded,
+    isCompanionPopoverOpen,
+    draggingKey,
+    snapshot.isAlarmPlaying,
+    snapshot.timerEndAt,
+    snapshot.stopwatchStartTime,
+    syncLayoutToTauri,
+  ]);
+
+  // Observe widget & popover resizes (and DOM mutations when popovers mount/unmount)
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const scheduleSync = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => syncLayoutToTauri());
+    };
+    const resizeObs = new ResizeObserver(scheduleSync);
+    const observeAll = () => {
+      resizeObs.disconnect();
+      document
+        .querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]')
+        .forEach((el) => resizeObs.observe(el));
+    };
+    observeAll();
+    const mutObs = new MutationObserver(() => {
+      observeAll();
+      scheduleSync();
+    });
+    mutObs.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObs.disconnect();
+      mutObs.disconnect();
+    };
+  }, [config, syncLayoutToTauri]);
+
+  // Smooth screen-space dragging for any overlay widget
+  const startWidgetDrag = (key: OverlayWidgetKey) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDraggingKey(key);
+    dragSessionRef.current = {
+      key,
+      startScreenX: e.screenX,
+      startScreenY: e.screenY,
+      origX: positions[key].x,
+      origY: positions[key].y,
+    };
+  };
+
+  useEffect(() => {
+    if (!draggingKey) return;
+    const dpr = window.devicePixelRatio || 1;
+    const maxCssW = Math.max(320, Math.round(workAreaPhys.w / dpr) - 60);
+    const maxCssH = Math.max(240, Math.round(workAreaPhys.h / dpr) - 60);
+
+    const onMove = (e: PointerEvent) => {
+      const sess = dragSessionRef.current;
+      if (!sess) return;
+      const dx = e.screenX - sess.startScreenX;
+      const dy = e.screenY - sess.startScreenY;
+      const nextX = Math.max(4, Math.min(maxCssW, Math.round(sess.origX + dx)));
+      const nextY = Math.max(4, Math.min(maxCssH, Math.round(sess.origY + dy)));
+      setPositions((prev) => ({
+        ...prev,
+        [sess.key]: { x: nextX, y: nextY },
+      }));
+    };
+
     const onUp = () => {
-      if (!dragRef.current) return;
-      dragRef.current = null;
+      dragSessionRef.current = null;
+      setDraggingKey(null);
       setPositions((latest) => {
         try {
           localStorage.setItem(OVERLAY_POSITIONS_KEY, JSON.stringify(latest));
@@ -501,89 +398,81 @@ function OverlayContent() {
         return latest;
       });
     };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, [widgetParam]);
+  }, [draggingKey, workAreaPhys.h, workAreaPhys.w]);
 
-  if (widgetParam === 'pill') {
-    return (
-      <main className="w-screen h-screen bg-transparent flex items-center justify-center overflow-hidden">
-        <TopPillOverlayWidget snapshot={snapshot} nowMs={nowMs} nativeWindowDrag={true} />
-      </main>
-    );
-  }
-
-  if (widgetParam === 'companion') {
-    return (
-      <main className="w-screen h-screen bg-transparent flex items-center justify-center overflow-hidden">
-        <CompanionOverlayWidget snapshot={snapshot} nowMs={nowMs} nativeWindowDrag={true} />
-      </main>
-    );
-  }
-
-  if (widgetParam === 'toggles') {
-    return (
-      <main className="w-screen h-screen bg-transparent flex items-center justify-center overflow-hidden">
-        <QuickTogglesOverlayWidget snapshot={snapshot} nativeWindowDrag={true} />
-      </main>
-    );
-  }
-
-  const startLocalDrag = (key: keyof SavedPositions) => (e: React.PointerEvent) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('button')) return;
-    dragRef.current = {
-      key,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: positions[key].x,
-      origY: positions[key].y,
-    };
-  };
+  const activeOrigin = draggingKey ? { x: 0, y: 0 } : windowOriginCss;
 
   return (
     <main className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none">
       {config.topPill && (
         <div
-          style={{ left: positions.topPill.x, top: positions.topPill.y }}
-          onPointerDown={startLocalDrag('topPill')}
-          className="fixed pointer-events-auto"
+          ref={topPillRef}
+          style={{
+            left: positions.topPill.x - activeOrigin.x,
+            top: positions.topPill.y - activeOrigin.y,
+          }}
+          className="fixed z-30 pointer-events-auto"
         >
-          <TopPillOverlayWidget snapshot={snapshot} nowMs={nowMs} nativeWindowDrag={false} />
+          <DynamicTopFloatingPill
+            isOverlayMode={true}
+            overlayTodayMins={snapshot.todayMins}
+            overlayTimerEndAt={snapshot.timerEndAt}
+            overlayTimerPausedLeft={snapshot.timerPausedLeft}
+            overlayStopwatchStartTime={snapshot.stopwatchStartTime}
+            overlayStopwatchPausedSecs={snapshot.stopwatchPausedSecs}
+            overlayAlarmPlaying={snapshot.isAlarmPlaying}
+            onDragHandlePointerDown={startWidgetDrag('topPill')}
+            onExpandChange={setIsPillExpanded}
+          />
         </div>
       )}
 
       {config.quickToggles && (
         <div
-          style={{ left: positions.quickToggles.x, top: positions.quickToggles.y }}
-          onPointerDown={startLocalDrag('quickToggles')}
-          className="fixed pointer-events-auto"
+          ref={togglesRef}
+          style={{
+            left: positions.quickToggles.x - activeOrigin.x,
+            top: positions.quickToggles.y - activeOrigin.y,
+          }}
+          className="fixed z-20 pointer-events-auto"
         >
-          <QuickTogglesOverlayWidget snapshot={snapshot} nativeWindowDrag={false} />
+          <DynamicQuickToggles
+            snapshot={snapshot}
+            onDragHandlePointerDown={startWidgetDrag('quickToggles')}
+          />
         </div>
       )}
 
       {config.companion && (
         <div
-          style={{ left: positions.companion.x, top: positions.companion.y }}
-          onPointerDown={startLocalDrag('companion')}
-          className="fixed pointer-events-auto"
+          ref={companionRef}
+          style={{
+            left: positions.companion.x - activeOrigin.x,
+            top: positions.companion.y - activeOrigin.y,
+          }}
+          className="fixed z-30 pointer-events-auto"
         >
-          <CompanionOverlayWidget snapshot={snapshot} nowMs={nowMs} nativeWindowDrag={false} />
+          <DynamicGrindBot
+            isOverlayMode={true}
+            overlaySkin={snapshot.grindBotSkin}
+            overlayTodayMins={snapshot.todayMins}
+            overlayDailyGoalMins={snapshot.grindBotDailyFocusGoalMins}
+            overlayPendingCount={snapshot.pendingTargetsCount}
+            overlayAlarmPlaying={snapshot.isAlarmPlaying}
+            onDragHandlePointerDown={startWidgetDrag('companion')}
+            onPopoverChange={setIsCompanionPopoverOpen}
+          />
         </div>
       )}
     </main>
-  );
-}
-
-export default function OverlayPage() {
-  return (
-    <Suspense fallback={null}>
-      <OverlayContent />
-    </Suspense>
   );
 }

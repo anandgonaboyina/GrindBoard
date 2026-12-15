@@ -14,6 +14,7 @@ import { getLocalDateString } from '@/utils/date';
 import { getDeviceId } from '@/utils/deviceId';
 import Tooltip from './Tooltip';
 import { forcePushTimerState } from '@/store/dashboardStore/sync';
+import { broadcastOverlayMessage } from '@/lib/desktopOverlay';
 
 const processStopwatchChunks = (currentElapsedSecs: number, forceFinalize: boolean = false) => {
   if (typeof window === 'undefined') return;
@@ -44,7 +45,13 @@ const DEADMAN_INTERVAL_SECS = 180 * 60; // 3 hours
 const SLEEP_GAP_MS = 15 * 60 * 1000; // 15 mins without a tick = PC sleep/shutdown
 const STOPWATCH_LAST_TICK_KEY = 'stopwatch_last_tick';
 
-export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: boolean } = {}) {
+export default function Stopwatch({
+  isOverlayMode = false,
+  forceVisible = false,
+}: {
+  isOverlayMode?: boolean;
+  forceVisible?: boolean;
+} = {}) {
   const store = useDashboardStore();
   const [isRunning, setIsRunning] = useState(false);
   const [elapsedSecs, setElapsedSecs] = useState(0);
@@ -64,29 +71,32 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
   const intervalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     attachGlobalAudioUnlockListeners();
     return () => {
       if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
       stopIntervalChime('stopwatch');
     };
-  }, []);
+  }, [isOverlayMode]);
 
   const stopIntervalBeep = () => {
     if (intervalTimeoutRef.current) {
       clearTimeout(intervalTimeoutRef.current);
       intervalTimeoutRef.current = null;
     }
-    stopIntervalChime('stopwatch');
+    if (!isOverlayMode) stopIntervalChime('stopwatch');
     setIsIntervalRinging(false);
   };
 
   useEffect(() => {
+    if (isOverlayMode) return;
     if (store.isSettingsOpen) {
       stopIntervalBeep();
     }
-  }, [store.isSettingsOpen]);
+  }, [store.isSettingsOpen, isOverlayMode]);
 
   useEffect(() => {
+    if (isOverlayMode) return;
     if ((isIntervalRinging || showStillWorkingPrompt) && store.enableAlarmSound) {
       void playIntervalChime({
         soundUrl: store.alarmSound,
@@ -130,7 +140,7 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
       const elapsed = Math.max(0, Math.floor((now - store.stopwatchStartTime) / 1000));
       const isOwner = store.stopwatchDeviceId === getDeviceId();
 
-      if (isOwner && typeof window !== 'undefined') {
+      if (!isOverlayMode && isOwner && typeof window !== 'undefined') {
         const rawLastTick = localStorage.getItem(STOPWATCH_LAST_TICK_KEY) || localStorage.getItem('stopwatch_last_active');
         const lastTick = rawLastTick ? parseInt(rawLastTick, 10) : NaN;
 
@@ -165,7 +175,7 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
   }, [store.stopwatchStartTime]);
 
   useEffect(() => {
-    if (!isRunning || !store.stopwatchStartTime || store.stopwatchDeviceId !== getDeviceId()) return;
+    if (isOverlayMode || !isRunning || !store.stopwatchStartTime || store.stopwatchDeviceId !== getDeviceId()) return;
     if (typeof window === 'undefined') return;
 
     const recordHeartbeat = () => {
@@ -191,6 +201,13 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
         const tickGapMs = now - prevTickTime;
         const systemJustWoke = tickGapMs > 90000;
         lastTickTimeRef.current = now;
+        const currentElapsed = Math.max(0, Math.floor((now - store.stopwatchStartTime!) / 1000));
+
+        if (isOverlayMode) {
+          setElapsedSecs(currentElapsed);
+          return;
+        }
+
         const isOwner = store.stopwatchDeviceId === getDeviceId();
 
         if (isOwner && tickGapMs > SLEEP_GAP_MS) {
@@ -203,8 +220,6 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
           lastHeartbeatWriteRef.current = now;
           localStorage.setItem(STOPWATCH_LAST_TICK_KEY, now.toString());
         }
-
-        const currentElapsed = Math.max(0, Math.floor((now - store.stopwatchStartTime!) / 1000));
 
         setElapsedSecs(currentElapsed);
         
@@ -274,7 +289,7 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
       }, 250);
     }
     return () => clearInterval(interval);
-  }, [isRunning, store.stopwatchStartTime, store.stopwatchAddToStats, store.isStopwatchIntervalEnabled, store.stopwatchIntervalMins, store.enableAlarmSound, store.enableAlarmVibration, store.alarmVolume, store.taskIntervalRingSecs]);
+  }, [isRunning, store.stopwatchStartTime, store.stopwatchAddToStats, store.isStopwatchIntervalEnabled, store.stopwatchIntervalMins, store.enableAlarmSound, store.enableAlarmVibration, store.alarmVolume, store.taskIntervalRingSecs, isOverlayMode]);
 
   const handleStartClick = (e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -287,8 +302,12 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
   };
 
   const confirmStart = (addToStats: boolean) => {
-    store.setStopwatchAddToStats(addToStats);
     setShowStartPrompt(false);
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'START_STOPWATCH', addToStats });
+      return;
+    }
+    store.setStopwatchAddToStats(addToStats);
     
     if (elapsedSecs === 0) { 
       store.setStopwatchLastSavedChunks(0); 
@@ -317,6 +336,10 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
 
   const handlePause = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'PAUSE_STOPWATCH' });
+      return;
+    }
     if (isRunning) {
       setIsRunning(false); store.setStopwatchStartTime(null);
       if (typeof window !== 'undefined') {
@@ -335,6 +358,10 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
   };
 
   const finalizeStop = (saveToStats: boolean) => {
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'STOP_STOPWATCH', saveToStats });
+      return;
+    }
     const currentSt = useDashboardStore.getState();
     
     const liveElapsedSecs = currentSt.stopwatchStartTime 
@@ -373,14 +400,16 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
   };
 
   return (
-    <div className={`relative pointer-events-auto select-none ${store.isStopwatchOpen ? '' : 'hidden'}`}>
-      <div className=" md:min-w-[160px] w-[160px]   rounded-3xl glass-panel border border-white/20 text-white flex flex-col overflow-hidden relative shadow-[0_8px_32px_rgba(0,0,0,0.4)]">
+    <div className={`relative pointer-events-auto select-none ${forceVisible || store.isStopwatchOpen ? '' : 'hidden'}`}>
+      <div className={`${forceVisible ? 'w-full rounded-2xl bg-transparent border-0 shadow-none' : 'md:min-w-[160px] w-[160px] rounded-3xl glass-panel border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.4)]'} text-white flex flex-col overflow-hidden relative`}>
         
-        <div className="pt-1 pb-1 flex justify-center items-center w-full border-b border-white/10 bg-black/40" onPointerDown={updateInteraction}>
-          <span className="px-2 py-0.5 rounded-md text-[10px] sm:text-[10.5px] font-black tracking-widest text-blue-400 uppercase text-center flex items-center justify-center">
-            Stopwatch
-          </span>
-        </div>
+        {!forceVisible && (
+          <div className="pt-1 pb-1 flex justify-center items-center w-full border-b border-white/10 bg-black/40" onPointerDown={updateInteraction}>
+            <span className="px-2 py-0.5 rounded-md text-[10px] sm:text-[10.5px] font-black tracking-widest text-blue-400 uppercase text-center flex items-center justify-center">
+              Stopwatch
+            </span>
+          </div>
+        )}
 
         <div className="p-3 flex flex-row items-center cursor-default" onPointerDown={(e) => { e.stopPropagation(); updateInteraction(); }}>
           
@@ -426,7 +455,10 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
         )}
 
         <div className="flex items-center justify-between gap-1 mt-auto pt-1.5 pb-1.5 px-3 bg-black/40 border-t border-white/10 w-full">
-          <div className="flex items-center gap-1 cursor-pointer" onClick={() => store.setIsStopwatchIntervalEnabled(!store.isStopwatchIntervalEnabled)}>
+          <div className="flex items-center gap-1 cursor-pointer" onClick={() => {
+            if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_STOPWATCH_INTERVAL' });
+            else store.setIsStopwatchIntervalEnabled(!store.isStopwatchIntervalEnabled);
+          }}>
             <BellRing size={12} className={store.isStopwatchIntervalEnabled ? "text-sky-400" : "text-white/40"} />
             <span className="text-[10px] font-bold text-white/70 tracking-wide">Interval</span>
             <button className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ml-1 ${store.isStopwatchIntervalEnabled ? 'bg-sky-500' : 'bg-white/20'}`}>
@@ -438,13 +470,31 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
               <input 
                   type="number" 
                   value={store.stopwatchIntervalMins || ''} 
-                  onChange={e => store.setStopwatchIntervalMins(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value) || 0))} 
+                  onChange={e => {
+                    const val = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value) || 0);
+                    if (isOverlayMode) broadcastOverlayMessage({ type: 'SET_STOPWATCH_INTERVAL_MINS', mins: val });
+                    else store.setStopwatchIntervalMins(val);
+                  }} 
                   className="w-8 bg-black/50 border border-white/20 rounded px-1 py-0.5 text-[12px] text-center font-bold text-sky-300 outline-none focus:border-sky-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none shadow-inner" 
                   min="1" 
                 />
             </div>
           ) : <span className="text-[10px] md:text-[9px] font-bold text-amber-300/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded shadow-sm uppercase tracking-wide whitespace-nowrap">Beep Off</span>}
         </div>
+
+        {/* Inline session selector when running inside compact overlay drawer */}
+        {isOverlayMode && showStartPrompt && (
+          <div className="p-2.5 bg-black/85 border-t border-white/15 flex flex-col gap-1.5 animate-in fade-in duration-150">
+            <span className="text-[10px] font-bold text-white/75 text-center">Track session as:</span>
+            <button onClick={() => confirmStart(true)} className="w-full py-1.5 bg-blue-500/25 hover:bg-blue-500 border border-blue-400/40 text-blue-100 hover:text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
+              <Flame size={12} className="text-orange-400" /> Focus Hours
+            </button>
+            <button onClick={() => confirmStart(false)} className="w-full py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
+              <Coffee size={12} className="text-amber-200" /> Break Time
+            </button>
+            <button onClick={() => setShowStartPrompt(false)} className="text-[9.5px] text-white/45 hover:text-white py-0.5 cursor-pointer">Cancel</button>
+          </div>
+        )}
 
         {/* Interval & deadman audio handled via reliable Audio() in useEffect */}
       </div>
@@ -478,8 +528,8 @@ export default function Stopwatch({ isOverlayMode = false }: { isOverlayMode?: b
         document.body
       )}
 
-      {/* Start Confirmation Prompt Portal */}
-      {showStartPrompt && typeof document !== 'undefined' && createPortal(
+      {/* Start Confirmation Prompt Portal (desktop) */}
+      {!isOverlayMode && showStartPrompt && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in" onPointerDown={(e) => e.stopPropagation()}>
           <div className="bg-[#0f0f13] border border-white/10 rounded-2xl p-6 max-w-xs w-full mx-4 shadow-2xl flex flex-col gap-4">
             <div className="text-center">
