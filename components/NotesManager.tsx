@@ -961,7 +961,7 @@ function NotepadModal({
           </p>
           {typeof window !== 'undefined' && ((window as any).chrome?.webview !== undefined || navigator.userAgent.includes('wv') || navigator.userAgent.includes('Lively')) && (
             <p className="text-[11px] text-blue-300 bg-blue-500/10 p-2 rounded mt-1 border border-blue-500/20">
-              ℹ️ Since you are using Lively Wallpaper, your default browser will briefly open to process the download safely.
+              ℹ️ In desktop wallpaper mode, your default browser will briefly open to process the download safely.
             </p>
           )}
         </div>

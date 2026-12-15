@@ -106,7 +106,7 @@ export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModa
         <div className="flex gap-2 items-start">
           <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
           <p className="text-[9px] md:text-[10px] text-orange-200/90 leading-relaxed break-words">
-            <strong className="text-orange-300">Desktop Warning:</strong> <strong>Alt + F4</strong> to shutdown <strong>does not work</strong> directly due to lively wallpaper shortcuts. <br />
+            <strong className="text-orange-300">Desktop Warning:</strong> <strong>Alt + F4</strong> to shutdown <strong>does not work</strong> directly while focused on the desktop wallpaper layer. <br />
             <span className="text-white/70 italic mt-0.5 inline-block">Tip: Click the Windows button first, then press Alt + F4.</span>
           </p>
         </div>

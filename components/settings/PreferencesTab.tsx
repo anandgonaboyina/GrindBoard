@@ -18,7 +18,7 @@ import {
   tauriInvoke,
   useCompanionOverlayLayout,
 } from '@/lib/desktopOverlay';
-import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette } from 'lucide-react';
+import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette, Download } from 'lucide-react';
 
 interface PreferencesTabProps {
   setInfoModalKey: (key: string) => void;
@@ -136,28 +136,43 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
       </div>
 
       <div className="flex flex-col gap-2">
-        {/* PC Wallpaper Banner */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-blue-900/30 to-indigo-900/20 border border-blue-500/20 gap-2 shadow-sm">
+        {/* GrindBoard Windows Desktop Wallpaper App Banner */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-sky-900/30 to-indigo-900/20 border border-sky-500/25 gap-2 shadow-sm">
           <div className="flex items-start gap-2.5 min-w-0">
-            <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/20 shrink-0">
-              <MonitorPlay className="w-4 h-4 text-blue-400" />
+            <div className="p-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/25 shrink-0">
+              <MonitorPlay className="w-4 h-4 text-sky-400" />
             </div>
             <div className="flex flex-col min-w-0">
               <h4 className="text-[11px] md:text-xs font-bold text-white/90 flex items-center gap-1.5 flex-wrap">
-                <span className="break-words">PC Wallpaper Tutorial</span>
-                <span className="text-[8px] bg-blue-500/30 text-blue-200 border border-blue-500/40 px-1.5 py-0.5 rounded font-bold">Guide</span>
+                <span className="break-words">GrindBoard Windows Wallpaper App</span>
+                <span className="text-[8px] bg-sky-500/25 text-sky-200 border border-sky-400/40 px-1.5 py-0.5 rounded font-bold">
+                  {isDesktopMode ? 'Installed' : 'Win 10/11'}
+                </span>
               </h4>
               <p className="text-[9px] md:text-[10px] text-white/60 leading-snug mt-0.5 break-words">
-                Learn how to set up interactive desktop backgrounds via Lively.
+                Native Windows live wallpaper workspace with floating on-top Focus Pill &amp; Companion—no Lively needed.
               </p>
             </div>
           </div>
-          <button
-            onClick={() => setIsWallpaperTutorialOpen(true)}
-            className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-lg font-bold text-[10px] shadow-sm active:scale-95 transition-all w-full sm:w-auto text-center shrink-0"
-          >
-            Setup Guide
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
+            {!isDesktopMode && (
+              <a
+                href="/downloads/GrindBoard-Wallpaper-Setup.exe"
+                download="GrindBoard-Wallpaper-Setup.exe"
+                className="flex-1 sm:flex-initial px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-lg font-bold text-[10px] shadow-sm active:scale-95 transition-all text-center flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>Download .exe</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsWallpaperTutorialOpen(true)}
+              className="px-2.5 py-1.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white/90 rounded-lg font-bold text-[10px] active:scale-95 transition-all text-center shrink-0 cursor-pointer"
+            >
+              {isDesktopMode ? 'App Guide' : 'Details / .msi'}
+            </button>
+          </div>
         </div>
 
         {/* GrindBot Companion Toggle & Skin Switcher */}

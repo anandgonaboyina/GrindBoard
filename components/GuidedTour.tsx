@@ -775,11 +775,20 @@ export default function GuidedTour() {
               <div className="flex items-center justify-between border-b border-white/10 pb-2 gap-2">
                 <div className="flex items-center gap-1.5 text-blue-300 font-bold min-w-0">
                   <MonitorPlay className="w-4 h-4 text-blue-400 shrink-0" />
-                  <span className="truncate">Windows Interactive Desktop Setup</span>
+                  <span className="truncate">GrindBoard Windows Desktop App</span>
                 </div>
-                <span className="text-[9px] font-black tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/30 px-2 py-0.5 rounded-full shrink-0">
-                  {WALLPAPER_TUTORIAL_STEPS[tourWallpaperStep].badge}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href="/downloads/GrindBoard-Wallpaper-Setup.exe"
+                    download="GrindBoard-Wallpaper-Setup.exe"
+                    className="inline-flex items-center gap-1 text-[10px] font-black bg-sky-500 hover:bg-sky-400 text-slate-950 px-2 py-0.5 rounded-full transition-colors cursor-pointer"
+                  >
+                    <Download size={10} /> Download .exe
+                  </a>
+                  <span className="text-[9px] font-black tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/30 px-2 py-0.5 rounded-full shrink-0">
+                    {WALLPAPER_TUTORIAL_STEPS[tourWallpaperStep].badge}
+                  </span>
+                </div>
               </div>
 
               {/* Interactive Screenshot Viewer with Left/Right Arrows */}

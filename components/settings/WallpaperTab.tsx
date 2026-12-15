@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock } from 'lucide-react';
+import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock, Download } from 'lucide-react';
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
@@ -43,29 +43,39 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
         </div>
       </div>
     
-      {/* PC Wallpaper Tutorial Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-blue-900/30 to-indigo-900/20 border border-blue-500/20 gap-2 shadow-sm shrink-0">
+      {/* GrindBoard Windows Wallpaper App Download Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-sky-900/30 to-indigo-900/20 border border-sky-500/25 gap-2 shadow-sm shrink-0">
         <div className="flex items-start gap-2.5 min-w-0">
-          <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/20 shrink-0">
-            <MonitorPlay className="w-4 h-4 text-blue-400" />
+          <div className="p-1.5 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/25 shrink-0">
+            <MonitorPlay className="w-4 h-4 text-sky-400" />
           </div>
           <div className="flex flex-col min-w-0">
             <h4 className="text-[11px] md:text-xs font-bold text-white/90 flex items-center gap-1.5 flex-wrap">
-              <span className="break-words">PC Wallpaper Background</span>
-              <span className="text-[8px] bg-blue-500/30 text-blue-200 border border-blue-500/40 px-1.5 py-0.5 rounded font-bold">Tutorial</span>
+              <span className="break-words">GrindBoard Windows Wallpaper App</span>
+              <span className="text-[8px] bg-sky-500/25 text-sky-200 border border-sky-400/40 px-1.5 py-0.5 rounded font-bold">Direct App</span>
             </h4>
             <p className="text-[9px] md:text-[10px] text-white/60 leading-snug mt-0.5 break-words">
-              Learn how to set up an interactive desktop background via Lively.
+              Run GrindBoard directly as your live PC desktop wallpaper with floating Companion &amp; Focus Pill.
             </p>
           </div>
         </div>
-        <button
-          onClick={() => setIsWallpaperTutorialOpen(true)}
-          className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-lg font-bold text-[10px] shadow-sm active:scale-95 transition-all w-full sm:w-auto text-center shrink-0 flex justify-center items-center gap-1.5"
-        >
-          <MonitorPlay className="w-3 h-3 text-blue-300 hidden sm:block" /> Setup Guide
-        </button>
-        
+        <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
+          <a
+            href="/downloads/GrindBoard-Wallpaper-Setup.exe"
+            download="GrindBoard-Wallpaper-Setup.exe"
+            className="flex-1 sm:flex-initial px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-lg font-bold text-[10px] shadow-sm active:scale-95 transition-all text-center flex justify-center items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            <span>Download .exe</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setIsWallpaperTutorialOpen(true)}
+            className="px-2.5 py-1.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white/90 rounded-lg font-bold text-[10px] active:scale-95 transition-all shrink-0 cursor-pointer"
+          >
+            Details / .msi
+          </button>
+        </div>
       </div>
 
       {/* Auto-Rotate Wallpapers (Slideshow Rollover) */}
