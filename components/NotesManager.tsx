@@ -706,17 +706,24 @@ function NotepadModal({
     return { w: window.innerWidth, h: window.innerHeight };
   };
 
+  const pendingBoundsRafRef = useRef<number | null>(null);
   const applyFloatingRect = (next: NotesWindowRect, persist = true) => {
     const { w, h } = getBoundsContainer();
     const clamped = clampNotesRect(next, w, h);
     setWindowRect(clamped);
     if (persist) saveNotesRect(clamped);
     if (isStandaloneWindow && isTauriDesktop()) {
-      void tauriInvoke('set_notes_window_bounds', {
-        x: clamped.x,
-        y: clamped.y,
-        width: clamped.width,
-        height: clamped.height,
+      if (pendingBoundsRafRef.current !== null) {
+        cancelAnimationFrame(pendingBoundsRafRef.current);
+      }
+      pendingBoundsRafRef.current = requestAnimationFrame(() => {
+        pendingBoundsRafRef.current = null;
+        void tauriInvoke('set_notes_window_bounds', {
+          x: clamped.x,
+          y: clamped.y,
+          width: clamped.width,
+          height: clamped.height,
+        });
       });
     }
   };
@@ -744,10 +751,15 @@ function NotepadModal({
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('blur', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('blur', onPointerUp);
+      if (pendingBoundsRafRef.current !== null) {
+        cancelAnimationFrame(pendingBoundsRafRef.current);
+      }
     };
   }, [isStandaloneWindow]);
 
@@ -756,6 +768,7 @@ function NotepadModal({
     e: React.PointerEvent,
   ) => {
     if (isFullscreen) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (mode === 'drag') {
       const target = e.target as HTMLElement | null;
       if (target && target.closest('button, input, textarea, select, [data-no-drag="true"]')) {
@@ -1630,6 +1643,9 @@ function NotepadModal({
                 </button>
 
                 <button
+                  type="button"
+                  data-no-drag="true"
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     flushAllEditors();
                     if (typeof window !== 'undefined' && activeNote?.id) {

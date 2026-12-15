@@ -68,3 +68,18 @@ export function openStandaloneNotesWindow(): boolean {
   });
   return true;
 }
+
+export function toggleStandaloneNotesWindow(): boolean {
+  if (!isTauriDesktop()) return false;
+  const rect = readSavedNotesRect(
+    typeof window !== 'undefined' ? window.screen?.availWidth || window.innerWidth : 1440,
+    typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight : 900,
+  );
+  void tauriInvoke('toggle_notes_window', {
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  });
+  return true;
+}

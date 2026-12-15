@@ -491,21 +491,11 @@ export default function OverlayPage() {
             }}
             onOpenNotes={() => {
               if (isTauriDesktop()) {
-                let saved: Record<string, number> = {};
-                try {
-                  const raw = localStorage.getItem('grindboard_notes_window_rect');
-                  if (raw) saved = JSON.parse(raw);
-                } catch {}
-                void tauriInvoke('open_notes_window', {
-                  x: typeof saved.x === 'number' ? Math.round(saved.x) : undefined,
-                  y: typeof saved.y === 'number' ? Math.round(saved.y) : undefined,
-                  width: typeof saved.width === 'number' ? Math.round(saved.width) : undefined,
-                  height: typeof saved.height === 'number' ? Math.round(saved.height) : undefined,
-                });
+                void import('@/lib/notesWindow').then((m) => m.toggleStandaloneNotesWindow());
                 return;
               }
               void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
-              useDashboardStore.setState({ isNotesOpen: true });
+              useDashboardStore.setState((s) => ({ isNotesOpen: !s.isNotesOpen }));
             }}
             onOpenTasks={() => {
               void import('@/store/taskStore').then((m) => m.useTaskStore.persist.rehydrate());

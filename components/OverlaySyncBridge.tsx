@@ -252,9 +252,9 @@ export default function OverlaySyncBridge({
           break;
         case 'OPEN_NOTES':
           if (isTauriDesktop()) {
-            void import('@/lib/notesWindow').then((m) => m.openStandaloneNotesWindow());
+            void import('@/lib/notesWindow').then((m) => m.toggleStandaloneNotesWindow());
           } else {
-            useDashboardStore.setState({ isNotesOpen: true });
+            useDashboardStore.setState((s) => ({ isNotesOpen: !s.isNotesOpen }));
           }
           break;
         case 'OPEN_PLANS':
