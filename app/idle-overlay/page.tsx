@@ -4,14 +4,17 @@ import React, { useEffect, useState } from 'react';
 import IdleOverlayModal from '@/components/IdleOverlayModal';
 import { broadcastOverlayMessage, isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import {
+  clearQuotePrompt,
   markIdleActivity,
   readIdleConfigSnapshot,
   squeezeIdleOverlay,
   useIdleState,
+  useQuotePrompt,
 } from '@/lib/idleState';
 
 export default function IdleOverlayRoutePage() {
   const idleState = useIdleState();
+  const quotePrompt = useQuotePrompt();
   const [cooldownMins, setCooldownMins] = useState<number>(() => readIdleConfigSnapshot().cooldownMins || 5);
 
   useEffect(() => {
@@ -47,13 +50,33 @@ export default function IdleOverlayRoutePage() {
     }
   };
 
+  const handleStopTimerAlarm = () => {
+    clearQuotePrompt('timer_complete');
+    broadcastOverlayMessage({ type: 'STOP_ALARM' });
+    if (isTauriDesktop()) {
+      void tauriInvoke('hide_idle_overlay');
+    }
+  };
+
+  const handleContinueInterval = () => {
+    const ch = quotePrompt?.channel;
+    clearQuotePrompt('interval');
+    broadcastOverlayMessage({ type: 'CONTINUE_INTERVAL_QUOTE', channel: ch });
+    if (isTauriDesktop()) {
+      void tauriInvoke('hide_idle_overlay');
+    }
+  };
+
   return (
     <IdleOverlayModal
       idleState={idleState}
+      quotePrompt={quotePrompt}
       cooldownMins={cooldownMins}
       isStandaloneWindow
       onSqueeze={handleSqueeze}
       onStartFocus={handleStartFocus}
+      onStopTimerAlarm={handleStopTimerAlarm}
+      onContinueInterval={handleContinueInterval}
     />
   );
 }

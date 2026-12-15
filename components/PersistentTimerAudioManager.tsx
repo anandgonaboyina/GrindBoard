@@ -18,6 +18,7 @@ import {
   saveAndClearActiveTaskTimer,
   startTimerSession,
 } from '@/lib/timerSession';
+import { clearQuotePrompt, showQuotePrompt } from '@/lib/idleState';
 
 const DEADMAN_INTERVAL_SECS = 180 * 60; // 3 hours
 const SLEEP_GAP_MS = 15 * 60 * 1000; // 15 mins without a tick = PC sleep/shutdown
@@ -88,9 +89,18 @@ export default function PersistentTimerAudioManager() {
   const triggerTimerAlarmNow = () => {
     const st = useDashboardStore.getState();
     const soundEnabled = st.enableAlarmSound ?? true;
+    const completedMins = st.timerInitialMins || 0;
     clearAlarmTimeout();
     alarmTriggeredDirectlyRef.current = true;
     st.setIsAlarmPlaying(true);
+
+    if (st.timerCompleteQuoteEnabled) {
+      showQuotePrompt({
+        kind: 'timer_complete',
+        headline: 'SESSION COMPLETE',
+        subtitle: completedMins > 0 ? `${completedMins}m focus session finished` : 'Focus timer finished',
+      });
+    }
 
     if (soundEnabled) {
       void startAlarmLoop({
@@ -134,6 +144,19 @@ export default function PersistentTimerAudioManager() {
       timerIntervalTimeoutRef.current = null;
     }
     st.setIsTimerIntervalRinging(true);
+    if (st.intervalQuoteEnabled) {
+      const intvMins = st.activeTaskId ? st.taskIntervalAlertMins || 5 : st.timerIntervalMins || 5;
+      const totalMins = st.timerInitialMins || 0;
+      const remSecs = st.timerEndAt ? Math.max(0, Math.floor((st.timerEndAt - Date.now()) / 1000)) : 0;
+      const doneMins = Math.max(0, Math.floor((totalMins * 60 - remSecs) / 60));
+      showQuotePrompt({
+        kind: 'interval',
+        channel: 'timer',
+        headline: `${intvMins}m INTERVAL`,
+        subtitle:
+          totalMins > 0 ? `${doneMins}m / ${totalMins}m completed • Keep going` : 'Interval check • Keep going',
+      });
+    }
     if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
@@ -163,6 +186,18 @@ export default function PersistentTimerAudioManager() {
       swIntervalTimeoutRef.current = null;
     }
     st.setIsStopwatchIntervalRinging(true);
+    if (st.intervalQuoteEnabled) {
+      const intvMins = st.stopwatchIntervalMins || 5;
+      const elapsedMins = st.stopwatchStartTime
+        ? Math.max(0, Math.floor((Date.now() - st.stopwatchStartTime) / 60000))
+        : 0;
+      showQuotePrompt({
+        kind: 'interval',
+        channel: 'stopwatch',
+        headline: `${intvMins}m INTERVAL`,
+        subtitle: `${elapsedMins}m elapsed • Keep pushing`,
+      });
+    }
     if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
@@ -191,6 +226,7 @@ export default function PersistentTimerAudioManager() {
     if (bootSt.isAlarmPlaying) bootSt.setIsAlarmPlaying(false);
     if (bootSt.isTimerIntervalRinging) bootSt.setIsTimerIntervalRinging(false);
     if (bootSt.isStopwatchIntervalRinging) bootSt.setIsStopwatchIntervalRinging(false);
+    clearQuotePrompt();
 
     attachGlobalAudioUnlockListeners();
     if (typeof window !== 'undefined') {
@@ -240,6 +276,8 @@ export default function PersistentTimerAudioManager() {
       timerLastIntervalMinsRef.current = 0;
       timerLastIntervalEnabledRef.current = false;
       clearAlarmTimeout();
+      clearQuotePrompt('timer_complete');
+      clearQuotePrompt('interval', 'timer');
       if (timerIntervalTimeoutRef.current) {
         clearTimeout(timerIntervalTimeoutRef.current);
         timerIntervalTimeoutRef.current = null;
@@ -250,6 +288,7 @@ export default function PersistentTimerAudioManager() {
       swDeadmanTriggeredAtRef.current = null;
       swDeadmanCyclesRef.current = 0;
       swAlertedChunksRef.current = 0;
+      clearQuotePrompt('interval', 'stopwatch');
       if (swDeadmanTimeoutRef.current) {
         clearTimeout(swDeadmanTimeoutRef.current);
         swDeadmanTimeoutRef.current = null;
@@ -348,6 +387,7 @@ export default function PersistentTimerAudioManager() {
       alarmTriggeredDirectlyRef.current = false;
       clearAlarmTimeout();
       stopAlarmPlayback('timer');
+      clearQuotePrompt('timer_complete');
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
         void navigator.serviceWorker.ready
           .then((reg) => reg.getNotifications({ tag: 'alarm-alert' } as NotificationOptions))

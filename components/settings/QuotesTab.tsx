@@ -10,7 +10,6 @@ import {
   Code,
   Copy,
   Edit3,
-  Eye,
   FileJson,
   MessageSquare,
   Plus,
@@ -26,23 +25,18 @@ interface QuotesTabProps {
 }
 
 const THRESHOLD_PRESETS = [2, 5, 10, 15, 30];
-const SHOW_DURATION_PRESETS = [
-  { secs: 10, label: '10s' },
-  { secs: 20, label: '20s' },
-  { secs: 30, label: '30s' },
-  { secs: 60, label: '60s' },
-  { secs: 0, label: 'Until squeezed' },
-];
 const COOLDOWN_PRESETS = [3, 5, 10, 15];
 
 export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps) {
   const {
     idleOverlayEnabled,
     setIdleOverlayEnabled,
+    timerCompleteQuoteEnabled,
+    setTimerCompleteQuoteEnabled,
+    intervalQuoteEnabled,
+    setIntervalQuoteEnabled,
     idleThresholdMins,
     setIdleThresholdMins,
-    quoteDisplayDurationSecs,
-    setQuoteDisplayDurationSecs,
     idleCooldownMins,
     setIdleCooldownMins,
     customQuotes,
@@ -54,8 +48,9 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
   } = useDashboardStore();
 
   const effectiveEnabled = Boolean(idleOverlayEnabled);
+  const effectiveTimerCompleteQuote = Boolean(timerCompleteQuoteEnabled);
+  const effectiveIntervalQuote = Boolean(intervalQuoteEnabled);
   const effectiveThreshold = Math.max(1, Number(idleThresholdMins) || 15);
-  const effectiveDisplaySecs = Math.max(0, Number(quoteDisplayDurationSecs) || 0);
   const effectiveCooldown = Math.max(1, Number(idleCooldownMins) || 5);
   const effectiveSource = idleQuoteSource || 'both';
   const effectiveDefaultQuotes = useDefaultQuotes ?? true;
@@ -160,7 +155,7 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
         <div className="flex flex-col">
           <h3 className="text-sm md:text-base font-bold text-white/90 tracking-tight">Quote Settings</h3>
           <p className="text-white/50 text-[10px] md:text-[11px] leading-snug break-words mt-0.5">
-            Configure the Quote &amp; Idle Time Overlay schedule, display duration, squeeze cooldown, and quote pools.
+            Configure motivational quote popups for idle checks, timer completions, interval beeps, squeeze cooldowns, and custom quote pools.
           </p>
         </div>
       </div>
@@ -191,6 +186,63 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
         >
           <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${effectiveEnabled ? 'translate-x-4.5' : 'translate-x-1'}`} />
         </button>
+      </div>
+
+      {/* Motivational Quote Popups for Timer Completion & Interval Beeps (Both Default OFF) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div
+          role="switch"
+          aria-checked={effectiveTimerCompleteQuote}
+          onClick={() => setTimerCompleteQuoteEnabled(!effectiveTimerCompleteQuote)}
+          className="group flex flex-row items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-rose-400/35 gap-3 shadow-sm transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`p-2 rounded-lg border shrink-0 transition-colors ${effectiveTimerCompleteQuote ? 'bg-rose-500/20 border-rose-400/40' : 'bg-white/5 border-white/10'}`}>
+              <Sparkles className={`w-4 h-4 transition-colors ${effectiveTimerCompleteQuote ? 'text-rose-300' : 'text-white/45'}`} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-bold text-[11px] text-white/95">
+                Quote Popup on Timer End
+              </span>
+              <span className="text-[9.5px] text-white/50 leading-snug mt-0.5">
+                Show big motivational quote with Stop button when focus timer completes (default OFF).
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 outline-none ${effectiveTimerCompleteQuote ? 'bg-rose-500' : 'bg-white/15 group-hover:bg-white/25'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${effectiveTimerCompleteQuote ? 'translate-x-4.5' : 'translate-x-1'}`} />
+          </button>
+        </div>
+
+        <div
+          role="switch"
+          aria-checked={effectiveIntervalQuote}
+          onClick={() => setIntervalQuoteEnabled(!effectiveIntervalQuote)}
+          className="group flex flex-row items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-sky-400/35 gap-3 shadow-sm transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`p-2 rounded-lg border shrink-0 transition-colors ${effectiveIntervalQuote ? 'bg-sky-500/20 border-sky-400/40' : 'bg-white/5 border-white/10'}`}>
+              <TimerIcon className={`w-4 h-4 transition-colors ${effectiveIntervalQuote ? 'text-sky-300' : 'text-white/45'}`} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-bold text-[11px] text-white/95">
+                Quote Popup on Interval Beeps
+              </span>
+              <span className="text-[9.5px] text-white/50 leading-snug mt-0.5">
+                Show big motivational quote with Continue button on interval beeps (default OFF).
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 outline-none ${effectiveIntervalQuote ? 'bg-sky-500' : 'bg-white/15 group-hover:bg-white/25'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${effectiveIntervalQuote ? 'translate-x-4.5' : 'translate-x-1'}`} />
+          </button>
+        </div>
       </div>
 
       {/* 2. Interval / Trigger Time Span */}
@@ -239,99 +291,49 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
         </div>
       </div>
 
-      {/* 3. Quote Showing Time & 4. Squeeze Cooldown Time Span */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* Quote Showing Time */}
-        <div className="flex flex-col gap-2 p-3 rounded-xl bg-white/[0.02] border border-white/10 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-col min-w-0">
-              <span className="font-bold text-[11px] text-white/90 flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-emerald-400" />
-                Quote Showing Time
-              </span>
-              <span className="text-[9px] text-white/50 mt-0.5">
-                How long each quote displays per trigger (0 = stays until squeezed).
-              </span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <input
-                type="number"
-                min={0}
-                max={600}
-                value={effectiveDisplaySecs}
-                onChange={(e) => setQuoteDisplayDurationSecs(Number(e.target.value))}
-                aria-label="Quote display duration seconds"
-                className="w-12 bg-black/50 border border-emerald-400/40 rounded-lg px-1.5 py-1 text-[11px] font-mono font-bold text-emerald-300 text-center outline-none focus:border-emerald-400"
-              />
-              <span className="text-[10px] text-white/50 font-semibold">s</span>
-            </div>
+      {/* 3. Squeeze Cooldown Time Span (idle overlay stays open & keeps counting until user squeezes/skips) */}
+      <div className="flex flex-col gap-2 p-3 rounded-xl bg-white/[0.02] border border-white/10 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col min-w-0">
+            <span className="font-bold text-[11px] md:text-xs text-white/90 flex items-center gap-1.5">
+              <TimerIcon className="w-3.5 h-3.5 text-sky-400" />
+              Squeeze Cooldown Span
+            </span>
+            <span className="text-[9px] md:text-[10px] text-white/50 mt-0.5">
+              Stays visible &amp; counting until you Squeeze or Start Focus; snooze delay before reappearing.
+            </span>
           </div>
-          <div className="grid grid-cols-5 gap-1">
-            {SHOW_DURATION_PRESETS.map((opt) => {
-              const active = effectiveDisplaySecs === opt.secs;
-              return (
-                <button
-                  key={opt.secs}
-                  type="button"
-                  onClick={() => setQuoteDisplayDurationSecs(opt.secs)}
-                  className={`py-1 px-1 rounded-lg border text-[9.5px] font-bold cursor-pointer transition-colors truncate ${
-                    active
-                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                      : 'bg-black/30 border-white/10 text-white/65 hover:text-white'
-                  }`}
-                  title={opt.secs === 0 ? 'Stay visible until dismissed or squeezed' : `Auto-hide after ${opt.secs}s`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="number"
+              min={1}
+              max={120}
+              value={effectiveCooldown}
+              onChange={(e) => setIdleCooldownMins(Number(e.target.value))}
+              aria-label="Custom squeeze cooldown minutes"
+              className="w-14 bg-black/50 border border-sky-400/40 rounded-lg px-2 py-1 text-xs font-mono font-bold text-sky-300 text-center outline-none focus:border-sky-400"
+            />
+            <span className="text-[10px] text-white/50 font-semibold">min</span>
           </div>
         </div>
-
-        {/* Squeeze Cooldown Time Span */}
-        <div className="flex flex-col gap-2 p-3 rounded-xl bg-white/[0.02] border border-white/10 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-col min-w-0">
-              <span className="font-bold text-[11px] text-white/90 flex items-center gap-1.5">
-                <TimerIcon className="w-3.5 h-3.5 text-sky-400" />
-                Squeeze Cooldown Span
-              </span>
-              <span className="text-[9px] text-white/50 mt-0.5">
-                Snooze delay before reappearing with cumulative idle duration.
-              </span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <input
-                type="number"
-                min={1}
-                max={120}
-                value={effectiveCooldown}
-                onChange={(e) => setIdleCooldownMins(Number(e.target.value))}
-                aria-label="Custom squeeze cooldown minutes"
-                className="w-12 bg-black/50 border border-sky-400/40 rounded-lg px-1.5 py-1 text-[11px] font-mono font-bold text-sky-300 text-center outline-none focus:border-sky-400"
-              />
-              <span className="text-[10px] text-white/50 font-semibold">m</span>
-            </div>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {COOLDOWN_PRESETS.map((m) => {
-              const active = effectiveCooldown === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setIdleCooldownMins(m)}
-                  className={`py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                      : 'bg-black/30 border-white/10 text-white/65 hover:text-white'
-                  }`}
-                >
-                  {m}m
-                </button>
-              );
-            })}
-          </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {COOLDOWN_PRESETS.map((m) => {
+            const active = effectiveCooldown === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setIdleCooldownMins(m)}
+                className={`py-1.5 rounded-lg border text-[10px] md:text-[11px] font-bold cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                    : 'bg-black/30 border-white/10 text-white/65 hover:text-white'
+                }`}
+              >
+                {m}m
+              </button>
+            );
+          })}
         </div>
       </div>
 

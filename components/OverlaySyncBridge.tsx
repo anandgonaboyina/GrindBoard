@@ -10,6 +10,7 @@ import { attachGlobalAudioUnlockListeners, stopAlarmPlayback, stopIntervalChime 
 import { getDeviceId } from '@/utils/deviceId';
 import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
+import { clearQuotePrompt } from '@/lib/idleState';
 import {
   OVERLAY_BROADCAST_CHANNEL,
   OVERLAY_DASHBOARD_READY_KEY,
@@ -159,9 +160,23 @@ export default function OverlaySyncBridge({
           writeOverlaySnapshot(buildSnapshot());
           break;
         case 'STOP_ALARM':
+          clearQuotePrompt('timer_complete');
           st.setIsAlarmPlaying(false);
           stopAlarmPlayback('timer');
           break;
+        case 'CONTINUE_INTERVAL_QUOTE': {
+          const ch = msg.channel;
+          clearQuotePrompt('interval', ch);
+          if (!ch || ch === 'timer') {
+            st.setIsTimerIntervalRinging(false);
+            stopIntervalChime('timer');
+          }
+          if (!ch || ch === 'stopwatch') {
+            st.setIsStopwatchIntervalRinging(false);
+            stopIntervalChime('stopwatch');
+          }
+          break;
+        }
         case 'TOGGLE_TIMER_PAUSE':
           if (st.timerEndAt) {
             const left = Math.max(0, Math.floor((st.timerEndAt - Date.now()) / 1000));
@@ -184,6 +199,8 @@ export default function OverlaySyncBridge({
           st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
           break;
         case 'STOP_TIMER':
+          clearQuotePrompt('timer_complete');
+          clearQuotePrompt('interval', 'timer');
           st.setIsAlarmPlaying(false);
           st.setIsTimerIntervalRinging(false);
           stopAlarmPlayback('timer');
@@ -253,6 +270,7 @@ export default function OverlaySyncBridge({
           st.setIsStopwatchIntervalRinging(false);
           st.setStopwatchDeadmanActive(false);
           stopIntervalChime('stopwatch');
+          clearQuotePrompt('interval', 'stopwatch');
           localStorage.removeItem('stopwatch_paused_secs');
           localStorage.removeItem('stopwatch_last_active');
           localStorage.removeItem('stopwatch_last_tick');

@@ -129,6 +129,10 @@ export interface DashboardState {
 
   idleOverlayEnabled: boolean;
   setIdleOverlayEnabled: (enabled: boolean) => void;
+  timerCompleteQuoteEnabled: boolean;
+  setTimerCompleteQuoteEnabled: (enabled: boolean) => void;
+  intervalQuoteEnabled: boolean;
+  setIntervalQuoteEnabled: (enabled: boolean) => void;
   idleThresholdMins: number;
   setIdleThresholdMins: (mins: number) => void;
   idleCooldownMins: number;

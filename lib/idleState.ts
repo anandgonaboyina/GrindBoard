@@ -11,6 +11,16 @@ import {
 import { pickIdleOverlayQuote, type IdleQuoteSource, type Quote } from '@/utils/quoteEngine';
 
 export type IdlePhase = 'active' | 'idle_alert' | 'snoozed_cooldown';
+export type QuotePromptKind = 'timer_complete' | 'interval';
+
+export interface QuotePromptSnapshot {
+  kind: QuotePromptKind;
+  headline: string;
+  subtitle: string;
+  channel?: 'timer' | 'stopwatch';
+  quote: Quote;
+  startedAt: number;
+}
 
 export interface IdleStateSnapshot {
   phase: IdlePhase;
@@ -40,6 +50,7 @@ export const IDLE_STATE_STORAGE_KEY = 'grindboard_idle_state_v1';
 export const IDLE_CONFIG_STORAGE_KEY = 'grindboard_idle_config_v1';
 export const IDLE_SQUEEZE_EVENT_KEY = 'grindboard_idle_squeeze_v1';
 export const IDLE_LAST_FOCUS_AT_KEY = 'grindboard_last_focus_active_at';
+export const QUOTE_PROMPT_STORAGE_KEY = 'grindboard_quote_prompt_v1';
 
 function getDefaultIdleState(): IdleStateSnapshot {
   const now = Date.now();
@@ -174,6 +185,93 @@ export function syncNativeIdleOverlayWindow(shouldShow: boolean): void {
   }
 }
 
+export function readQuotePrompt(): QuotePromptSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(QUOTE_PROMPT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<QuotePromptSnapshot>;
+    if ((parsed.kind !== 'timer_complete' && parsed.kind !== 'interval') || !parsed.quote?.text) {
+      return null;
+    }
+    return {
+      kind: parsed.kind,
+      headline: String(parsed.headline || (parsed.kind === 'timer_complete' ? 'SESSION COMPLETE' : 'INTERVAL CHECK')),
+      subtitle: String(parsed.subtitle || ''),
+      channel: parsed.channel,
+      quote: {
+        text: String(parsed.quote.text),
+        author: String(parsed.quote.author || 'Unknown'),
+      },
+      startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function shouldShowNativeIdleOrQuoteWindow(): boolean {
+  if (readQuotePrompt() !== null) return true;
+  const cfg = readIdleConfigSnapshot();
+  return cfg.enabled && readIdleState().phase === 'idle_alert';
+}
+
+export function showQuotePrompt(
+  params: Omit<QuotePromptSnapshot, 'quote' | 'startedAt'> & { quote?: Quote },
+): QuotePromptSnapshot {
+  const cfg = readIdleConfigSnapshot();
+  const quote =
+    params.quote ||
+    pickIdleOverlayQuote({
+      source: cfg.quoteSource,
+      customQuotes: cfg.customQuotes,
+      useDefaultQuotes: cfg.useDefaultQuotes,
+    });
+  const next: QuotePromptSnapshot = {
+    kind: params.kind,
+    headline: params.headline,
+    subtitle: params.subtitle,
+    channel: params.channel,
+    quote,
+    startedAt: Date.now(),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(QUOTE_PROMPT_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    window.dispatchEvent(new CustomEvent<QuotePromptSnapshot | null>('grindboard-quote-prompt', { detail: next }));
+    broadcastOverlayMessage({ type: 'QUOTE_PROMPT_UPDATED', prompt: next });
+    if (isPrimaryDashboardWindow()) {
+      syncNativeIdleOverlayWindow(true);
+    }
+  }
+  return next;
+}
+
+export function clearQuotePrompt(
+  kindFilter?: QuotePromptKind,
+  channelFilter?: 'timer' | 'stopwatch',
+): void {
+  if (typeof window === 'undefined') return;
+  const current = readQuotePrompt();
+  if (!current) {
+    if (isPrimaryDashboardWindow()) {
+      syncNativeIdleOverlayWindow(shouldShowNativeIdleOrQuoteWindow());
+    }
+    return;
+  }
+  if (kindFilter && current.kind !== kindFilter) return;
+  if (channelFilter && current.channel && current.channel !== channelFilter) return;
+  try {
+    localStorage.removeItem(QUOTE_PROMPT_STORAGE_KEY);
+  } catch {}
+  window.dispatchEvent(new CustomEvent<QuotePromptSnapshot | null>('grindboard-quote-prompt', { detail: null }));
+  broadcastOverlayMessage({ type: 'QUOTE_PROMPT_UPDATED', prompt: null });
+  if (isPrimaryDashboardWindow()) {
+    syncNativeIdleOverlayWindow(shouldShowNativeIdleOrQuoteWindow());
+  }
+}
+
 export function writeIdleState(
   next: IdleStateSnapshot,
   opts: { broadcast?: boolean; syncNative?: boolean } = {},
@@ -189,8 +287,7 @@ export function writeIdleState(
     broadcastOverlayMessage({ type: 'IDLE_STATE_UPDATED', snapshot: next });
   }
   if (syncNative) {
-    const cfg = readIdleConfigSnapshot();
-    syncNativeIdleOverlayWindow(cfg.enabled && next.phase === 'idle_alert');
+    syncNativeIdleOverlayWindow(readQuotePrompt() !== null || (readIdleConfigSnapshot().enabled && next.phase === 'idle_alert'));
   }
 }
 
@@ -349,6 +446,47 @@ export function useIdleState(): IdleStateSnapshot {
   }, []);
 
   return state;
+}
+
+/** Subscribes reactively to timer-complete / interval motivational quote prompt snapshots. */
+export function useQuotePrompt(): QuotePromptSnapshot | null {
+  const [prompt, setPrompt] = useState<QuotePromptSnapshot | null>(() => readQuotePrompt());
+
+  useEffect(() => {
+    setPrompt(readQuotePrompt());
+
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<QuotePromptSnapshot | null>).detail;
+      setPrompt(detail ?? null);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === QUOTE_PROMPT_STORAGE_KEY) {
+        setPrompt(readQuotePrompt());
+      }
+    };
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
+        : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data as OverlayCommand;
+        if (msg?.type === 'QUOTE_PROMPT_UPDATED') {
+          setPrompt((msg.prompt as QuotePromptSnapshot | null) ?? null);
+        }
+      };
+    }
+
+    window.addEventListener('grindboard-quote-prompt', onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('grindboard-quote-prompt', onCustom);
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, []);
+
+  return prompt;
 }
 
 /** Triggers a ~580ms spring squeeze animation flag on Companion across windows. */

@@ -507,7 +507,7 @@ export const performSave = async () => {
       'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
       'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
       'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
-      'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
+      'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
       'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes', 'customQuotes',
       'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding',
       'lockedWidgets', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
@@ -827,6 +827,8 @@ export const fileStorage = createJSONStorage(() => ({
                 enableAlarmSound: cloudState.enableAlarmSound ?? true,
                 idleOverlayEnabled: resolvedIdleEnabled,
                 grindBotIdleNudgeEnabled: resolvedIdleEnabled,
+                timerCompleteQuoteEnabled: Boolean(cloudState.timerCompleteQuoteEnabled ?? false),
+                intervalQuoteEnabled: Boolean(cloudState.intervalQuoteEnabled ?? false),
                 idleThresholdMins: resolvedIdleThreshold,
                 grindBotIdleNudgeMins: resolvedIdleThreshold,
                 idleCooldownMins:

@@ -9,24 +9,25 @@ import {
   type OverlayCommand,
 } from '@/lib/desktopOverlay';
 import {
-  dismissIdleAlertUntilNextInterval,
+  clearQuotePrompt,
   enterIdleAlertState,
   markIdleActivity,
   readIdleState,
   squeezeIdleOverlay,
   syncNativeIdleOverlayWindow,
   useIdleState,
+  useQuotePrompt,
   writeIdleConfigSnapshot,
   writeIdleState,
   type IdleConfigSnapshot,
 } from '@/lib/idleState';
+import { stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
 import IdleOverlayModal from './IdleOverlayModal';
 
 export default function IdleOverlayController() {
   const idleOverlayEnabled = useDashboardStore((s) => s.idleOverlayEnabled);
   const idleThresholdMins = useDashboardStore((s) => s.idleThresholdMins);
   const idleCooldownMins = useDashboardStore((s) => s.idleCooldownMins);
-  const quoteDisplayDurationSecs = useDashboardStore((s) => s.quoteDisplayDurationSecs);
   const idleQuoteSource = useDashboardStore((s) => s.idleQuoteSource);
   const useDefaultQuotes = useDashboardStore((s) => s.useDefaultQuotes);
   const customQuotes = useDashboardStore((s) => s.customQuotes);
@@ -35,16 +36,16 @@ export default function IdleOverlayController() {
   const triggerTimer = useDashboardStore((s) => s.triggerTimer);
 
   const idleState = useIdleState();
+  const quotePrompt = useQuotePrompt();
   const prevFocusActiveRef = useRef<boolean>(false);
   const prevEnabledRef = useRef<boolean | null>(null);
 
   const getConfig = (): IdleConfigSnapshot => {
-    const rawDisplay = Math.round(Number(quoteDisplayDurationSecs) || 0);
     return {
       enabled: Boolean(idleOverlayEnabled),
       thresholdMins: Math.max(1, Math.min(180, Number(idleThresholdMins) || 15)),
       cooldownMins: Math.max(1, Math.min(120, Number(idleCooldownMins) || 5)),
-      displayDurationSecs: rawDisplay <= 0 ? 0 : Math.min(600, Math.max(5, rawDisplay)),
+      displayDurationSecs: 0,
       quoteSource: idleQuoteSource || 'both',
       useDefaultQuotes: useDefaultQuotes ?? true,
       customQuotes: customQuotes || [],
@@ -63,7 +64,7 @@ export default function IdleOverlayController() {
       if (current.phase !== 'active') {
         markIdleActivity();
       } else {
-        syncNativeIdleOverlayWindow(false);
+        syncNativeIdleOverlayWindow(quotePrompt !== null);
       }
     }
     prevEnabledRef.current = cfg.enabled;
@@ -71,10 +72,10 @@ export default function IdleOverlayController() {
     idleOverlayEnabled,
     idleThresholdMins,
     idleCooldownMins,
-    quoteDisplayDurationSecs,
     idleQuoteSource,
     useDefaultQuotes,
     customQuotes,
+    quotePrompt,
   ]);
 
   // Reset awayFromFocusStartedAt only when focus actively starts/runs or stops
@@ -149,13 +150,8 @@ export default function IdleOverlayController() {
           enterIdleAlertState(cfg);
         }
       } else if (current.phase === 'idle_alert') {
-        if (
-          cfg.displayDurationSecs > 0 &&
-          current.alertStartedAt &&
-          now >= current.alertStartedAt + cfg.displayDurationSecs * 1000
-        ) {
-          dismissIdleAlertUntilNextInterval(cfg.thresholdMins);
-        } else if (!current.quote) {
+        // Stays open and keeps counting until user squeezes/skips or starts focus
+        if (!current.quote) {
           writeIdleState({ ...current, updatedAt: now }, { syncNative: true });
         }
       }
@@ -168,29 +164,63 @@ export default function IdleOverlayController() {
     idleOverlayEnabled,
     idleThresholdMins,
     idleCooldownMins,
-    quoteDisplayDurationSecs,
     idleQuoteSource,
     useDefaultQuotes,
     customQuotes,
   ]);
 
+  const handleStopTimerAlarm = () => {
+    clearQuotePrompt('timer_complete');
+    const st = useDashboardStore.getState();
+    st.setIsAlarmPlaying(false);
+    stopAlarmPlayback('timer');
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.ready
+        .then((reg) => reg.getNotifications({ tag: 'alarm-alert' } as NotificationOptions))
+        .then((notifs) => notifs.forEach((n) => n.close()))
+        .catch(() => {});
+    }
+  };
+
+  const handleContinueInterval = () => {
+    const ch = quotePrompt?.channel;
+    clearQuotePrompt('interval');
+    const st = useDashboardStore.getState();
+    if (!ch || ch === 'timer') {
+      st.setIsTimerIntervalRinging(false);
+      stopIntervalChime('timer');
+    }
+    if (!ch || ch === 'stopwatch') {
+      st.setIsStopwatchIntervalRinging(false);
+      stopIntervalChime('stopwatch');
+    }
+  };
+
+  const showIdleNow =
+    Boolean(idleOverlayEnabled) &&
+    !Boolean(timerEndAt || stopwatchStartTime) &&
+    idleState.phase === 'idle_alert';
+
   // Web browser fallback portal when NOT running inside Tauri desktop shell
   if (typeof document === 'undefined' || isTauriDesktop()) {
     return null;
   }
-  if (!idleOverlayEnabled || Boolean(timerEndAt || stopwatchStartTime) || idleState.phase !== 'idle_alert') {
+  if (!quotePrompt && !showIdleNow) {
     return null;
   }
 
   return createPortal(
     <IdleOverlayModal
       idleState={idleState}
+      quotePrompt={quotePrompt}
       cooldownMins={Math.max(1, Number(idleCooldownMins) || 5)}
       onSqueeze={() => squeezeIdleOverlay(idleCooldownMins)}
       onStartFocus={() => {
         markIdleActivity();
         triggerTimer(25);
       }}
+      onStopTimerAlarm={handleStopTimerAlarm}
+      onContinueInterval={handleContinueInterval}
     />,
     document.body,
   );

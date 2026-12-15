@@ -72,6 +72,7 @@ export function TopFloatingPill({
   const [pillLayout, setPillLayout] = useTopPillLayout();
 
   const [isMobile, setIsMobile] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [time, setTime] = useState<Date | null>(null);
   const [activeTimerSecs, setActiveTimerSecs] = useState<number | null>(null);
   const [activeStopwatchSecs, setActiveStopwatchSecs] = useState<number | null>(null);
@@ -95,10 +96,17 @@ export function TopFloatingPill({
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
-    setIsMobile(media.matches);
-    const listener = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-    media.addEventListener('change', listener);
-    return () => media.removeEventListener('change', listener);
+    const updateViewport = () => {
+      setIsMobile(media.matches);
+      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    updateViewport();
+    media.addEventListener('change', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    return () => {
+      media.removeEventListener('change', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+    };
   }, []);
 
   const timerEndAtRef = useRef(timerEndAt);
@@ -324,6 +332,11 @@ export function TopFloatingPill({
 
   const activeDx = dragPreview ? dragPreview.dx : pillLayout.dx;
   const activeY = dragPreview ? dragPreview.y : pillLayout.y;
+  const isCompactMobile = isMobile && !isOverlayMode;
+  const effectiveDx = isCompactMobile ? 0 : activeDx;
+  const effectiveY = isCompactMobile
+    ? Math.max(8, Math.min(activeY, Math.max(16, viewportSize.h - (isExpanded ? 420 : 72))))
+    : activeY;
   const hasMoved = activeDx !== 0 || activeY !== 10;
 
   const handleTogglePillDrawer = () => {
@@ -347,7 +360,7 @@ export function TopFloatingPill({
     <div
       ref={pillContainerRef}
       data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-      className="flex flex-col items-center pointer-events-auto select-none"
+      className="flex flex-col items-center max-w-[calc(100vw-16px)] pointer-events-auto select-none"
     >
       {/* Unlocked Move Bar Indicator */}
       {!pillLayout.locked && (
@@ -409,7 +422,7 @@ export function TopFloatingPill({
                   ? 'Click to open Timer & Stopwatch • Right-click to unlock & move'
                   : 'Drag to reposition • Click Lock when done'
               }
-              className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-[13px] px-4 py-1.5 shadow-[0_5px_20px_rgba(59,130,246,0.3)] rounded-full backdrop-blur-xl text-white border pointer-events-auto shrink-0 transition-all active:scale-95 group ${
+              className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-[13px] px-3 sm:px-4 py-1.5 shadow-[0_5px_20px_rgba(59,130,246,0.3)] rounded-full backdrop-blur-xl text-white border pointer-events-auto shrink-0 max-w-full transition-all active:scale-95 group ${
                 !pillLayout.locked
                   ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400/80 border-amber-300/60 bg-black/85'
                   : effectiveAlarmPlaying
@@ -488,9 +501,9 @@ export function TopFloatingPill({
             : 'grid-rows-[0fr] opacity-0 mt-0 -translate-y-2 pointer-events-none'
         }`}
       >
-        <div className="overflow-hidden">
+        <div className={`min-h-0 overflow-hidden ${isExpanded ? 'p-1 -m-1' : ''}`}>
           {isExpanded && (
-            <div className="w-[276px] rounded-2xl bg-[#070b14]/95 border border-white/15 backdrop-blur-2xl shadow-[0_16px_42px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col">
+            <div className="w-[min(calc(100vw-24px),300px)] md:w-[276px] max-h-[calc(100dvh-96px)] rounded-2xl bg-[#070b14]/95 border border-white/15 backdrop-blur-2xl shadow-[0_16px_42px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col">
               <div className="flex items-center justify-between gap-1 p-1.5 bg-black/50 border-b border-white/10">
                 <button
                   type="button"
@@ -546,7 +559,7 @@ export function TopFloatingPill({
                 )}
               </div>
 
-              <div className="flex justify-center">
+              <div className="flex justify-center min-h-0 overflow-y-auto overflow-x-hidden">
                 {drawerTab === 'timer' ? (
                   <DynamicTimer
                     isOverlayMode={isOverlayMode}
@@ -577,8 +590,8 @@ export function TopFloatingPill({
           onContextMenu={(e) => e.stopPropagation()}
           style={{
             left: '50%',
-            top: `${activeY}px`,
-            transform: `translateX(calc(-50% + ${activeDx}px))`,
+            top: `${effectiveY}px`,
+            transform: `translateX(calc(-50% + ${effectiveDx}px))`,
           }}
           className={`no-drag fixed z-[40] flex flex-col items-center pointer-events-none ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'

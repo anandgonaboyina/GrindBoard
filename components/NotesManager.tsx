@@ -657,6 +657,21 @@ function NotepadModal({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(true);
   // Desktop collapsible chatbot-style sidebar state
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(true);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
+  );
+  const isOverlayRoute =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
+  const isMobileModal = isMobileViewport && !isStandaloneWindow && !isOverlayRoute;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -778,7 +793,7 @@ function NotepadModal({
     mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
     e: React.PointerEvent<HTMLElement>,
   ) => {
-    if (isFullscreen) return;
+    if (isFullscreen || isMobileModal) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (mode === 'drag') {
       const target = e.target as HTMLElement | null;
@@ -1403,12 +1418,14 @@ function NotepadModal({
   );
 
   return (
-    /* Transparent pointer-events-none outer wrapper so background elements remain clickable with zero backdrop blur */
+    /* Transparent pointer-events-none outer wrapper on desktop/overlay; centered normal modal overlay on mobile */
     <div
       className={
         isStandaloneWindow
           ? 'w-screen h-screen bg-transparent overflow-hidden'
-          : 'fixed inset-0 z-[9999] pointer-events-none'
+          : isMobileModal
+            ? 'fixed inset-0 z-[9999] bg-black/65 backdrop-blur-sm p-2 sm:p-4 flex items-center justify-center pointer-events-auto'
+            : 'fixed inset-0 z-[9999] pointer-events-none'
       }
     >
       <style>{`
@@ -1424,7 +1441,7 @@ function NotepadModal({
         ref={modalCardRef}
         data-overlay-interactive="true"
         style={
-          isStandaloneWindow
+          isStandaloneWindow || isMobileModal
             ? undefined
             : isFullscreen
               ? { left: 0, top: 0, width: '100vw', height: '100vh' }
@@ -1436,13 +1453,17 @@ function NotepadModal({
                 }
         }
         className={`pointer-events-auto ${
-          isStandaloneWindow ? 'relative w-full h-full' : 'fixed'
+          isStandaloneWindow
+            ? 'relative w-full h-full'
+            : isMobileModal
+              ? 'relative w-full max-w-2xl h-[90dvh]'
+              : 'fixed'
         } flex flex-col rounded-2xl border ${
           isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
         } shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
       >
-        {/* Top Horizontal Drag Handle Bar */}
-        {!isFullscreen && (
+        {/* Top Horizontal Drag Handle Bar (desktop / overlay only) */}
+        {!isFullscreen && !isMobileModal && (
           <div
             onPointerDown={(e) => startWindowInteraction('drag', e)}
             title="Drag horizontally/vertically to move Notes"
@@ -1619,7 +1640,7 @@ function NotepadModal({
                   {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </button>
 
-                <div className={`flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
+                <div className={`hidden md:flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
                   {(['S', 'M', 'L'] as const).map((sz) => (
                     <button
                       key={sz}
@@ -1641,7 +1662,7 @@ function NotepadModal({
                   type="button"
                   onClick={() => setIsFullscreen((f) => !f)}
                   title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
-                  className={`p-1.5 rounded-lg transition-colors ${
+                  className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors ${
                     isFullscreen
                       ? isLight ? 'bg-blue-50 text-blue-600' : 'bg-blue-500/20 text-blue-300'
                       : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
@@ -2184,8 +2205,8 @@ function NotepadModal({
         </div>
         </div>
 
-        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner) */}
-        {!isFullscreen && (
+        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner — desktop / overlay only) */}
+        {!isFullscreen && !isMobileModal && (
           <>
             <div
               onPointerDown={(e) => startWindowInteraction('resize-r', e)}

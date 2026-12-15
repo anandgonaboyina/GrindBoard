@@ -274,6 +274,16 @@ export const useDashboardStore = create<DashboardState>()(
         queueSetting('grindBotIdleNudgeEnabled', enabled);
         return { idleOverlayEnabled: enabled, grindBotIdleNudgeEnabled: enabled };
       }),
+      timerCompleteQuoteEnabled: false,
+      setTimerCompleteQuoteEnabled: (enabled) => set(() => {
+        queueSetting('timerCompleteQuoteEnabled', enabled);
+        return { timerCompleteQuoteEnabled: enabled };
+      }),
+      intervalQuoteEnabled: false,
+      setIntervalQuoteEnabled: (enabled) => set(() => {
+        queueSetting('intervalQuoteEnabled', enabled);
+        return { intervalQuoteEnabled: enabled };
+      }),
       idleThresholdMins: 15,
       setIdleThresholdMins: (mins) => set(() => {
         const safe = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
@@ -831,12 +841,22 @@ export const useDashboardStore = create<DashboardState>()(
         }
         persistedState.isAlarmPlaying = false;
         if (persistedState.enableAlarmSound === undefined) persistedState.enableAlarmSound = true;
-        // Keep Idle Overlay disabled by default unless explicitly opted in
+        // Keep Idle & Motivational Quote Overlays disabled by default unless explicitly opted in
         if (persistedState.idleOverlayEnabled === undefined) {
           persistedState.idleOverlayEnabled = false;
           persistedState.grindBotIdleNudgeEnabled = false;
         } else {
           persistedState.grindBotIdleNudgeEnabled = Boolean(persistedState.idleOverlayEnabled);
+        }
+        if (persistedState.timerCompleteQuoteEnabled === undefined) {
+          persistedState.timerCompleteQuoteEnabled = false;
+        } else {
+          persistedState.timerCompleteQuoteEnabled = Boolean(persistedState.timerCompleteQuoteEnabled);
+        }
+        if (persistedState.intervalQuoteEnabled === undefined) {
+          persistedState.intervalQuoteEnabled = false;
+        } else {
+          persistedState.intervalQuoteEnabled = Boolean(persistedState.intervalQuoteEnabled);
         }
         if (persistedState.idleThresholdMins === undefined) {
           persistedState.idleThresholdMins =

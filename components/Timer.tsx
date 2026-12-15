@@ -236,7 +236,7 @@ export default function Timer({
 
   return (
     <>
-      <div onPointerDown={updateInteraction} className={`relative pointer-events-auto select-none ${forceVisible || store.isTimerOpen || effectiveAlarmPlaying || isIntervalRinging ? '' : 'hidden'}`}>
+      <div onPointerDown={updateInteraction} className={`relative pointer-events-auto select-none ${forceVisible ? 'w-full' : ''} ${forceVisible || store.isTimerOpen || effectiveAlarmPlaying || isIntervalRinging ? '' : 'hidden'}`}>
         <div className={`${forceVisible ? 'w-full rounded-2xl bg-transparent border-0 shadow-none' : 'w-64 rounded-3xl glass-panel border border-white/20 shadow-2xl'} text-white flex flex-col overflow-hidden relative`}>
           
           {!forceVisible && (
@@ -274,7 +274,7 @@ export default function Timer({
                     </div>
                     <button onClick={saveEditor} className="ml-2 p-2 bg-sky-500 hover:bg-sky-400 rounded-xl transition-all shadow-md active:scale-95 text-white flex items-center justify-center self-center"><Check size={18} /></button>
                   </div>
-                ) : <div className="text-5xl font-light tracking-widest tabular-nums drop-shadow-md">{formatTime(localTimeLeft)}</div>}
+                ) : <div className={`${forceVisible ? 'text-4xl sm:text-5xl pr-8' : 'text-5xl'} font-light tracking-widest tabular-nums drop-shadow-md`}>{formatTime(localTimeLeft)}</div>}
               </div>
             </div>
 
@@ -333,7 +333,7 @@ export default function Timer({
             )}
 
             {!store.activeTaskId && !isEditingTime && !effectiveAlarmPlaying && !isIntervalRinging && (
-              <div className="flex items-center justify-between gap-1 mt-1 pt-1 pb-1 px-3 -mx-3 -mb-3 bg-black/40 border-t border-white/10">
+              <div className={`flex items-center justify-between gap-1 mt-1 pt-1.5 pb-1.5 px-3 bg-black/40 border-t border-white/10 ${forceVisible ? '-mx-3 -mb-3 rounded-b-2xl' : '-mx-3 -mb-3'}`}>
                 <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => {
                   if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_TIMER_INTERVAL' });
                   else store.setIsTimerIntervalEnabled(!store.isTimerIntervalEnabled);
