@@ -634,7 +634,6 @@ mod win_wallpaper {
     use windows::Win32::Graphics::Gdi::{
         CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
     };
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, SetFocus,
         ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
@@ -677,6 +676,7 @@ mod win_wallpaper {
         OnceLock::new();
     static LAST_OVERLAY_REGION_SIG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
+    pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -852,14 +852,26 @@ mod win_wallpaper {
         let inside = point_in_overlay_rects(pt);
         let want_transparent = !inside;
         if OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent {
-            unsafe {
-                let ex = GetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE);
-                let next_ex = if want_transparent {
-                    ex | (WS_EX_TRANSPARENT.0 as isize)
-                } else {
-                    ex & !(WS_EX_TRANSPARENT.0 as isize)
-                };
-                let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+            let raw = ov_hwnd.0 as isize;
+            if let Some(app) = HOOK_APP_HANDLE.get() {
+                let _ = app.run_on_main_thread(move || {
+                    if OVERLAY_HWND_RAW.load(Ordering::Relaxed) != raw {
+                        return;
+                    }
+                    let current_transparent = OVERLAY_CLICK_THROUGH.load(Ordering::Acquire);
+                    let hwnd = HWND(raw as *mut std::ffi::c_void);
+                    unsafe {
+                        if IsWindow(Some(hwnd)).as_bool() {
+                            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                            let next_ex = if current_transparent {
+                                ex | (WS_EX_TRANSPARENT.0 as isize)
+                            } else {
+                                ex & !(WS_EX_TRANSPARENT.0 as isize)
+                            };
+                            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                        }
+                    }
+                });
             }
         }
     }
@@ -917,7 +929,7 @@ mod win_wallpaper {
     }
 
     fn point_in_desktop_companion_rect(pt: POINT) -> bool {
-        let Ok(guard) = desktop_companion_rect_store().lock() else {
+        let Ok(guard) = desktop_companion_rect_store().try_lock() else {
             return false;
         };
         if let Some(r) = *guard {
@@ -1170,19 +1182,7 @@ mod win_wallpaper {
         unsafe {
             let fg = GetForegroundWindow();
             if !progman.is_invalid() && fg != progman {
-                let cur_thread = GetCurrentThreadId();
-                let fg_thread = if !fg.is_invalid() {
-                    GetWindowThreadProcessId(fg, None)
-                } else {
-                    0
-                };
-                if fg_thread != 0 && fg_thread != cur_thread {
-                    let _ = AttachThreadInput(cur_thread, fg_thread, true);
-                }
                 let _ = SetForegroundWindow(progman);
-                if fg_thread != 0 && fg_thread != cur_thread {
-                    let _ = AttachThreadInput(cur_thread, fg_thread, false);
-                }
             }
             let _ = PostMessageW(Some(render_hwnd), WM_SETFOCUS, WPARAM(0), LPARAM(0));
             let _ = SetFocus(Some(render_hwnd));
@@ -2037,6 +2037,7 @@ mod win_wallpaper {
             let mut last_plain: Option<bool> = Some(PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed));
             let mut last_occluded: Option<bool> = None;
             let mut tick_count: u32 = 0;
+            let mut unready_ticks: u32 = 0;
 
             loop {
                 let ov_active = OVERLAY_VISIBLE.load(Ordering::Relaxed)
@@ -2051,6 +2052,29 @@ mod win_wallpaper {
                 tick_count = tick_count.wrapping_add(1);
                 if ov_active && (tick_count % 12 != 0) {
                     continue;
+                }
+
+                // Fallback for release .exe pointing at a legacy hosted frontend build that does not call set_overlay_dashboard_ready
+                if !DASHBOARD_READY_EXPLICIT.load(Ordering::Relaxed)
+                    && !DASHBOARD_READY.load(Ordering::Relaxed)
+                {
+                    unready_ticks = unready_ticks.saturating_add(1);
+                    if unready_ticks >= 20 && unready_ticks % 15 == 5 {
+                        let app_probe = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            if !DASHBOARD_READY_EXPLICIT.load(Ordering::Relaxed)
+                                && !DASHBOARD_READY.load(Ordering::Relaxed)
+                            {
+                                if let Some(main_win) = app_probe.get_webview_window("main") {
+                                    let _ = main_win.eval(
+                                        "try{if(location.pathname.startsWith('/dashboard')&&(localStorage.getItem('dashboard_sync_token')||localStorage.getItem('token'))&&window.__TAURI_INTERNALS__&&window.__TAURI_INTERNALS__.invoke){window.__TAURI_INTERNALS__.invoke('set_overlay_dashboard_ready',{ready:true});}}catch(e){}",
+                                    );
+                                }
+                            }
+                        });
+                    }
+                } else {
+                    unready_ticks = 0;
                 }
 
                 let fg = unsafe { GetForegroundWindow() };
@@ -2473,6 +2497,7 @@ mod win_wallpaper {
             unsafe {
                 let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 if visible {
+                    let _ = SetWindowRgn(hwnd, None, true);
                     let _ = ShowWindow(hwnd, SW_SHOWNA);
                     let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
                     if frame_changed {
@@ -2583,12 +2608,13 @@ mod win_wallpaper {
     ) {
         let clamped_w = win_w.max(1);
         let clamped_h = win_h.max(1);
-        let full_cover = visual_rects.iter().any(|r| {
-            r.x <= win_x
-                && r.y <= win_y
-                && r.x + r.width >= win_x + clamped_w
-                && r.y + r.height >= win_y + clamped_h
-        });
+        let full_cover = visual_rects.is_empty()
+            || visual_rects.iter().any(|r| {
+                r.x <= win_x
+                    && r.y <= win_y
+                    && r.x + r.width >= win_x + clamped_w
+                    && r.y + r.height >= win_y + clamped_h
+            });
         let sig = if full_cover {
             format!("FULL:{win_x},{win_y},{clamped_w},{clamped_h}")
         } else {
@@ -2682,6 +2708,7 @@ mod win_wallpaper {
     use super::*;
 
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
+    pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -2966,7 +2993,13 @@ fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Resul
 fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
     notify_main_plain_desktop(app, plain_desktop);
     if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
-        close_single_overlay_window(app);
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+        }
+        let app_owned = app.clone();
+        tauri::async_runtime::spawn(async move {
+            close_single_overlay_window(&app_owned);
+        });
         return;
     }
     let cfg = app
@@ -2976,13 +3009,25 @@ fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
         .map(|g| *g)
         .unwrap_or_default();
     if !cfg.any_enabled() {
-        close_single_overlay_window(app);
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+        }
+        let app_owned = app.clone();
+        tauri::async_runtime::spawn(async move {
+            close_single_overlay_window(&app_owned);
+        });
     } else if plain_desktop {
         if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
             win_wallpaper::set_overlay_visible(&win, false);
         }
+    } else if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::set_overlay_visible(&win, true);
     } else {
-        let _ = ensure_single_overlay_window(app, true);
+        // Never build a new WebviewWindow synchronously inside run_on_main_thread (deadlocks WebView2)
+        let app_owned = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ensure_single_overlay_window(&app_owned, true);
+        });
     }
 }
 
@@ -3028,7 +3073,8 @@ fn update_overlay_layout(
 }
 
 #[tauri::command]
-fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), String> {
+async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), String> {
+    win_wallpaper::DASHBOARD_READY_EXPLICIT.store(true, Ordering::SeqCst);
     win_wallpaper::DASHBOARD_READY.store(ready, Ordering::SeqCst);
     if !ready {
         close_all_overlay_windows(&app);
@@ -3075,7 +3121,7 @@ fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
 }
 
 #[tauri::command]
-fn set_overlay_widgets(
+async fn set_overlay_widgets(
     app: AppHandle,
     config: OverlayWidgetsConfig,
 ) -> Result<OverlayWidgetsConfig, String> {
@@ -3102,8 +3148,9 @@ fn is_scroll_helper_running(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn reload_grindboard(app: AppHandle) -> Result<(), String> {
+async fn reload_grindboard(app: AppHandle) -> Result<(), String> {
     win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
+    win_wallpaper::DASHBOARD_READY_EXPLICIT.store(false, Ordering::SeqCst);
     close_all_overlay_windows(&app);
     let window = app
         .get_webview_window("main")
@@ -3363,10 +3410,14 @@ pub fn run() {
                                 }
                             }
                         };
-                        if sync_overlay_windows(app, next_cfg).is_ok() {
-                            let _ = floating_item_handle.set_checked(next_cfg.any_enabled());
-                            notify_main_overlay_config(app, next_cfg);
-                        }
+                        let app_owned = app.clone();
+                        let item_owned = floating_item_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if sync_overlay_windows(&app_owned, next_cfg).is_ok() {
+                                let _ = item_owned.set_checked(next_cfg.any_enabled());
+                                notify_main_overlay_config(&app_owned, next_cfg);
+                            }
+                        });
                     }
                     "toggle_interactive" => {
                         let wm_state = app.state::<WallpaperModeState>();
@@ -3400,7 +3451,10 @@ pub fn run() {
                         }
                     }
                     "reload" => {
-                        let _ = reload_grindboard(app.clone());
+                        let app_owned = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = reload_grindboard(app_owned).await;
+                        });
                     }
                     "quit" => {
                         native_alarm_audio::stop_alarm(app);
