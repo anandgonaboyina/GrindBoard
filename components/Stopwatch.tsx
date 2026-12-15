@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useAudioUrl } from '@/hooks';
+import { useAudioUrl, getResolvedAudioUrl } from '@/hooks';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { Play, Pause, Square, Check, BellRing, Flame, Coffee } from 'lucide-react';
 import ConfirmationModal from './ConfirmationModal';
@@ -58,6 +58,7 @@ export default function Stopwatch() {
   const [showStillWorkingPrompt, setShowStillWorkingPrompt] = useState(false);
 
   const intervalAudioRef = useRef<HTMLAudioElement | null>(null);
+  const directIntervalAudioRef = useRef<HTMLAudioElement | null>(null);
   const resolvedAlarmUrl = useAudioUrl(store.alarmSound);
   const stopwatchAlertedChunksRef = useRef<number>(0);
   const lastTickTimeRef = useRef<number>(Date.now());
@@ -67,30 +68,75 @@ export default function Stopwatch() {
   const deadmanTriggeredAtRef = useRef<number | null>(null);
   const deadmanTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  const stopDirectAudio = () => {
+    if (directIntervalAudioRef.current) {
+      haltAudio(directIntervalAudioRef.current);
+      if (directIntervalAudioRef.current.src?.startsWith('blob:')) {
+        try { URL.revokeObjectURL(directIntervalAudioRef.current.src); } catch {}
+      }
+      directIntervalAudioRef.current = null;
+    }
+  };
+
   const stopIntervalBeep = () => {
     haltAudio(intervalAudioRef.current);
+    stopDirectAudio();
     setIsIntervalRinging(false);
   };
 
   useEffect(() => {
-    const handleSleepWakeCleanup = () => { if (!useDashboardStore.getState().isAlarmPlaying) haltAudio(intervalAudioRef.current); };
+    const handleSleepWakeCleanup = () => {
+      if (!useDashboardStore.getState().isAlarmPlaying) {
+        haltAudio(intervalAudioRef.current);
+        stopDirectAudio();
+      }
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', handleSleepWakeCleanup); document.addEventListener('visibilitychange', handleSleepWakeCleanup);
       return () => { window.removeEventListener('focus', handleSleepWakeCleanup); document.removeEventListener('visibilitychange', handleSleepWakeCleanup); };
     }
   }, []);
 
-  useEffect(() => { if (store.isSettingsOpen) haltAudio(intervalAudioRef.current); }, [store.isSettingsOpen]);
+  useEffect(() => {
+    if (store.isSettingsOpen) {
+      haltAudio(intervalAudioRef.current);
+      stopDirectAudio();
+    }
+  }, [store.isSettingsOpen]);
 
   useEffect(() => {
-    if (intervalAudioRef.current) {
-      if ((isIntervalRinging || showStillWorkingPrompt) && store.enableAlarmSound) {
-        intervalAudioRef.current.muted = false;
-        intervalAudioRef.current.volume = ((store.alarmVolume || 1) > 1 ? (store.alarmVolume || 1) / 100 : (store.alarmVolume || 1)) * 0.4;
-        intervalAudioRef.current.currentTime = 0;
-        intervalAudioRef.current.play().catch(error => { if (error.name !== 'NotAllowedError') console.warn("Audio playback issue:", error); });
+    if ((isIntervalRinging || showStillWorkingPrompt) && store.enableAlarmSound) {
+      let cancelled = false;
+      (async () => {
+        stopDirectAudio();
+        const url = (await getResolvedAudioUrl(store.alarmSound)) || '/ringtones/narutoBGM.mp3';
+        if (cancelled) return;
+        const vol = ((store.alarmVolume || 1) > 1 ? (store.alarmVolume || 1) / 100 : (store.alarmVolume || 1)) * 0.45;
+        const audio = new Audio(url);
+        audio.preload = 'auto';
+        audio.muted = false;
+        audio.volume = Math.max(0.05, Math.min(1, vol));
+        audio.onerror = () => {
+          if (url !== '/ringtones/narutoBGM.mp3') {
+            const fb = new Audio('/ringtones/narutoBGM.mp3');
+            fb.volume = audio.volume;
+            directIntervalAudioRef.current = fb;
+            fb.play().catch(() => {});
+          }
+        };
+        directIntervalAudioRef.current = audio;
+        audio.play().catch((error) => {
+          if (error?.name !== 'NotAllowedError') console.warn("Audio playback issue:", error);
+        });
         if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) try { navigator.mediaSession.playbackState = 'playing'; } catch (e) {}
-      } else haltAudio(intervalAudioRef.current);
+      })();
+      return () => {
+        cancelled = true;
+        stopDirectAudio();
+      };
+    } else {
+      stopDirectAudio();
+      haltAudio(intervalAudioRef.current);
     }
   }, [isIntervalRinging, showStillWorkingPrompt, store.enableAlarmSound, store.alarmVolume, resolvedAlarmUrl, store.alarmSound]);
 
@@ -433,9 +479,7 @@ export default function Stopwatch() {
           ) : <span className="text-[10px] md:text-[9px] font-bold text-amber-300/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded shadow-sm uppercase tracking-wide whitespace-nowrap">Beep Off</span>}
         </div>
 
-        {(isIntervalRinging || showStillWorkingPrompt) && (
-          <audio ref={intervalAudioRef} src={resolvedAlarmUrl || (store.alarmSound?.startsWith('custom-audio-') ? undefined : store.alarmSound) || '/ringtones/narutoBGM.mp3'} preload="none" onError={(e) => { const t = e.currentTarget as HTMLAudioElement; if (!t.src.endsWith('/ringtones/narutoBGM.mp3')) t.src = '/ringtones/narutoBGM.mp3'; }} />
-        )}
+        {/* Interval & deadman audio handled via reliable Audio() in useEffect */}
       </div>
 
       <ConfirmationModal isOpen={confirmModal.isOpen} onClose={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} isDestructive={confirmModal.isDestructive} confirmText="Discard Session" />

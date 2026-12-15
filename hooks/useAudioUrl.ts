@@ -3,19 +3,22 @@
 import { useState, useEffect } from 'react';
 import { getAudioFromDB } from '@/lib/indexedDB';
 
+export function normalizeAlarmUrl(url: string | null | undefined): string {
+  if (!url || !url.trim() || url === '/ringtones/alarm.mp3') {
+    return '/ringtones/narutoBGM.mp3';
+  }
+  return url;
+}
+
 export function useAudioUrl(url: string | null | undefined) {
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
 
   useEffect(() => {
     let objectUrl = '';
+    const normalized = normalizeAlarmUrl(url);
 
-    if (!url) {
-      setResolvedUrl('');
-      return;
-    }
-
-    if (url.startsWith('custom-audio-')) {
-      getAudioFromDB(url).then(blob => {
+    if (normalized.startsWith('custom-audio-')) {
+      getAudioFromDB(normalized).then(blob => {
         if (blob) {
           objectUrl = URL.createObjectURL(blob);
           setResolvedUrl(objectUrl);
@@ -25,7 +28,7 @@ export function useAudioUrl(url: string | null | undefined) {
         }
       });
     } else {
-      setResolvedUrl(url);
+      setResolvedUrl(normalized);
     }
 
     return () => {
@@ -37,15 +40,15 @@ export function useAudioUrl(url: string | null | undefined) {
 }
 
 export async function getResolvedAudioUrl(url: string | null | undefined): Promise<string> {
-  if (!url) return '';
-  if (url.startsWith('custom-audio-')) {
+  const normalized = normalizeAlarmUrl(url);
+  if (normalized.startsWith('custom-audio-')) {
     try {
-      const blob = await getAudioFromDB(url);
+      const blob = await getAudioFromDB(normalized);
       if (blob) {
         return URL.createObjectURL(blob);
       }
     } catch (_) {}
     return '/ringtones/narutoBGM.mp3';
   }
-  return url;
+  return normalized;
 }

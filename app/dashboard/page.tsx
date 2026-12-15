@@ -35,6 +35,7 @@ import ConnectionStatusToast from "@/components/ConnectionStatusToast";
 import Tooltip from "@/components/Tooltip";
 import GuidedTour from "@/components/GuidedTour";
 import GrindBot from "@/components/GrindBot";
+import OverlaySyncBridge from "@/components/OverlaySyncBridge";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 // Logic & Stores
 import { useDashboardStore } from "@/store/dashboardStore";
@@ -392,6 +393,7 @@ export default function Dashboard() {
         <SettingsModal />
         <StartupUpdateChecker />
         <GrindBot />
+        <OverlaySyncBridge onNextWallpaper={cycleWallpaper} />
         <FriendRequestPopup />
         <GroupRequestPopup />
         <GlobalBroadcastPopup />

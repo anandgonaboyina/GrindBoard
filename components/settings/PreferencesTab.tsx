@@ -1,10 +1,22 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { CompanionPickerModal } from '@/components/GrindBotSystemViews';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
+import {
+  DEFAULT_OVERLAY_WIDGETS,
+  OVERLAY_BROADCAST_CHANNEL,
+  OverlayCommand,
+  OverlayWidgetKey,
+  OverlayWidgetsConfig,
+  isTauriDesktop,
+  normalizeOverlayWidgetsConfig,
+  readOverlayWidgetsConfig,
+  saveOverlayWidgetsConfig,
+  tauriInvoke,
+} from '@/lib/desktopOverlay';
 import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette } from 'lucide-react';
 
 interface PreferencesTabProps {
@@ -15,6 +27,55 @@ interface PreferencesTabProps {
 export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpaperTutorialOpen }: PreferencesTabProps) {
   const [showThemeNotice, setShowThemeNotice] = useState(false);
   const [isCompanionPickerOpen, setIsCompanionPickerOpen] = useState(false);
+  const [isDesktopMode, setIsDesktopMode] = useState(false);
+  const [overlayWidgets, setOverlayWidgets] = useState<OverlayWidgetsConfig>(DEFAULT_OVERLAY_WIDGETS);
+
+  useEffect(() => {
+    const desktop = isTauriDesktop();
+    setIsDesktopMode(desktop);
+    if (!desktop) return;
+
+    setOverlayWidgets(readOverlayWidgetsConfig());
+    tauriInvoke<OverlayWidgetsConfig>('get_overlay_widgets').then((cfg) => {
+      if (cfg) {
+        const norm = normalizeOverlayWidgetsConfig(cfg);
+        setOverlayWidgets(norm);
+      }
+    });
+
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail) setOverlayWidgets(normalizeOverlayWidgetsConfig(detail));
+    };
+    window.addEventListener('grindboard-overlay-config', onCustom);
+
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
+        : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data as OverlayCommand;
+        if (msg?.type === 'OVERLAY_CONFIG_UPDATED') {
+          setOverlayWidgets(normalizeOverlayWidgetsConfig(msg.config));
+        }
+      };
+    }
+
+    return () => {
+      window.removeEventListener('grindboard-overlay-config', onCustom);
+      channel?.close();
+    };
+  }, []);
+
+  const handleToggleOverlayWidget = async (key: OverlayWidgetKey) => {
+    const next: OverlayWidgetsConfig = {
+      ...overlayWidgets,
+      [key]: !overlayWidgets[key],
+    };
+    setOverlayWidgets(next);
+    await saveOverlayWidgetsConfig(next);
+  };
 
   const {
     setTheme,
@@ -495,6 +556,90 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
             ))}
           </div>
         </div>
+
+        {/* DESKTOP OVERLAY WIDGETS (Tauri Desktop App Mode) */}
+        {isDesktopMode && (
+          <div className="flex flex-col gap-2 p-2.5 md:p-3 rounded-xl bg-gradient-to-br from-sky-950/40 via-white/[0.03] to-indigo-950/30 border border-sky-400/25 shadow-sm">
+            <div className="flex items-center justify-between px-1 pb-1 border-b border-white/10">
+              <h4 className="text-[10px] md:text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5" /> Desktop Overlay Widgets
+              </h4>
+              <span className="text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/30">
+                Always On Top
+              </span>
+            </div>
+            <p className="text-[9px] md:text-[10px] text-white/60 px-1 leading-snug break-words">
+              Pin clickable floating widgets above other apps and fullscreen windows without stealing keyboard focus. Drag each widget to move it.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mt-0.5">
+              {[
+                {
+                  key: 'topPill' as OverlayWidgetKey,
+                  icon: TimerIcon,
+                  label: 'Top Pill',
+                  desc: 'Status, live timer & stop-alarm pill',
+                  color: 'text-sky-400',
+                },
+                {
+                  key: 'companion' as OverlayWidgetKey,
+                  icon: Sparkles,
+                  label: 'Companion',
+                  desc: 'Floating desk companion widget',
+                  color: 'text-amber-300',
+                },
+                {
+                  key: 'quickToggles' as OverlayWidgetKey,
+                  icon: Sliders,
+                  label: 'Quick Toggle Buttons',
+                  desc: 'Timer, hide & wallpaper controls',
+                  color: 'text-emerald-400',
+                },
+              ].map(({ key, icon: Icon, label, desc, color }) => {
+                const enabled = overlayWidgets[key];
+                return (
+                  <div
+                    key={key}
+                    onClick={() => handleToggleOverlayWidget(key)}
+                    className={`flex items-center justify-between p-2 md:p-2.5 rounded-lg border cursor-pointer transition-all ${
+                      enabled
+                        ? 'bg-sky-500/15 border-sky-400/40'
+                        : 'bg-black/40 border-white/5 hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0 pr-2">
+                      <Icon className={`${color} w-3.5 h-3.5 shrink-0 mt-0.5`} />
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[10px] md:text-[11px] font-bold text-white/95 leading-tight">
+                          {label}
+                        </span>
+                        <span className="text-[8.5px] text-white/50 leading-tight mt-0.5">
+                          {desc}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleOverlayWidget(key);
+                      }}
+                      className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors shrink-0 ${
+                        enabled ? 'bg-sky-500' : 'bg-white/20'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
+                          enabled ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* SECTION 5: WIDGET VISIBILITY */}
         <div className="flex flex-col gap-2 p-2.5 md:p-3 rounded-xl bg-white/[0.03] border border-white/10 shadow-sm">

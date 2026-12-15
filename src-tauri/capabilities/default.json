@@ -2,7 +2,13 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for GrindBoard Wallpaper main window",
-  "windows": ["main"],
+  "windows": [
+    "main",
+    "overlay",
+    "overlay-pill",
+    "overlay-companion",
+    "overlay-toggles"
+  ],
   "remote": {
     "urls": [
       "https://wallpaper-dashboard-cloud.vercel.app/*",
@@ -11,6 +17,9 @@
   },
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-position",
+    "core:window:allow-outer-position",
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled"

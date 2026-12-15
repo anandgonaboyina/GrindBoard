@@ -3,12 +3,13 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 
+use serde::{Deserialize, Serialize};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
@@ -17,6 +18,46 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const WEBVIEW_BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
+const NO_CONTEXTMENU_SCRIPT: &str =
+    "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);";
+
+const OVERLAY_PILL_LABEL: &str = "overlay-pill";
+const OVERLAY_COMPANION_LABEL: &str = "overlay-companion";
+const OVERLAY_TOGGLES_LABEL: &str = "overlay-toggles";
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayWidgetsConfig {
+    #[serde(default)]
+    pub top_pill: bool,
+    #[serde(default)]
+    pub companion: bool,
+    #[serde(default)]
+    pub quick_toggles: bool,
+}
+
+impl OverlayWidgetsConfig {
+    fn any_enabled(&self) -> bool {
+        self.top_pill || self.companion || self.quick_toggles
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayPositions {
+    top_pill: Option<(i32, i32)>,
+    companion: Option<(i32, i32)>,
+    quick_toggles: Option<(i32, i32)>,
+}
+
+struct OverlayManagerState {
+    config: Mutex<OverlayWidgetsConfig>,
+    last_active: Mutex<OverlayWidgetsConfig>,
+    positions: Mutex<OverlayPositions>,
+    tray_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+}
 
 struct ScrollHelperState(Mutex<Option<Child>>);
 
@@ -44,7 +85,7 @@ fn resolve_webview_data_dir(app: &tauri::App) -> PathBuf {
     resolve_webview_data_dir_handle(app.handle())
 }
 
-fn resolve_target_url(app: &tauri::App) -> tauri::Url {
+fn resolve_target_url_handle(app: &AppHandle) -> tauri::Url {
     if cfg!(debug_assertions) {
         if let Some(dev_url) = app.config().build.dev_url.as_ref() {
             return dev_url.clone();
@@ -60,6 +101,20 @@ fn resolve_target_url(app: &tauri::App) -> tauri::Url {
             .parse()
             .expect("valid default hosted frontendDist URL"),
     }
+}
+
+fn resolve_target_url(app: &tauri::App) -> tauri::Url {
+    resolve_target_url_handle(app.handle())
+}
+
+fn resolve_overlay_url(app: &AppHandle, widget_param: &str) -> tauri::Url {
+    let base = resolve_target_url_handle(app);
+    base.join(&format!("overlay?widget={widget_param}"))
+        .unwrap_or_else(|_| {
+            format!("{}/overlay?widget={widget_param}", base.as_str().trim_end_matches('/'))
+                .parse()
+                .expect("valid overlay URL")
+        })
 }
 
 /// Full monitor bounds (includes the area behind the taskbar so wallpaper spans edge-to-edge).
@@ -200,13 +255,14 @@ mod win_wallpaper {
         GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindow, PostMessageW,
         SendMessageTimeoutW, SetForegroundWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
         SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint,
-        GWL_EXSTYLE, GWL_STYLE, HWND_TOP, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED,
-        LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
+        LLKHF_EXTENDED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+        WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
+        WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME,
+        WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
         WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
 
@@ -1326,6 +1382,56 @@ mod win_wallpaper {
 
         Ok(())
     }
+
+    pub fn apply_overlay_win32_styles(window: &WebviewWindow, pos: (i32, i32)) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                let strip = (WS_CAPTION.0
+                    | WS_THICKFRAME.0
+                    | WS_BORDER.0
+                    | WS_DLGFRAME.0
+                    | WS_SYSMENU.0
+                    | WS_MINIMIZEBOX.0
+                    | WS_MAXIMIZEBOX.0) as isize;
+                let cleaned_style = (style & !strip) | (WS_POPUP.0 | WS_VISIBLE.0) as isize;
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
+
+                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let new_ex = (ex_style & !(WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    pos.0,
+                    pos.1,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
+    pub fn reassert_overlay_topmost(window: &WebviewWindow) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1335,6 +1441,10 @@ mod win_wallpaper {
     pub fn install_desktop_input_hook(_app: &AppHandle) {}
 
     pub fn configure_webview_defaults(_window: &WebviewWindow) {}
+
+    pub fn apply_overlay_win32_styles(_window: &WebviewWindow, _pos: (i32, i32)) {}
+
+    pub fn reassert_overlay_topmost(_window: &WebviewWindow) {}
 
     pub fn attach_window_to_workerw(
         _app: &AppHandle,
@@ -1382,6 +1492,244 @@ fn enable_scroll_helper(app: AppHandle) -> Result<(), String> {
     start_scroll_helper(&app)
 }
 
+fn load_saved_overlay_config(app: &AppHandle) -> OverlayWidgetsConfig {
+    let path = resolve_webview_data_dir_handle(app).join("overlay_widgets.json");
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(cfg) = serde_json::from_str::<OverlayWidgetsConfig>(&raw) {
+            return cfg;
+        }
+    }
+    OverlayWidgetsConfig::default()
+}
+
+fn persist_overlay_config(app: &AppHandle, cfg: &OverlayWidgetsConfig) {
+    let path = resolve_webview_data_dir_handle(app).join("overlay_widgets.json");
+    if let Ok(json) = serde_json::to_string(cfg) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn load_saved_overlay_positions(app: &AppHandle) -> OverlayPositions {
+    let path = resolve_webview_data_dir_handle(app).join("overlay_positions.json");
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Ok(pos) = serde_json::from_str::<OverlayPositions>(&raw) {
+            return pos;
+        }
+    }
+    OverlayPositions::default()
+}
+
+fn persist_overlay_positions(app: &AppHandle, pos: &OverlayPositions) {
+    let path = resolve_webview_data_dir_handle(app).join("overlay_positions.json");
+    if let Ok(json) = serde_json::to_string(pos) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn default_overlay_pos(app: &AppHandle, label: &str, logical_w: f64, logical_h: f64) -> (i32, i32) {
+    let (work_x, work_y, work_w, work_h) = get_primary_work_area(app);
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let phys_w = (logical_w * scale).round() as i32;
+    let phys_h = (logical_h * scale).round() as i32;
+
+    match label {
+        OVERLAY_PILL_LABEL => (work_x + (work_w - phys_w) / 2, work_y + 10),
+        OVERLAY_TOGGLES_LABEL => (work_x + work_w - phys_w - 20, work_y + 12),
+        OVERLAY_COMPANION_LABEL => (work_x + work_w - phys_w - 20, work_y + work_h - phys_h - 20),
+        _ => (work_x + 24, work_y + 24),
+    }
+}
+
+fn get_or_default_overlay_pos(
+    app: &AppHandle,
+    label: &str,
+    logical_w: f64,
+    logical_h: f64,
+) -> (i32, i32) {
+    let saved = app
+        .state::<OverlayManagerState>()
+        .positions
+        .lock()
+        .ok()
+        .and_then(|g| match label {
+            OVERLAY_PILL_LABEL => g.top_pill,
+            OVERLAY_COMPANION_LABEL => g.companion,
+            OVERLAY_TOGGLES_LABEL => g.quick_toggles,
+            _ => None,
+        });
+
+    let (wx, wy, ww, wh) = get_primary_work_area(app);
+    if let Some((sx, sy)) = saved {
+        if sx >= wx - 80 && sx < wx + ww - 30 && sy >= wy - 20 && sy < wy + wh - 20 {
+            return (sx, sy);
+        }
+    }
+    default_overlay_pos(app, label, logical_w, logical_h)
+}
+
+fn ensure_overlay_window(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    widget_param: &str,
+    logical_w: f64,
+    logical_h: f64,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(label) {
+        let pos = get_or_default_overlay_pos(app, label, logical_w, logical_h);
+        win_wallpaper::apply_overlay_win32_styles(&existing, pos);
+        win_wallpaper::reassert_overlay_topmost(&existing);
+        return Ok(());
+    }
+
+    let url = resolve_overlay_url(app, widget_param);
+    let data_dir = resolve_webview_data_dir_handle(app);
+    let pos = get_or_default_overlay_pos(app, label, logical_w, logical_h);
+
+    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title(title)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .inner_size(logical_w, logical_h)
+        .data_directory(data_dir)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .initialization_script(NO_CONTEXTMENU_SCRIPT)
+        .build()
+        .map_err(|e| format!("Failed creating overlay window {label}: {e}"))?;
+
+    win_wallpaper::configure_webview_defaults(&win);
+    win_wallpaper::apply_overlay_win32_styles(&win, pos);
+
+    let app_clone = app.clone();
+    let label_owned = label.to_string();
+    win.on_window_event(move |event| {
+        if let WindowEvent::Moved(new_pos) = event {
+            if new_pos.x > -10000 && new_pos.y > -10000 {
+                let state = app_clone.state::<OverlayManagerState>();
+                if let Ok(mut guard) = state.positions.lock() {
+                    match label_owned.as_str() {
+                        OVERLAY_PILL_LABEL => guard.top_pill = Some((new_pos.x, new_pos.y)),
+                        OVERLAY_COMPANION_LABEL => guard.companion = Some((new_pos.x, new_pos.y)),
+                        OVERLAY_TOGGLES_LABEL => {
+                            guard.quick_toggles = Some((new_pos.x, new_pos.y))
+                        }
+                        _ => {}
+                    }
+                    persist_overlay_positions(&app_clone, &guard);
+                };
+            }
+        }
+    });
+
+    Ok(())
+}
+
+fn close_overlay_window(app: &AppHandle, label: &str) {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.close();
+    }
+}
+
+fn close_all_overlay_windows(app: &AppHandle) {
+    close_overlay_window(app, OVERLAY_PILL_LABEL);
+    close_overlay_window(app, OVERLAY_COMPANION_LABEL);
+    close_overlay_window(app, OVERLAY_TOGGLES_LABEL);
+}
+
+fn sync_overlay_windows(app: &AppHandle, cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
+    if cfg.top_pill {
+        ensure_overlay_window(app, OVERLAY_PILL_LABEL, "GrindBoard Top Pill", "pill", 460.0, 58.0)?;
+    } else {
+        close_overlay_window(app, OVERLAY_PILL_LABEL);
+    }
+
+    if cfg.companion {
+        ensure_overlay_window(
+            app,
+            OVERLAY_COMPANION_LABEL,
+            "GrindBoard Companion",
+            "companion",
+            164.0,
+            186.0,
+        )?;
+    } else {
+        close_overlay_window(app, OVERLAY_COMPANION_LABEL);
+    }
+
+    if cfg.quick_toggles {
+        ensure_overlay_window(
+            app,
+            OVERLAY_TOGGLES_LABEL,
+            "GrindBoard Quick Toggles",
+            "toggles",
+            268.0,
+            58.0,
+        )?;
+    } else {
+        close_overlay_window(app, OVERLAY_TOGGLES_LABEL);
+    }
+
+    let state = app.state::<OverlayManagerState>();
+    if let Ok(mut guard) = state.config.lock() {
+        *guard = cfg;
+    }
+    if cfg.any_enabled() {
+        if let Ok(mut last_guard) = state.last_active.lock() {
+            *last_guard = cfg;
+        }
+    }
+    persist_overlay_config(app, &cfg);
+
+    if let Ok(tray_guard) = state.tray_item.lock() {
+        if let Some(item) = tray_guard.as_ref() {
+            let _ = item.set_checked(cfg.any_enabled());
+        }
+    }
+
+    Ok(cfg)
+}
+
+fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(json_str) = serde_json::to_string(&cfg) {
+            let script = format!(
+                "try{{localStorage.setItem('grindboard_overlay_widgets',{s});window.dispatchEvent(new CustomEvent('grindboard-tray-overlay-sync',{{detail:{cfg_json}}}));if(typeof BroadcastChannel!=='undefined'){{var c=new BroadcastChannel('grindboard-overlay-sync');c.postMessage({{type:'OVERLAY_CONFIG_UPDATED',config:{cfg_json}}});c.close();}}}}catch(e){{}}",
+                s = serde_json::to_string(&json_str).unwrap_or_else(|_| "\"{}\"".into()),
+                cfg_json = json_str
+            );
+            let _ = main_win.eval(&script);
+        }
+    }
+}
+
+#[tauri::command]
+fn set_overlay_widgets(
+    app: AppHandle,
+    config: OverlayWidgetsConfig,
+) -> Result<OverlayWidgetsConfig, String> {
+    sync_overlay_windows(&app, config)
+}
+
+#[tauri::command]
+fn get_overlay_widgets(app: AppHandle) -> OverlayWidgetsConfig {
+    app.state::<OverlayManagerState>()
+        .config
+        .lock()
+        .map(|g| *g)
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 fn disable_scroll_helper(app: AppHandle) {
     stop_scroll_helper(&app);
@@ -1397,7 +1745,13 @@ fn reload_grindboard(app: AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
-    window.reload().map_err(|e| format!("Reload failed: {e}"))
+    window.reload().map_err(|e| format!("Reload failed: {e}"))?;
+    for label in [OVERLAY_PILL_LABEL, OVERLAY_COMPANION_LABEL, OVERLAY_TOGGLES_LABEL] {
+        if let Some(ov) = app.get_webview_window(label) {
+            let _ = ov.reload();
+        }
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1412,12 +1766,24 @@ pub fn run() {
             attached: AtomicBool::new(true),
             interactive: AtomicBool::new(true),
         })
+        .manage(OverlayManagerState {
+            config: Mutex::new(OverlayWidgetsConfig::default()),
+            last_active: Mutex::new(OverlayWidgetsConfig {
+                top_pill: true,
+                companion: true,
+                quick_toggles: true,
+            }),
+            positions: Mutex::new(OverlayPositions::default()),
+            tray_item: Mutex::new(None),
+        })
         .invoke_handler(tauri::generate_handler![
             toggle_wallpaper_mode,
             enable_scroll_helper,
             disable_scroll_helper,
             is_scroll_helper_running,
             reload_grindboard,
+            set_overlay_widgets,
+            get_overlay_widgets,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -1438,12 +1804,8 @@ pub fn run() {
             .focused(false)
             .visible(true)
             .data_directory(data_dir.clone())
-            .additional_browser_args(
-                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
-            )
-            .initialization_script(
-                "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);",
-            )
+            .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+            .initialization_script(NO_CONTEXTMENU_SCRIPT)
             .build()?;
 
             win_wallpaper::configure_webview_defaults(&main_window);
@@ -1462,6 +1824,28 @@ pub fn run() {
             app.state::<WallpaperModeState>()
                 .attached
                 .store(wallpaper_attached, Ordering::SeqCst);
+
+            // Load persisted overlay preferences and window positions
+            let saved_overlay_pos = load_saved_overlay_positions(app_handle);
+            let saved_overlay_cfg = load_saved_overlay_config(app_handle);
+            {
+                let ov_state = app.state::<OverlayManagerState>();
+                if let Ok(mut pos_guard) = ov_state.positions.lock() {
+                    *pos_guard = saved_overlay_pos;
+                }
+                if let Ok(mut cfg_guard) = ov_state.config.lock() {
+                    *cfg_guard = saved_overlay_cfg;
+                }
+                if saved_overlay_cfg.any_enabled() {
+                    if let Ok(mut last_guard) = ov_state.last_active.lock() {
+                        *last_guard = saved_overlay_cfg;
+                    }
+                }
+            }
+
+            if saved_overlay_cfg.any_enabled() {
+                let _ = sync_overlay_windows(app_handle, saved_overlay_cfg);
+            }
 
             // Keep Legacy Scroll Helper OFF by default since native desktop wheel scrolling works directly
             let scroll_helper_enabled = false;
@@ -1490,6 +1874,17 @@ pub fn run() {
             .checked(wallpaper_attached)
             .build(app)?;
 
+            let floating_widgets_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_floating_widgets",
+                "Toggle Floating Widgets",
+            )
+            .checked(saved_overlay_cfg.any_enabled())
+            .build(app)?;
+
+            if let Ok(mut tray_guard) = app.state::<OverlayManagerState>().tray_item.lock() {
+                *tray_guard = Some(floating_widgets_item.clone());
+            }
+
             let interactive_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
                 "toggle_interactive",
                 "Interactive Desktop Input (Alt = Desktop)",
@@ -1516,6 +1911,7 @@ pub fn run() {
 
             let tray_menu = MenuBuilder::new(app)
                 .item(&toggle_wallpaper_item)
+                .item(&floating_widgets_item)
                 .item(&interactive_item)
                 .item(&scroll_helper_item)
                 .item(&autostart_item)
@@ -1533,6 +1929,7 @@ pub fn run() {
                 })?;
 
             let wallpaper_item_handle = toggle_wallpaper_item.clone();
+            let floating_item_handle = floating_widgets_item.clone();
             let interactive_item_handle = interactive_item.clone();
             let helper_item_handle = scroll_helper_item.clone();
             let autostart_item_handle = autostart_item.clone();
@@ -1553,6 +1950,36 @@ pub fn run() {
                             let _ = wallpaper_item_handle.set_checked(next_state);
                         } else {
                             let _ = wallpaper_item_handle.set_checked(currently_attached);
+                        }
+                    }
+                    "toggle_floating_widgets" => {
+                        let ov_state = app.state::<OverlayManagerState>();
+                        let cur_cfg = ov_state.config.lock().map(|g| *g).unwrap_or_default();
+                        let next_cfg = if cur_cfg.any_enabled() {
+                            OverlayWidgetsConfig::default()
+                        } else {
+                            let fallback = ov_state
+                                .last_active
+                                .lock()
+                                .map(|g| *g)
+                                .unwrap_or(OverlayWidgetsConfig {
+                                    top_pill: true,
+                                    companion: true,
+                                    quick_toggles: true,
+                                });
+                            if fallback.any_enabled() {
+                                fallback
+                            } else {
+                                OverlayWidgetsConfig {
+                                    top_pill: true,
+                                    companion: true,
+                                    quick_toggles: true,
+                                }
+                            }
+                        };
+                        if sync_overlay_windows(app, next_cfg).is_ok() {
+                            let _ = floating_item_handle.set_checked(next_cfg.any_enabled());
+                            notify_main_overlay_config(app, next_cfg);
                         }
                     }
                     "toggle_interactive" => {
@@ -1586,12 +2013,14 @@ pub fn run() {
                         }
                     }
                     "reload" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.reload();
-                        }
+                        let _ = reload_grindboard(app.clone());
                     }
                     "quit" => {
                         stop_scroll_helper(app);
+                        close_all_overlay_windows(app);
+                        if let Some(main_win) = app.get_webview_window("main") {
+                            let _ = main_win.close();
+                        }
                         app.exit(0);
                     }
                     _ => {}
@@ -1606,6 +2035,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             stop_scroll_helper(app_handle);
+            close_all_overlay_windows(app_handle);
         }
     });
 }
