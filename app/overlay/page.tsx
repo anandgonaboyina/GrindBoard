@@ -21,6 +21,7 @@ import {
   normalizeOverlayWidgetsConfig,
   readOverlaySnapshot,
   readOverlayWidgetsConfig,
+  resolveCompanionScreenPos,
   tauriInvoke,
   useCompanionOverlayLayout,
   useTopPillLayout,
@@ -405,16 +406,7 @@ export default function OverlayPage() {
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
 
-  const defaultCompX = Math.max(12, workCssW - 180);
-  const defaultCompY = Math.max(80, workCssH - 210);
-  const compX =
-    companionLayout.x !== null
-      ? Math.max(4, Math.min(Math.max(12, workCssW - 120), companionLayout.x))
-      : defaultCompX;
-  const compY =
-    companionLayout.y !== null
-      ? Math.max(4, Math.min(Math.max(80, workCssH - 130), companionLayout.y))
-      : defaultCompY;
+  const { x: compX, y: compY } = resolveCompanionScreenPos(companionLayout, workCssW, workCssH);
 
   return (
     <main

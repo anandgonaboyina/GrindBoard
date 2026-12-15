@@ -62,6 +62,29 @@ export default function Dashboard() {
     };
   }, [isWallpaperOccluded]);
 
+  // Lock root viewport overscroll on dashboard so empty-area wheel scrolling never bounces widgets/dock/clock
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.overscrollBehavior = 'none';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, []);
+
   // Hydration - MUST BE AT THE TOP AND UNCONDITIONAL
   const _hasHydratedDashboard = useDashboardStore((state) => state._hasHydrated);
   const _hasHydratedTask = useTaskStore((state) => state._hasHydrated);
@@ -242,7 +265,7 @@ export default function Dashboard() {
       {(!_hasHydrated || isOverlayVisible) && <LoadingScreen onFinished={() => setIsOverlayVisible(false)} />}
       
       {_hasHydrated && (
-      <main className="relative overflow-hidden w-full flex-1" style={{ zoom: activeDashboardScale }}>
+      <main className="relative overflow-hidden overscroll-none w-full h-dvh max-h-dvh flex-1" style={{ zoom: activeDashboardScale }}>
         <ConnectionStatusToast />
         <VideoBackground />
 

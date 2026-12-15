@@ -305,6 +305,26 @@ export function readCompanionOverlayLayout(): CompanionOverlayLayout {
   }
 }
 
+export function resolveCompanionScreenPos(
+  layout: CompanionOverlayLayout,
+  viewCssW: number,
+  viewCssH: number,
+): { x: number; y: number; isCustom: boolean } {
+  const safeW = Math.max(320, viewCssW);
+  const safeH = Math.max(240, viewCssH);
+  const defX = Math.max(12, safeW - 152);
+  const defY = 24;
+  const maxX = Math.max(12, safeW - 120);
+  const maxY = Math.max(80, safeH - 130);
+  const hasX = typeof layout.x === 'number' && Number.isFinite(layout.x);
+  const hasY = typeof layout.y === 'number' && Number.isFinite(layout.y);
+  return {
+    x: hasX ? Math.round(Math.max(4, Math.min(maxX, layout.x as number))) : defX,
+    y: hasY ? Math.round(Math.max(4, Math.min(maxY, layout.y as number))) : defY,
+    isCustom: hasX || hasY,
+  };
+}
+
 export function saveCompanionOverlayLayout(
   layout: CompanionOverlayLayout,
 ): CompanionOverlayLayout {

@@ -34,6 +34,11 @@
   color-scheme: dark;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   background: transparent;
   color: var(--foreground);

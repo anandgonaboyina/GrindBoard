@@ -9,6 +9,7 @@ import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   broadcastOverlayMessage,
   isTauriDesktop,
+  resolveCompanionScreenPos,
   tauriInvoke,
   useCompanionOverlayLayout,
   useDesktopOverlayVisibility,
@@ -51,6 +52,9 @@ const GrindBotSettingsModal = dynamic(
   () => import('./GrindBotSystemViews').then((m) => m.GrindBotSettingsModal),
   { ssr: false },
 );
+const DynamicOverlayFullModals = dynamic(() => import('./overlay/OverlayFullModals'), {
+  ssr: false,
+});
 
 export interface GrindBotProps {
   isOverlayMode?: boolean;
@@ -128,6 +132,22 @@ export default function GrindBot({
   const isOccluded = useWallpaperOccluded();
   const [companionOverlayLayout, updateCompanionOverlayLayout] = useCompanionOverlayLayout();
   const [overlaySystemOpen, setOverlaySystemOpen] = useState(false);
+  const [desktopTasksOpen, setDesktopTasksOpen] = useState(false);
+  const [desktopTimetableOpen, setDesktopTimetableOpen] = useState(false);
+  const [desktopLeaderboardOpen, setDesktopLeaderboardOpen] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1920, h: 1080 },
+  );
+
+  useEffect(() => {
+    if (isOverlayMode || typeof window === 'undefined') return;
+    const onResize = () => setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [isOverlayMode]);
 
   const effectiveGrindBotOpen = isOverlayMode ? overlaySystemOpen : isGrindBotOpen;
   const setEffectiveGrindBotOpen = useCallback(
@@ -450,7 +470,7 @@ export default function GrindBot({
   }, [
     isOverlayMode,
     isDesktopCompanionVisible,
-    grindBotDesktopPos,
+    companionOverlayLayout,
     dragPreviewPos,
     grindBotDesktopSize,
     grindBotMobileSize,
@@ -460,11 +480,15 @@ export default function GrindBot({
 
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
-  const effectiveLocked = isOverlayMode ? companionOverlayLayout.locked : grindBotLocked;
-  const activeDesktopPx = isOverlayMode
-    ? 104
-    : Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
+  const effectiveLocked = companionOverlayLayout.locked;
+  const activeDesktopPx = Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
   const activeMobilePx = Math.max(48, Math.min(120, Number(grindBotMobileSize) || 76));
+
+  const resolvedDesktopPos = resolveCompanionScreenPos(
+    companionOverlayLayout,
+    viewportSize.w,
+    viewportSize.h,
+  );
 
   const clampDesktopPos = (x: number, y: number) => {
     const padX = Math.max(116, activeDesktopPx + 24);
@@ -542,10 +566,10 @@ export default function GrindBot({
       startScreenY: e.screenY,
       startElemX: isOverlayMode
         ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
-        : (rect ? rect.left : 0),
+        : resolvedDesktopPos.x,
       startElemY: isOverlayMode
         ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
-        : (rect ? rect.top : 0),
+        : resolvedDesktopPos.y,
     };
 
     try {
@@ -599,11 +623,7 @@ export default function GrindBot({
         const dx = isOverlayMode ? e.screenX - sess.startScreenX : e.clientX - sess.startClientX;
         const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
         const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
-        if (isOverlayMode) {
-          updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y });
-        } else {
-          setGrindBotDesktopPos(finalPos);
-        }
+        updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y });
       }
       setDragPreviewPos(null);
     }
@@ -640,7 +660,7 @@ export default function GrindBot({
   const hrsText = effectiveTodayMins >= 60 ? `${Math.floor(effectiveTodayMins / 60)}h ${effectiveTodayMins % 60}m` : `${effectiveTodayMins}m`;
 
   const effectiveDesktopPos = !isMobile && !isOverlayMode
-    ? dragPreviewPos || (grindBotDesktopPos ? clampDesktopPos(grindBotDesktopPos.x, grindBotDesktopPos.y) : null)
+    ? dragPreviewPos || resolvedDesktopPos
     : null;
 
   const transformParts: string[] = [];
@@ -652,9 +672,7 @@ export default function GrindBot({
     ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
   };
 
-  const hasCustomPos = isOverlayMode
-    ? companionOverlayLayout.x !== null && companionOverlayLayout.y !== null
-    : Boolean(grindBotDesktopPos);
+  const hasCustomPos = resolvedDesktopPos.isCustom;
 
   return (
     <>
@@ -676,33 +694,9 @@ export default function GrindBot({
               ? ''
               : isMobile
                 ? `left-1.5 top-[min(6vh,calc(100dvh-185px))] ${isCalendarOpen ? '-translate-x-[135%] opacity-0' : 'translate-x-0 opacity-100'}`
-                : effectiveDesktopPos
-                  ? ''
-                  : 'top-6 right-4'
+                : ''
           }`}
         >
-          {/* Floating Live Speech / Ticker Pill */}
-          {!isOverlayMode && (pointDelta || tickerItem) && effectiveLocked && (
-            <button
-              type="button"
-              onClick={() => setEffectiveGrindBotOpen(true)}
-              style={{
-                borderColor: `${companionMeta.accentHex}77`,
-                boxShadow: `0 0 16px ${companionMeta.glowRgba}`,
-              }}
-              className="hidden sm:flex items-center gap-1.5 max-w-[230px] px-2.5 py-1 rounded-full bg-[#040d1e]/90 border text-[10px] font-bold text-sky-100 backdrop-blur-md hover:brightness-110 transition-all cursor-pointer animate-in fade-in duration-300"
-            >
-              <span className="shrink-0 text-[10px] leading-none">{companionMeta.badgeIcon}</span>
-              <span className="truncate">
-                {pointDelta
-                  ? todayMins === 0
-                    ? `${companionMeta.tickerPrefix} 0m focused — start timer!`
-                    : `${hrsText} focused today!`
-                  : `${companionMeta.tickerPrefix}: ${tickerItem?.title}`}
-              </span>
-            </button>
-          )}
-
           {/* Companion Clickable Body (Click: System | Right-click: Menu | Unlocked: Direct Drag) */}
           <button
             type="button"
@@ -748,7 +742,7 @@ export default function GrindBot({
             )}
           </button>
 
-          {/* Nice Subtext Directly Down To Companion Body: Live Today's GrindBoard Rank (opens Leaderboard on click) */}
+          {/* Nice Subtext Directly Down To Companion Body: Live Today's GrindBoard Rank (opens Leaderboard modal directly) */}
           <button
             type="button"
             onClick={(e) => {
@@ -756,11 +750,7 @@ export default function GrindBot({
               if (isOverlayMode) {
                 onOpenLeaderboard?.();
               } else {
-                useDashboardStore.setState({
-                  isSettingsOpen: true,
-                  settingsActiveTab: 'connect',
-                  connectInitialTab: 'leaderboard',
-                });
+                setDesktopLeaderboardOpen(true);
               }
             }}
             className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 hover:bg-sky-950/90 border border-sky-400/35 text-[9.5px] sm:text-[10px] font-extrabold text-sky-200 shadow-md backdrop-blur-md cursor-pointer transition-colors"
@@ -803,47 +793,51 @@ export default function GrindBot({
             setActiveTab('today');
             setEffectiveGrindBotOpen(true);
           }}
-          onOpenNotes={isOverlayMode ? onOpenNotes : undefined}
-          onOpenTasks={isOverlayMode ? onOpenTasks : undefined}
-          onOpenTimetable={isOverlayMode ? onOpenTimetable : undefined}
-          onOpenSettings={isOverlayMode ? onOpenSettings : undefined}
+          onOpenNotes={
+            isOverlayMode
+              ? onOpenNotes
+              : () => useDashboardStore.setState({ isNotesOpen: true })
+          }
+          onOpenTasks={
+            isOverlayMode ? onOpenTasks : () => setDesktopTasksOpen(true)
+          }
+          onOpenTimetable={
+            isOverlayMode ? onOpenTimetable : () => setDesktopTimetableOpen(true)
+          }
+          onOpenSettings={
+            isOverlayMode
+              ? onOpenSettings
+              : () =>
+                  useDashboardStore.setState({
+                    isSettingsOpen: true,
+                    settingsActiveTab: 'preferences',
+                    connectInitialTab: undefined,
+                  })
+          }
           onOpenSkins={() => setIsHeroPickerOpen(true)}
           onOpenRanks={() => {
             if (isOverlayMode) {
               onOpenLeaderboard?.();
             } else {
-              useDashboardStore.setState({
-                isSettingsOpen: true,
-                settingsActiveTab: 'connect',
-                connectInitialTab: 'leaderboard',
-              });
+              setDesktopLeaderboardOpen(true);
             }
           }}
           onOpenStats={() => {
             if (isOverlayMode) {
               onOpenStats?.();
             } else {
-              useDashboardStore.setState({ isStatsOpen: true });
+              useDashboardStore.setState({ isStatsOpen: true, viewingFriend: null });
             }
           }}
           onToggleFocusMode={() => toggleHide()}
           onToggleDesktopLock={() => {
             if (!isMobile) {
-              if (isOverlayMode) {
-                updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: !effectiveLocked });
-              } else {
-                setGrindBotLocked(!effectiveLocked);
-              }
+              updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: !effectiveLocked });
             }
           }}
           onResetDesktopPos={() => {
             if (!isMobile) {
-              if (isOverlayMode) {
-                updateCompanionOverlayLayout({ x: null, y: null, locked: true });
-              } else {
-                setGrindBotDesktopPos(null);
-                setGrindBotLocked(true);
-              }
+              updateCompanionOverlayLayout({ x: null, y: null, locked: false });
             }
           }}
         />
@@ -1163,6 +1157,18 @@ export default function GrindBot({
       )}
       {isSystemSettingsOpen && (
         <GrindBotSettingsModal isOpen={isSystemSettingsOpen} onClose={() => setIsSystemSettingsOpen(false)} />
+      )}
+      {/* Unified Companion Tasks / Timetable / Leaderboard Modals when invoked from Desktop Companion */}
+      {!isOverlayMode && (desktopTasksOpen || desktopTimetableOpen || desktopLeaderboardOpen) && (
+        <DynamicOverlayFullModals
+          isTasksOpen={desktopTasksOpen}
+          onCloseTasks={() => setDesktopTasksOpen(false)}
+          isTimetableOpen={desktopTimetableOpen}
+          onCloseTimetable={() => setDesktopTimetableOpen(false)}
+          isLeaderboardOpen={desktopLeaderboardOpen}
+          onCloseLeaderboard={() => setDesktopLeaderboardOpen(false)}
+          suppressGlobalModals={true}
+        />
       )}
     </>
   );

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef } from 'react';
-import { Play, Sparkles, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
+import { Play, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -63,7 +63,7 @@ export default function GrindBotRadialMenu({
   onToggleDesktopLock,
   onResetDesktopPos,
 }: GrindBotRadialMenuProps) {
-  const items: RadialMenuItem[] = isOverlayMode
+  const items: RadialMenuItem[] = !isMobile
     ? [
         ...(onOpenNotes
           ? [
@@ -145,13 +145,6 @@ export default function GrindBotRadialMenu({
       onSelect: onStartFocus,
     },
     {
-      id: 'system',
-      label: 'Quests',
-      icon: <Sparkles className="w-4 h-4" />,
-      accent: accentHex,
-      onSelect: onOpenSystem,
-    },
-    {
       id: 'skins',
       label: 'Switch Hero',
       icon: <Palette className="w-4 h-4" />,
@@ -172,45 +165,13 @@ export default function GrindBotRadialMenu({
       accent: '#60a5fa',
       onSelect: onOpenStats,
     },
-    ...(isMobile
-      ? [
-          {
-            id: 'zen',
-            label: isHiddenMode ? 'Show UI' : 'Focus Mode',
-            icon: isHiddenMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />,
-            accent: '#a78bfa',
-            onSelect: onToggleFocusMode,
-          },
-        ]
-      : [
-          {
-            id: 'lock',
-            label: isDesktopLocked ? 'Move Pos' : 'Lock Pos',
-            icon: isDesktopLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />,
-            active: !isDesktopLocked,
-            accent: isDesktopLocked ? '#38bdf8' : '#f59e0b',
-            onSelect: onToggleDesktopLock,
-          },
-          ...(hasCustomDesktopPos
-            ? [
-                {
-                  id: 'reset-pos',
-                  label: 'Reset Pos',
-                  icon: <RotateCcw className="w-4 h-4" />,
-                  accent: '#fb7185',
-                  onSelect: onResetDesktopPos,
-                },
-              ]
-            : [
-                {
-                  id: 'zen',
-                  label: isHiddenMode ? 'Show UI' : 'Focus Mode',
-                  icon: isHiddenMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />,
-                  accent: '#a78bfa',
-                  onSelect: onToggleFocusMode,
-                },
-              ]),
-        ]),
+    {
+      id: 'zen',
+      label: isHiddenMode ? 'Show UI' : 'Focus Mode',
+      icon: isHiddenMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />,
+      accent: '#a78bfa',
+      onSelect: onToggleFocusMode,
+    },
   ];
 
   const backdropPointerDownRef = useRef(false);

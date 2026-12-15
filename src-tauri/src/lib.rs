@@ -1408,6 +1408,43 @@ mod win_wallpaper {
         });
     }
 
+    fn is_desktop_context_or_shell_popup(fg: HWND) -> bool {
+        if fg.is_invalid() {
+            return false;
+        }
+        let cls = get_window_class(fg);
+        if matches!(
+            cls.as_str(),
+            "#32768" | "Xaml_WindowedPopupClass" | "PopupHost" | "tooltips_class32"
+        ) {
+            return true;
+        }
+        if !matches!(cls.as_str(), "CabinetWClass" | "ExploreWClass") {
+            let mut prog_raw = PROGMAN_HWND_RAW.load(Ordering::Relaxed);
+            if prog_raw == 0 {
+                if let Ok(p) = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) } {
+                    if !p.is_invalid() {
+                        prog_raw = p.0 as isize;
+                        PROGMAN_HWND_RAW.store(prog_raw, Ordering::SeqCst);
+                    }
+                }
+            }
+            if prog_raw != 0 {
+                let prog_hwnd = HWND(prog_raw as *mut std::ffi::c_void);
+                let mut prog_pid: u32 = 0;
+                let mut fg_pid: u32 = 0;
+                unsafe {
+                    let _ = GetWindowThreadProcessId(prog_hwnd, Some(&mut prog_pid));
+                    let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+                }
+                if prog_pid != 0 && fg_pid == prog_pid {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn compute_plain_desktop(fg: HWND, main_hwnd: HWND, last_plain: Option<bool>) -> bool {
         if is_overlay_or_child(fg) {
             false
@@ -1417,8 +1454,10 @@ mod win_wallpaper {
             true
         } else if is_desktop_shell_window(fg) {
             true
+        } else if is_desktop_context_or_shell_popup(fg) {
+            last_plain.unwrap_or(true)
         } else if is_taskbar_window(fg) || fg.is_invalid() {
-            if !has_any_visible_app_window() {
+            if last_plain == Some(true) || !has_any_visible_app_window() {
                 true
             } else {
                 last_plain.unwrap_or(false)
