@@ -87,6 +87,24 @@ export default function StatsModal() {
     toggleStats();
   };
 
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  useEffect(() => {
+    if (!isStatsOpen || showFriendTimetable) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (modalCardRef.current?.contains(target)) return;
+      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
+        return;
+      }
+      handleCloseRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside, true);
+  }, [isStatsOpen, showFriendTimetable]);
+
   const scrollToSection = (sectionId: string) => {
     setIsMobileDrawerOpen(false);
     requestAnimationFrame(() => {
@@ -475,11 +493,11 @@ export default function StatsModal() {
       role="dialog"
       aria-modal="true"
       aria-label={viewingFriend ? `${viewingFriend.username}'s Daily Rival` : 'Your Daily Rival'}
-      className="fixed inset-0 z-[9999] pointer-events-auto flex items-center justify-center p-2 sm:p-4 bg-black/25 backdrop-blur-[2px] animate-in fade-in duration-200"
-      onClick={handleClose}
+      className="fixed inset-0 z-[9999] pointer-events-none bg-transparent flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
     >
       <div
         ref={modalCardRef}
+        data-overlay-interactive="true"
         className={`pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col border transition-colors ${
           isLight
             ? 'bg-slate-50 border-slate-200 text-slate-900'

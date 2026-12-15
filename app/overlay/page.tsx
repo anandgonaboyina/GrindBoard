@@ -251,31 +251,12 @@ export default function OverlayPage() {
       void tauriInvoke('update_overlay_layout', { x, y, width, height, rects });
     };
 
-    if (isAnyFullModalOpen) {
-      const modalCssW = Math.min(1040, Math.round(workCssW * 0.92));
-      const modalCssH = Math.min(860, Math.round(workCssH * 0.88));
-      const modalCssX = Math.max(0, Math.round((workCssW - modalCssW) / 2));
-      const modalCssY = Math.max(0, Math.round((workCssH - modalCssH) / 2));
-      const modalPhysX = workAreaPhys.x + Math.round(modalCssX * dpr);
-      const modalPhysY = workAreaPhys.y + Math.round(modalCssY * dpr);
-      const modalPhysW = Math.max(320, Math.round(modalCssW * dpr));
-      const modalPhysH = Math.max(240, Math.round(modalCssH * dpr));
-      setWindowOriginCss((prev) =>
-        prev.x === modalCssX && prev.y === modalCssY ? prev : { x: modalCssX, y: modalCssY },
-      );
-      emitLayoutIfChanged(modalPhysX, modalPhysY, modalPhysW, modalPhysH, [
-        {
-          x: modalPhysX,
-          y: modalPhysY,
-          width: modalPhysW,
-          height: modalPhysH,
-        },
-      ]);
-      return;
-    }
-
     const useFullSpan =
-      isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly || isNotesInteractingRef.current;
+      isAnyFullModalOpen ||
+      isAnyDragging ||
+      isCompanionRadialMenuOpen ||
+      isFloatingNotesOnly ||
+      isNotesInteractingRef.current;
     const originOffsetX = useFullSpan ? 0 : windowOriginCss.x;
     const originOffsetY = useFullSpan ? 0 : windowOriginCss.y;
 
@@ -401,11 +382,10 @@ export default function OverlayPage() {
     syncLayoutToTauri,
   ]);
 
-  // Observe widget & popover resizes (only when interactive elements mount/unmount or change size)
+  // Observe widget & popover resizes (and element mount/unmount transitions, ignoring 1s text ticks)
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     let frame = 0;
-    let lastCount = -1;
     const scheduleSync = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => syncLayoutToTauri());
@@ -415,20 +395,21 @@ export default function OverlayPage() {
       const els = document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]');
       resizeObs.disconnect();
       els.forEach((el) => resizeObs.observe(el));
-      return els.length;
     };
-    lastCount = observeAll();
+    observeAll();
+    const hasElementNodes = (list: NodeList) => {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].nodeType === 1) return true;
+      }
+      return false;
+    };
     const mutObs = new MutationObserver((mutations) => {
-      // Skip pure text/attribute mutations inside existing nodes (e.g., 1s timer ticks)
       const hasAddedOrRemovedElements = mutations.some(
-        (m) => m.addedNodes.length > 0 || m.removedNodes.length > 0,
+        (m) => hasElementNodes(m.addedNodes) || hasElementNodes(m.removedNodes),
       );
       if (!hasAddedOrRemovedElements) return;
-      const nextCount = observeAll();
-      if (nextCount !== lastCount) {
-        lastCount = nextCount;
-        scheduleSync();
-      }
+      observeAll();
+      scheduleSync();
     });
     mutObs.observe(document.body, { childList: true, subtree: true });
     const onNotesDragState = (e: Event) => {
@@ -436,21 +417,37 @@ export default function OverlayPage() {
       isNotesInteractingRef.current = active;
       scheduleSync();
     };
+    const onOutsideClick = () => {
+      // Close all Companion menus/modals except floating Notes when clicking outside onto background/other apps
+      setIsTasksModalOpen(false);
+      setIsTimetableModalOpen(false);
+      setIsLeaderboardModalOpen(false);
+      useDashboardStore.setState((s) =>
+        s.isGrindBotOpen || s.isStatsOpen || s.isSettingsOpen
+          ? { isGrindBotOpen: false, isStatsOpen: false, isSettingsOpen: false, viewingFriend: null }
+          : s,
+      );
+    };
     window.addEventListener('grindboard-overlay-rects-dirty', scheduleSync);
     window.addEventListener('grindboard-notes-drag-state', onNotesDragState);
+    window.addEventListener('grindboard-overlay-outside-click', onOutsideClick);
     return () => {
       cancelAnimationFrame(frame);
       resizeObs.disconnect();
       mutObs.disconnect();
       window.removeEventListener('grindboard-overlay-rects-dirty', scheduleSync);
       window.removeEventListener('grindboard-notes-drag-state', onNotesDragState);
+      window.removeEventListener('grindboard-overlay-outside-click', onOutsideClick);
     };
   }, [config, syncLayoutToTauri]);
 
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-  const activeOrigin = isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly ? { x: 0, y: 0 } : windowOriginCss;
+  const activeOrigin =
+    isAnyFullModalOpen || isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly
+      ? { x: 0, y: 0 }
+      : windowOriginCss;
 
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;

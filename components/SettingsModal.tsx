@@ -482,8 +482,28 @@ export default function SettingsModal() {
     </>
   );
 
+  const toggleSettingsRef = useRef(toggleSettings);
+  toggleSettingsRef.current = toggleSettings;
+
+  useEffect(() => {
+    if (!isSettingsOpen || confirmModal.isOpen || infoModalKey || isWallpaperTutorialOpen || isUserManualOpen) {
+      return;
+    }
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (modalCardRef.current?.contains(target)) return;
+      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
+        return;
+      }
+      toggleSettingsRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside, true);
+  }, [isSettingsOpen, confirmModal.isOpen, infoModalKey, isWallpaperTutorialOpen, isUserManualOpen]);
+
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 pointer-events-none animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 pointer-events-none bg-transparent animate-in fade-in duration-200">
       <style
         dangerouslySetInnerHTML={{
           __html: `
@@ -508,6 +528,7 @@ export default function SettingsModal() {
       {/* Main Fixed-Size Settings Modal Card */}
       <div
         ref={modalCardRef}
+        data-overlay-interactive="true"
         className="pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] flex flex-col md:flex-row rounded-2xl md:rounded-3xl bg-[#0f172a] border border-slate-700/90 shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden text-white animate-in zoom-in-95 fade-in duration-200"
       >
         {/* Desktop Left Sidebar */}
@@ -692,7 +713,7 @@ export default function SettingsModal() {
 
       {/* Section Info Modal */}
       {infoModalKey && SETTINGS_INFO[infoModalKey] && (
-        <div className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]">
+        <div data-portal-modal="true" className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]">
           <div className="bg-[#0f172a] border border-slate-700 rounded-2xl w-full max-w-md flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex justify-between items-center p-4 border-b border-slate-800 bg-[#090e17]">
               <h3 className="font-bold text-sm text-white flex items-center gap-2">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check, Plus, Play, Clock, Flame, Trash2, Edit3, Pause, PlayCircle,
@@ -599,15 +599,15 @@ export function AddQuestModal({
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10060] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[10060] pointer-events-none bg-transparent flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label="Add new quest"
     >
-      <div className="relative w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden">
+      <div
+        data-overlay-interactive="true"
+        className="pointer-events-auto relative w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden"
+      >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center">
@@ -689,15 +689,15 @@ function CompletedQuestsModal({
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10060] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[10060] pointer-events-none bg-transparent flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label="Completed quests today"
     >
-      <div className="relative w-full max-w-lg max-h-[85dvh] flex flex-col rounded-3xl border border-emerald-500/30 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden">
+      <div
+        data-overlay-interactive="true"
+        className="pointer-events-auto relative w-full max-w-lg max-h-[85dvh] flex flex-col rounded-3xl border border-emerald-500/30 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden"
+      >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2">
             <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -1724,6 +1724,7 @@ export function CompanionPickerModal({
   const { grindBotSkin, setGrindBotSkin } = useDashboardStore();
   const [mounted, setMounted] = useState(false);
   const [seriesFilter, setSeriesFilter] = useState<string>('All');
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -1737,8 +1738,19 @@ export function CompanionPickerModal({
         onClose();
       }
     };
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || cardRef.current?.contains(target)) return;
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('grindboard-overlay-outside-click', onClose);
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('grindboard-overlay-outside-click', onClose);
+      document.removeEventListener('pointerdown', onPointerDownOutside, true);
+    };
   }, [isOpen, onClose]);
 
   const seriesOptions = useMemo(() => {
@@ -1755,21 +1767,19 @@ export function CompanionPickerModal({
 
   if (!mounted || !isOpen) return null;
 
-  const isOverlayRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
   return createPortal(
     <div
       data-portal-modal="true"
-      className={`fixed inset-0 z-[10060] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150 ${
-        isOverlayRoute ? 'bg-transparent' : 'bg-slate-950/80 backdrop-blur-md'
-      }`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[10060] pointer-events-none bg-transparent flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label="Choose Companion Hero"
     >
-      <div className="relative w-full max-w-4xl h-[90dvh] sm:h-[85dvh] max-h-[760px] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4">
+      <div
+        ref={cardRef}
+        data-overlay-interactive="true"
+        className="pointer-events-auto relative w-full max-w-4xl h-[90dvh] sm:h-[85dvh] max-h-[760px] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4"
+      >
         <div className="flex items-start justify-between gap-3 shrink-0 pb-3.5 border-b border-slate-800">
           <div className="flex items-center gap-3 min-w-0">
             <GrindBotAvatar skin={activeHero.id} mood="focused" size={48} showEmote={false} />
@@ -1950,23 +1960,38 @@ export function GrindBotSettingsModal({
     setGrindBotDailyFocusGoalMins(clamped);
   };
 
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || cardRef.current?.contains(target)) return;
+      onClose();
+    };
+    window.addEventListener('grindboard-overlay-outside-click', onClose);
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => {
+      window.removeEventListener('grindboard-overlay-outside-click', onClose);
+      document.removeEventListener('pointerdown', onPointerDownOutside, true);
+    };
+  }, [isOpen, onClose]);
+
   if (!mounted || !isOpen) return null;
 
-  const isOverlayRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
   return createPortal(
     <div
       data-portal-modal="true"
-      className={`fixed inset-0 z-[10060] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150 ${
-        isOverlayRoute ? 'bg-transparent' : 'bg-slate-950/80 backdrop-blur-md'
-      }`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-[10060] pointer-events-none bg-transparent flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label="GrindBot Settings"
     >
-      <div className="relative w-full max-w-xl max-h-[90dvh] sm:max-h-[85dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4">
+      <div
+        ref={cardRef}
+        data-overlay-interactive="true"
+        className="pointer-events-auto relative w-full max-w-xl max-h-[90dvh] sm:max-h-[85dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4"
+      >
         <div className="flex items-center justify-between gap-3 shrink-0 pb-3.5 border-b border-slate-800">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">

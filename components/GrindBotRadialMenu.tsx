@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React from 'react';
 import { Play, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
 
 export interface RadialMenuItem {
@@ -174,36 +174,16 @@ export default function GrindBotRadialMenu({
     },
   ];
 
-  const backdropPointerDownRef = useRef(false);
   const radius = isMobile ? 66 : items.length >= 7 ? 84 : 76;
   const wheelDia = radius * 2 + 64;
 
   return (
-    <div
-      className={`fixed inset-0 z-[9980] ${
-        isOverlayMode ? 'bg-transparent pointer-events-none' : 'bg-black/30 backdrop-blur-[2px] pointer-events-auto animate-in fade-in duration-150 touch-none'
-      }`}
-      onPointerDown={(e) => {
-        backdropPointerDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (isOverlayMode) return;
-        if (!backdropPointerDownRef.current) return;
-        backdropPointerDownRef.current = false;
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        if (isOverlayMode) return;
-        if (backdropPointerDownRef.current) {
-          backdropPointerDownRef.current = false;
-          onClose();
-        }
-      }}
-    >
+    <div className="fixed inset-0 z-[9980] bg-transparent pointer-events-none">
       <div
+        data-radial-menu="true"
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
+        onContextMenu={(e) => e.preventDefault()}
         style={{
           left: centerX,
           top: centerY,

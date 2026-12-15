@@ -669,6 +669,8 @@ mod win_wallpaper {
     static IDLE_OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
+    static OVERLAY_LBUTTON_DRAG: AtomicBool = AtomicBool::new(false);
+    static LAST_OUTSIDE_CLICK_MS: AtomicI64 = AtomicI64::new(0);
     static LAST_OVERLAY_BOUNDS: OnceLock<Mutex<Option<(i32, i32, i32, i32, bool)>>> =
         OnceLock::new();
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -771,27 +773,23 @@ mod win_wallpaper {
         })
     }
 
-    pub fn try_sync_overlay_hit_test_at_cursor() {
+    pub fn try_sync_overlay_hit_test_at_cursor(is_left_down: bool) -> Option<bool> {
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         if ov_raw == 0 {
-            return;
-        }
-        // Keep the overlay hit-testable throughout an active left-button drag/resize that began on it
-        let left_button_held = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
-        if left_button_held && !OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
-            return;
+            return None;
         }
         let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
         if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
             OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
-            return;
+            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+            return None;
         }
         let mut pt = POINT::default();
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
-            return;
+            return None;
         }
         let Ok(guard) = overlay_rects_store().try_lock() else {
-            return;
+            return None;
         };
         let inside = guard.iter().any(|r| {
             r.width > 0
@@ -802,6 +800,11 @@ mod win_wallpaper {
                 && pt.y < r.y + r.height
         });
         drop(guard);
+        if is_left_down {
+            OVERLAY_LBUTTON_DRAG.store(inside, Ordering::SeqCst);
+        } else if !inside {
+            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+        }
         let want_transparent = !inside;
         if OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent {
             unsafe {
@@ -814,6 +817,24 @@ mod win_wallpaper {
                 let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
             }
         }
+        Some(inside)
+    }
+
+    pub fn dispatch_overlay_outside_click(app: &AppHandle) {
+        let now = now_ms();
+        let prev = LAST_OUTSIDE_CLICK_MS.load(Ordering::Relaxed);
+        if now - prev < 60 {
+            return;
+        }
+        LAST_OUTSIDE_CLICK_MS.store(now, Ordering::Relaxed);
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(ov_win) = app_clone.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                let _ = ov_win.eval(
+                    "try{window.dispatchEvent(new CustomEvent('grindboard-overlay-outside-click'));}catch(e){}",
+                );
+            }
+        });
     }
 
     pub fn sync_overlay_hit_test_at_cursor() {
@@ -821,13 +842,17 @@ mod win_wallpaper {
         if ov_raw == 0 {
             return;
         }
+        // Only hold click-through disabled while an active left-button drag that began inside overlay is still down
         let left_button_held = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
-        if left_button_held && !OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+        if !left_button_held {
+            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+        } else if OVERLAY_LBUTTON_DRAG.load(Ordering::Relaxed) {
             return;
         }
         let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
         if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
             OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
+            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
             return;
         }
         let mut pt = POINT::default();
@@ -859,6 +884,7 @@ mod win_wallpaper {
     pub fn clear_overlay_tracking() {
         OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
         OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
+        OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
         if let Ok(mut guard) = overlay_rects_store().lock() {
             guard.clear();
         }
@@ -1309,6 +1335,12 @@ mod win_wallpaper {
         // Guarantee button-up always releases desktop drag/press state regardless of active window
         if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
             if msg == WM_LBUTTONUP {
+                OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                if OVERLAY_VISIBLE.load(Ordering::Relaxed)
+                    && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
+                {
+                    let _ = try_sync_overlay_hit_test_at_cursor(false);
+                }
                 let was_pressed = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
                 LBUTTON_DOWN.store(false, Ordering::SeqCst);
                 if !MBUTTON_DOWN.load(Ordering::Relaxed) {
@@ -1370,12 +1402,18 @@ mod win_wallpaper {
             }
         }
 
-        // On discrete button presses, update overlay hit-test non-blockingly so first click lands cleanly
+        // On discrete button presses, force exact overlay hit-test immediately and notify outside clicks
         if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
             && OVERLAY_VISIBLE.load(Ordering::Relaxed)
             && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
         {
-            try_sync_overlay_hit_test_at_cursor();
+            if let Some(inside) = try_sync_overlay_hit_test_at_cursor(msg == WM_LBUTTONDOWN) {
+                if !inside {
+                    if let Some(app) = HOOK_APP_HANDLE.get() {
+                        dispatch_overlay_outside_click(app);
+                    }
+                }
+            }
         }
 
         // Lock-free fast-path: zero Mutex locks, IPC, or SetWindowLongPtrW inside WH_MOUSE_LL
@@ -2453,6 +2491,7 @@ mod win_wallpaper {
                 } else {
                     // Always re-arm WS_EX_TRANSPARENT when hiding so invisible overlay never swallows clicks
                     OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
+                    OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
                     let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                     let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_TRANSPARENT.0 as isize));
                     let _ = ShowWindow(hwnd, SW_HIDE);

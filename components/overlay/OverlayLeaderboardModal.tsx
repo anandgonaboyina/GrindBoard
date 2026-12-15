@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Trophy, X } from 'lucide-react';
 
@@ -35,17 +35,32 @@ export default function OverlayLeaderboardModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, selectedImageOverlay, onClose]);
 
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen || selectedImageOverlay) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (cardRef.current?.contains(target)) return;
+      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
+        return;
+      }
+      onClose();
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside, true);
+  }, [isOpen, selectedImageOverlay, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div
-      data-overlay-interactive="true"
-      onClick={onClose}
-      className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
-    >
+    <div className="fixed inset-0 z-[9990] pointer-events-none bg-transparent flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
       <div
+        ref={cardRef}
+        data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/45 bg-[#040b1a]/95 backdrop-blur-2xl text-white shadow-[0_0_60px_rgba(245,158,11,0.22)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="pointer-events-auto relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/45 bg-[#040b1a]/95 backdrop-blur-2xl text-white shadow-[0_0_60px_rgba(245,158,11,0.22)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#051026]/80 shrink-0">
           <div className="flex items-center gap-2.5">

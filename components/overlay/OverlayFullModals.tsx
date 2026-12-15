@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { X, CalendarDays } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
@@ -67,14 +67,30 @@ export default function OverlayFullModals({
     onCloseTimetable,
   ]);
 
-  const hasFullBackdropModal =
-    Boolean(isStatsOpen || isSettingsOpen || isTasksOpen || isTimetableOpen || isLeaderboardOpen);
+  const tasksCardRef = useRef<HTMLDivElement>(null);
+  const timetableCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isTasksOpen && !isTimetableOpen) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
+        return;
+      }
+      if (isTasksOpen && tasksCardRef.current && !tasksCardRef.current.contains(target)) {
+        onCloseTasks();
+      }
+      if (isTimetableOpen && timetableCardRef.current && !timetableCardRef.current.contains(target)) {
+        onCloseTimetable();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside, true);
+  }, [isTasksOpen, isTimetableOpen, onCloseTasks, onCloseTimetable]);
 
   return (
-    <div
-      data-overlay-interactive={hasFullBackdropModal ? 'true' : undefined}
-      className={`fixed inset-0 z-[9990] ${hasFullBackdropModal ? 'pointer-events-auto' : 'pointer-events-none'}`}
-    >
+    <div className="fixed inset-0 z-[9990] pointer-events-none">
       {!suppressGlobalModals && isNotesOpen && <DynamicNotesManager />}
 
       {!suppressGlobalModals && isStatsOpen && <DynamicStatsModal />}
@@ -84,14 +100,12 @@ export default function OverlayFullModals({
       <DynamicOverlayLeaderboardModal isOpen={isLeaderboardOpen} onClose={onCloseLeaderboard} />
 
       {isTasksOpen && (
-        <div
-          data-overlay-interactive="true"
-          onClick={onCloseTasks}
-          className="fixed inset-0 z-[9990] pointer-events-auto flex items-center justify-center p-1 sm:p-2 animate-in fade-in duration-200"
-        >
+        <div className="fixed inset-0 z-[9990] pointer-events-none bg-transparent flex items-center justify-center p-1 sm:p-2 animate-in fade-in duration-200">
           <div
+            ref={tasksCardRef}
+            data-overlay-interactive="true"
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full h-full flex flex-col animate-in zoom-in-95 duration-200"
+            className="pointer-events-auto relative w-full h-full max-w-[1040px] max-h-[88dvh] flex flex-col animate-in zoom-in-95 duration-200"
           >
             <DynamicTaskManager isOverlayModal={true} onClose={onCloseTasks} />
           </div>
@@ -99,14 +113,12 @@ export default function OverlayFullModals({
       )}
 
       {isTimetableOpen && (
-        <div
-          data-overlay-interactive="true"
-          onClick={onCloseTimetable}
-          className="fixed inset-0 z-[9990] pointer-events-auto flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
-        >
+        <div className="fixed inset-0 z-[9990] pointer-events-none bg-transparent flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
           <div
+            ref={timetableCardRef}
+            data-overlay-interactive="true"
             onClick={(e) => e.stopPropagation()}
-            className="relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 p-3 sm:p-4 shadow-[0_0_60px_rgba(14,165,233,0.22)] animate-in zoom-in-95 duration-200 overflow-auto"
+            className="pointer-events-auto relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 p-3 sm:p-4 shadow-[0_0_60px_rgba(14,165,233,0.22)] animate-in zoom-in-95 duration-200 overflow-auto"
           >
             <div className="flex items-center justify-between px-1 shrink-0">
               <div className="flex items-center gap-2 text-sky-300 text-xs font-black uppercase tracking-widest">
