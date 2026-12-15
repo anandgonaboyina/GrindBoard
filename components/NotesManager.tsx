@@ -29,7 +29,7 @@ import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
-import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import { isTauriDesktop } from '@/lib/desktopOverlay';
 import {
   clampNotesRect,
   readSavedNotesRect,
@@ -667,16 +667,18 @@ function NotepadModal({
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
   const [showLatexPanel, setShowLatexPanel] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [windowRect, setWindowRect] = useState<NotesWindowRect>(() =>
-    readSavedNotesRect(
-      isStandaloneWindow && typeof window !== 'undefined'
+  const [windowRect, setWindowRect] = useState<NotesWindowRect>(() => {
+    const isOverlay =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
+    return readSavedNotesRect(
+      (isStandaloneWindow || isOverlay) && typeof window !== 'undefined'
         ? window.screen?.availWidth || window.innerWidth
         : undefined,
-      isStandaloneWindow && typeof window !== 'undefined'
+      (isStandaloneWindow || isOverlay) && typeof window !== 'undefined'
         ? window.screen?.availHeight || window.innerHeight
         : undefined,
-    ),
-  );
+    );
+  });
   const windowRectRef = useRef<NotesWindowRect>(windowRect);
   windowRectRef.current = windowRect;
   const interactionRef = useRef<{
@@ -686,30 +688,54 @@ function NotepadModal({
     startClientX: number;
     startClientY: number;
     startRect: NotesWindowRect;
+    capturedEl: HTMLElement | null;
+    pointerId: number;
   } | null>(null);
 
   const getBoundsContainer = () => {
     if (typeof window === 'undefined') return { w: 1280, h: 800 };
-    if (isStandaloneWindow) {
+    const isOverlay = window.location.pathname.startsWith('/overlay');
+    if (isStandaloneWindow || isOverlay) {
       return {
-        w: window.screen?.availWidth || 1440,
-        h: window.screen?.availHeight || 900,
+        w: Math.max(window.innerWidth, window.screen?.availWidth || 1440),
+        h: Math.max(window.innerHeight, window.screen?.availHeight || 900),
       };
     }
     return { w: window.innerWidth, h: window.innerHeight };
   };
 
-  const applyFloatingRect = (next: NotesWindowRect, persist = true) => {
+  // Re-sync saved floating bounds on mount (prevents stale compact overlay viewport clamping)
+  useEffect(() => {
+    const { w, h } = getBoundsContainer();
+    setWindowRect(readSavedNotesRect(w, h));
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      const id = requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+      });
+      return () => cancelAnimationFrame(id);
+    }
+  }, [isStandaloneWindow]);
+
+  const applyFloatingRect = (next: NotesWindowRect, persist = true, notifyOverlay = true) => {
     const { w, h } = getBoundsContainer();
     const clamped = clampNotesRect(next, w, h);
     setWindowRect(clamped);
     if (persist) saveNotesRect(clamped);
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+    if (
+      notifyOverlay &&
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/overlay')
+    ) {
       window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
     }
   };
 
   useEffect(() => {
+    const emitDragState = (active: boolean) => {
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+        window.dispatchEvent(new CustomEvent('grindboard-notes-drag-state', { detail: { active } }));
+      }
+    };
     const onPointerMove = (e: PointerEvent) => {
       const act = interactionRef.current;
       if (!act) return;
@@ -717,17 +743,24 @@ function NotepadModal({
       const dy = isStandaloneWindow ? e.screenY - act.startScreenY : e.clientY - act.startClientY;
       const s = act.startRect;
       if (act.mode === 'drag') {
-        applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false);
+        applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false, false);
       } else {
         const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
         const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;
-        applyFloatingRect({ ...s, width: nextW, height: nextH }, false);
+        applyFloatingRect({ ...s, width: nextW, height: nextH }, false, false);
       }
     };
     const onPointerUp = () => {
-      if (!interactionRef.current) return;
+      const act = interactionRef.current;
+      if (!act) return;
       interactionRef.current = null;
+      if (act.capturedEl) {
+        try {
+          act.capturedEl.releasePointerCapture(act.pointerId);
+        } catch {}
+      }
       saveNotesRect(windowRectRef.current);
+      emitDragState(false);
     };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -743,7 +776,7 @@ function NotepadModal({
 
   const startWindowInteraction = (
     mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
-    e: React.PointerEvent,
+    e: React.PointerEvent<HTMLElement>,
   ) => {
     if (isFullscreen) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -755,6 +788,10 @@ function NotepadModal({
     }
     e.preventDefault();
     e.stopPropagation();
+    const el = e.currentTarget;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {}
     interactionRef.current = {
       mode,
       startScreenX: e.screenX,
@@ -762,7 +799,12 @@ function NotepadModal({
       startClientX: e.clientX,
       startClientY: e.clientY,
       startRect: windowRectRef.current,
+      capturedEl: el,
+      pointerId: e.pointerId,
     };
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      window.dispatchEvent(new CustomEvent('grindboard-notes-drag-state', { detail: { active: true } }));
+    }
   };
 
   const applyQuickSize = (preset: 'S' | 'M' | 'L') => {
@@ -1381,15 +1423,6 @@ function NotepadModal({
       <div
         ref={modalCardRef}
         data-overlay-interactive="true"
-        onPointerDownCapture={() => {
-          if (
-            isTauriDesktop() &&
-            typeof window !== 'undefined' &&
-            window.location.pathname.startsWith('/overlay')
-          ) {
-            void tauriInvoke('set_overlay_focusable', { focusable: true });
-          }
-        }}
         style={
           isStandaloneWindow
             ? undefined
@@ -1413,7 +1446,7 @@ function NotepadModal({
           <div
             onPointerDown={(e) => startWindowInteraction('drag', e)}
             title="Drag horizontally/vertically to move Notes"
-            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none border-b cursor-grab active:cursor-grabbing group ${
+            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
               isLight
                 ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
                 : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
@@ -1586,7 +1619,7 @@ function NotepadModal({
                   {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </button>
 
-                <div className={`hidden sm:flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
+                <div className={`flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
                   {(['S', 'M', 'L'] as const).map((sz) => (
                     <button
                       key={sz}
@@ -1606,20 +1639,7 @@ function NotepadModal({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isStandaloneWindow && isTauriDesktop()) {
-                      const { w, h } = getBoundsContainer();
-                      if (!isFullscreen) {
-                        setIsFullscreen(true);
-                        void tauriInvoke('set_notes_window_bounds', { x: 8, y: 8, width: w - 16, height: h - 16 });
-                      } else {
-                        setIsFullscreen(false);
-                        applyFloatingRect(windowRectRef.current, false);
-                      }
-                      return;
-                    }
-                    setIsFullscreen(f => !f);
-                  }}
+                  onClick={() => setIsFullscreen((f) => !f)}
                   title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
                   className={`p-1.5 rounded-lg transition-colors ${
                     isFullscreen
@@ -1641,10 +1661,6 @@ function NotepadModal({
                     }
                     saveNotesRect(windowRectRef.current);
                     setIsMobileDrawerOpen(false);
-                    if (isStandaloneWindow && isTauriDesktop()) {
-                      void tauriInvoke('close_notes_window');
-                      return;
-                    }
                     toggleNotes();
                   }}
                   title="Close Notes"
@@ -2174,19 +2190,19 @@ function NotepadModal({
             <div
               onPointerDown={(e) => startWindowInteraction('resize-r', e)}
               title="Drag to resize width"
-              className="hidden sm:block absolute top-12 bottom-4 right-0 w-1.5 cursor-ew-resize z-30 hover:bg-blue-400/30 transition-colors"
+              className="block absolute top-10 bottom-5 right-0 w-2.5 cursor-ew-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
             />
             <div
               onPointerDown={(e) => startWindowInteraction('resize-b', e)}
               title="Drag to resize height"
-              className="hidden sm:block absolute left-4 right-4 bottom-0 h-1.5 cursor-ns-resize z-30 hover:bg-blue-400/30 transition-colors"
+              className="block absolute left-4 right-5 bottom-0 h-2.5 cursor-ns-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
             />
             <div
               onPointerDown={(e) => startWindowInteraction('resize-br', e)}
               title="Drag corner to resize Notes window"
-              className="hidden sm:flex items-end justify-end p-1 absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize z-40 group"
+              className="flex items-end justify-end p-1 absolute right-0 bottom-0 w-6 h-6 cursor-nwse-resize z-40 touch-none group"
             >
-              <span className={`w-2.5 h-2.5 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
+              <span className={`w-3 h-3 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
             </div>
           </>
         )}

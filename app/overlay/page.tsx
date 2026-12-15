@@ -115,6 +115,8 @@ export default function OverlayPage() {
 
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevExpandedAnyRef = useRef(false);
+  const lastSentLayoutSigRef = useRef<string>('');
+  const isNotesInteractingRef = useRef(false);
 
   // Ensure completely transparent html/body with zero scrollbars
   useEffect(() => {
@@ -228,7 +230,6 @@ export default function OverlayPage() {
     isTasksModalOpen ||
     isTimetableModalOpen ||
     isLeaderboardModalOpen;
-  const effectiveFullArea = isAnyDragging || isAnyFullModalOpen || isFloatingNotesOnly;
 
   const syncLayoutToTauri = useCallback(() => {
     if (!isTauriDesktop()) return;
@@ -236,6 +237,19 @@ export default function OverlayPage() {
     const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
     const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
     const pad = 10;
+
+    const emitLayoutIfChanged = (
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      rects: OverlayInteractiveRect[],
+    ) => {
+      const sig = `${x},${y},${width},${height}|${rects.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(';')}`;
+      if (sig === lastSentLayoutSigRef.current) return;
+      lastSentLayoutSigRef.current = sig;
+      void tauriInvoke('update_overlay_layout', { x, y, width, height, rects });
+    };
 
     if (isAnyFullModalOpen) {
       const modalCssW = Math.min(1040, Math.round(workCssW * 0.92));
@@ -249,25 +263,21 @@ export default function OverlayPage() {
       setWindowOriginCss((prev) =>
         prev.x === modalCssX && prev.y === modalCssY ? prev : { x: modalCssX, y: modalCssY },
       );
-      void tauriInvoke('update_overlay_layout', {
-        x: modalPhysX,
-        y: modalPhysY,
-        width: modalPhysW,
-        height: modalPhysH,
-        rects: [
-          {
-            x: modalPhysX,
-            y: modalPhysY,
-            width: modalPhysW,
-            height: modalPhysH,
-          },
-        ],
-      });
+      emitLayoutIfChanged(modalPhysX, modalPhysY, modalPhysW, modalPhysH, [
+        {
+          x: modalPhysX,
+          y: modalPhysY,
+          width: modalPhysW,
+          height: modalPhysH,
+        },
+      ]);
       return;
     }
 
-    const originOffsetX = windowOriginCss.x;
-    const originOffsetY = windowOriginCss.y;
+    const useFullSpan =
+      isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly || isNotesInteractingRef.current;
+    const originOffsetX = useFullSpan ? 0 : windowOriginCss.x;
+    const originOffsetY = useFullSpan ? 0 : windowOriginCss.y;
 
     const interactiveEls = Array.from(
       document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
@@ -305,16 +315,24 @@ export default function OverlayPage() {
       }
     }
 
-    // During drag, radial menu, or free-floating Notes, span transparent HWND across work area with ONLY widget rects clickable
-    if (isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly) {
+    // While actively dragging/resizing floating Notes, allow pointer capture across full work area
+    if (isNotesInteractingRef.current) {
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
-      void tauriInvoke('update_overlay_layout', {
-        x: workAreaPhys.x,
-        y: workAreaPhys.y,
-        width: workAreaPhys.w,
-        height: workAreaPhys.h,
-        rects: interactiveRects,
-      });
+      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, workAreaPhys.w, workAreaPhys.h, [
+        {
+          x: workAreaPhys.x,
+          y: workAreaPhys.y,
+          width: workAreaPhys.w,
+          height: workAreaPhys.h,
+        },
+      ]);
+      return;
+    }
+
+    // During drag, radial menu, or idle floating Notes, span transparent HWND across work area with ONLY widget rects clickable
+    if (useFullSpan) {
+      setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, workAreaPhys.w, workAreaPhys.h, interactiveRects);
       return;
     }
 
@@ -335,13 +353,7 @@ export default function OverlayPage() {
     const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round((maxCssX - nextOriginX) * dpr)));
     const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxCssY - nextOriginY) * dpr)));
 
-    void tauriInvoke('update_overlay_layout', {
-      x: nextWinPhysX,
-      y: nextWinPhysY,
-      width: nextWinPhysW,
-      height: nextWinPhysH,
-      rects: interactiveRects,
-    });
+    emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects);
   }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isFloatingNotesOnly, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
@@ -386,39 +398,52 @@ export default function OverlayPage() {
     isCompanionRadialMenuOpen,
     isFloatingNotesOnly,
     isAnyDragging,
-    snapshot.isAlarmPlaying,
-    snapshot.timerEndAt,
-    snapshot.stopwatchStartTime,
     syncLayoutToTauri,
   ]);
 
-  // Observe widget & popover resizes (and DOM mutations when popovers mount/unmount)
+  // Observe widget & popover resizes (only when interactive elements mount/unmount or change size)
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
     let frame = 0;
+    let lastCount = -1;
     const scheduleSync = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => syncLayoutToTauri());
     };
     const resizeObs = new ResizeObserver(scheduleSync);
     const observeAll = () => {
+      const els = document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]');
       resizeObs.disconnect();
-      document
-        .querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]')
-        .forEach((el) => resizeObs.observe(el));
+      els.forEach((el) => resizeObs.observe(el));
+      return els.length;
     };
-    observeAll();
-    const mutObs = new MutationObserver(() => {
-      observeAll();
-      scheduleSync();
+    lastCount = observeAll();
+    const mutObs = new MutationObserver((mutations) => {
+      // Skip pure text/attribute mutations inside existing nodes (e.g., 1s timer ticks)
+      const hasAddedOrRemovedElements = mutations.some(
+        (m) => m.addedNodes.length > 0 || m.removedNodes.length > 0,
+      );
+      if (!hasAddedOrRemovedElements) return;
+      const nextCount = observeAll();
+      if (nextCount !== lastCount) {
+        lastCount = nextCount;
+        scheduleSync();
+      }
     });
     mutObs.observe(document.body, { childList: true, subtree: true });
+    const onNotesDragState = (e: Event) => {
+      const active = Boolean((e as CustomEvent<{ active?: boolean }>).detail?.active);
+      isNotesInteractingRef.current = active;
+      scheduleSync();
+    };
     window.addEventListener('grindboard-overlay-rects-dirty', scheduleSync);
+    window.addEventListener('grindboard-notes-drag-state', onNotesDragState);
     return () => {
       cancelAnimationFrame(frame);
       resizeObs.disconnect();
       mutObs.disconnect();
       window.removeEventListener('grindboard-overlay-rects-dirty', scheduleSync);
+      window.removeEventListener('grindboard-notes-drag-state', onNotesDragState);
     };
   }, [config, syncLayoutToTauri]);
 
@@ -440,7 +465,7 @@ export default function OverlayPage() {
         }
       }}
       onBlurCapture={(e) => {
-        if (!isTauriDesktop()) return;
+        if (!isTauriDesktop() || isScrollableDialogOpen) return;
         if (isEditableElement(e.target) && !isEditableElement(e.relatedTarget)) {
           void tauriInvoke('set_overlay_focusable', { focusable: false });
         }

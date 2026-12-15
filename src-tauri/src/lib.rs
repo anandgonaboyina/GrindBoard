@@ -29,7 +29,6 @@ const NO_CONTEXTMENU_SCRIPT: &str =
 
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
-const NOTES_WINDOW_LABEL: &str = "notes";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -502,15 +501,6 @@ fn resolve_idle_overlay_url(app: &AppHandle) -> tauri::Url {
     })
 }
 
-fn resolve_notes_url(app: &AppHandle) -> tauri::Url {
-    let base = resolve_target_url_handle(app);
-    base.join("notes").unwrap_or_else(|_| {
-        format!("{}/notes", base.as_str().trim_end_matches('/'))
-            .parse()
-            .expect("valid notes URL")
-    })
-}
-
 /// Full monitor bounds (includes the area behind the taskbar so wallpaper spans edge-to-edge).
 fn get_primary_monitor_rect(app: &AppHandle) -> (i32, i32, i32, i32) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -657,7 +647,7 @@ mod win_wallpaper {
         IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
         SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
         TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE,
-        HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED,
+        HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED,
         LLKHF_UP, MSG,
         MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL,
@@ -677,9 +667,10 @@ mod win_wallpaper {
     static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static IDLE_OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
-    static NOTES_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
+    static LAST_OVERLAY_BOUNDS: OnceLock<Mutex<Option<(i32, i32, i32, i32, bool)>>> =
+        OnceLock::new();
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -762,6 +753,10 @@ mod win_wallpaper {
         OVERLAY_INTERACTIVE_RECTS.get_or_init(|| Mutex::new(Vec::new()))
     }
 
+    fn last_overlay_bounds_store() -> &'static Mutex<Option<(i32, i32, i32, i32, bool)>> {
+        LAST_OVERLAY_BOUNDS.get_or_init(|| Mutex::new(None))
+    }
+
     fn point_in_overlay_rects(pt: POINT) -> bool {
         let Ok(guard) = overlay_rects_store().lock() else {
             return false;
@@ -779,6 +774,11 @@ mod win_wallpaper {
     pub fn try_sync_overlay_hit_test_at_cursor() {
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         if ov_raw == 0 {
+            return;
+        }
+        // Keep the overlay hit-testable throughout an active left-button drag/resize that began on it
+        let left_button_held = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
+        if left_button_held && !OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
             return;
         }
         let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
@@ -821,6 +821,10 @@ mod win_wallpaper {
         if ov_raw == 0 {
             return;
         }
+        let left_button_held = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
+        if left_button_held && !OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+            return;
+        }
         let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
         if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
             OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
@@ -857,6 +861,9 @@ mod win_wallpaper {
         OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = overlay_rects_store().lock() {
             guard.clear();
+        }
+        if let Ok(mut bounds_guard) = last_overlay_bounds_store().lock() {
+            *bounds_guard = None;
         }
     }
 
@@ -971,9 +978,8 @@ mod win_wallpaper {
         let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
-        let notes_raw = NOTES_HWND_RAW.load(Ordering::Relaxed);
         let raw = hwnd.0 as isize;
-        if raw == main_raw || raw == ov_raw || raw == idle_raw || raw == notes_raw {
+        if raw == main_raw || raw == ov_raw || raw == idle_raw {
             return BOOL(1);
         }
         if is_desktop_shell_window(hwnd) || is_taskbar_window(hwnd) {
@@ -1345,24 +1351,22 @@ mod win_wallpaper {
             }
         }
 
-        // Let clicks inside standalone floating windows (idle-overlay / notes) pass straight through untouched
-        for raw_atomic in [&IDLE_OVERLAY_HWND_RAW, &NOTES_HWND_RAW] {
-            let win_raw = raw_atomic.load(Ordering::Relaxed);
-            if win_raw != 0 {
-                let win_hwnd = HWND(win_raw as *mut std::ffi::c_void);
-                if IsWindow(Some(win_hwnd)).as_bool() && IsWindowVisible(win_hwnd).as_bool() {
-                    let mut r = RECT::default();
-                    if GetWindowRect(win_hwnd, &mut r).is_ok()
-                        && ms.pt.x >= r.left
-                        && ms.pt.x < r.right
-                        && ms.pt.y >= r.top
-                        && ms.pt.y < r.bottom
-                    {
-                        return CallNextHookEx(None, code, wparam, lparam);
-                    }
-                } else {
-                    raw_atomic.store(0, Ordering::SeqCst);
+        // Let clicks inside standalone idle-overlay window pass straight through untouched
+        let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if idle_raw != 0 {
+            let win_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
+            if IsWindow(Some(win_hwnd)).as_bool() && IsWindowVisible(win_hwnd).as_bool() {
+                let mut r = RECT::default();
+                if GetWindowRect(win_hwnd, &mut r).is_ok()
+                    && ms.pt.x >= r.left
+                    && ms.pt.x < r.right
+                    && ms.pt.y >= r.top
+                    && ms.pt.y < r.bottom
+                {
+                    return CallNextHookEx(None, code, wparam, lparam);
                 }
+            } else {
+                IDLE_OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
             }
         }
 
@@ -2431,6 +2435,9 @@ mod win_wallpaper {
 
     pub fn set_overlay_visible(window: &WebviewWindow, visible: bool) {
         OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
+        if let Ok(mut bounds_guard) = last_overlay_bounds_store().lock() {
+            *bounds_guard = None;
+        }
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -2472,20 +2479,22 @@ mod win_wallpaper {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             unsafe {
-                let _ = enforce_borderless_overlay_hwnd(hwnd);
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let next_ex = if focusable {
-                    ex & !(WS_EX_NOACTIVATE.0 as isize) & !(WS_EX_TRANSPARENT.0 as isize)
+                    ex & !(WS_EX_NOACTIVATE.0 as isize)
                 } else {
-                    (ex | (WS_EX_NOACTIVATE.0 as isize)) & !(WS_EX_TRANSPARENT.0 as isize)
+                    ex | (WS_EX_NOACTIVATE.0 as isize)
                 };
-                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                if next_ex != ex {
+                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                }
                 if focusable {
-                    OVERLAY_CLICK_THROUGH.store(false, Ordering::SeqCst);
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
         }
+        // Re-evaluate cursor hit-test immediately so empty transparent regions stay click-through
+        sync_overlay_hit_test_at_cursor();
         if focusable {
             let _ = window.with_webview(|webview| unsafe {
                 let _ = webview
@@ -2496,9 +2505,18 @@ mod win_wallpaper {
     }
 
     pub fn resize_overlay_bounds(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+        let clamped_w = width.max(1);
+        let clamped_h = height.max(1);
+        let visible = OVERLAY_VISIBLE.load(Ordering::Relaxed);
+        let next_bounds = (x, y, clamped_w, clamped_h, visible);
+        if let Ok(mut bounds_guard) = last_overlay_bounds_store().lock() {
+            if *bounds_guard == Some(next_bounds) {
+                return;
+            }
+            *bounds_guard = Some(next_bounds);
+        }
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            let visible = OVERLAY_VISIBLE.load(Ordering::Relaxed);
             unsafe {
                 let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 let mut flags = if visible {
@@ -2514,8 +2532,8 @@ mod win_wallpaper {
                     Some(HWND_TOPMOST),
                     x,
                     y,
-                    width.max(1),
-                    height.max(1),
+                    clamped_w,
+                    clamped_h,
                     flags,
                 );
                 if !visible {
@@ -2567,95 +2585,6 @@ mod win_wallpaper {
 
     pub fn clear_idle_overlay_tracking() {
         IDLE_OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
-    }
-
-    pub fn apply_notes_window_win32_styles(
-        window: &WebviewWindow,
-        pos: (i32, i32),
-        size: (i32, i32),
-    ) {
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            NOTES_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
-            unsafe {
-                let _ = enforce_borderless_overlay_hwnd(hwnd);
-                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let strip_ex = (WS_EX_APPWINDOW.0
-                    | WS_EX_WINDOWEDGE.0
-                    | WS_EX_CLIENTEDGE.0
-                    | WS_EX_DLGMODALFRAME.0
-                    | WS_EX_STATICEDGE.0
-                    | WS_EX_NOACTIVATE.0
-                    | WS_EX_TRANSPARENT.0
-                    | WS_EX_TOPMOST.0) as isize;
-                let new_ex = (ex_style & !strip_ex) | (WS_EX_TOOLWINDOW.0 as isize);
-                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-
-                let fg = GetForegroundWindow();
-                let cur_thread = GetCurrentThreadId();
-                let fg_thread = if !fg.is_invalid() {
-                    GetWindowThreadProcessId(fg, None)
-                } else {
-                    0
-                };
-                if fg_thread != 0 && fg_thread != cur_thread {
-                    let _ = AttachThreadInput(cur_thread, fg_thread, true);
-                }
-
-                // Briefly pulse TOPMOST -> NOTOPMOST so Notes surfaces immediately without getting stuck over external apps
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    pos.0,
-                    pos.1,
-                    size.0.max(320),
-                    size.1.max(260),
-                    SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-                );
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_NOTOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(hwnd);
-
-                if fg_thread != 0 && fg_thread != cur_thread {
-                    let _ = AttachThreadInput(cur_thread, fg_thread, false);
-                }
-            }
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-
-    pub fn set_notes_window_bounds_win32(
-        window: &WebviewWindow,
-        pos: (i32, i32),
-        size: (i32, i32),
-    ) {
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    pos.0,
-                    pos.1,
-                    size.0.max(320),
-                    size.1.max(260),
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-
-    pub fn clear_notes_window_tracking() {
-        NOTES_HWND_RAW.store(0, Ordering::SeqCst);
     }
 }
 
@@ -2711,22 +2640,6 @@ mod win_wallpaper {
     }
 
     pub fn clear_idle_overlay_tracking() {}
-
-    pub fn apply_notes_window_win32_styles(
-        _window: &WebviewWindow,
-        _pos: (i32, i32),
-        _size: (i32, i32),
-    ) {
-    }
-
-    pub fn set_notes_window_bounds_win32(
-        _window: &WebviewWindow,
-        _pos: (i32, i32),
-        _size: (i32, i32),
-    ) {
-    }
-
-    pub fn clear_notes_window_tracking() {}
 
     pub fn attach_window_to_workerw(
         _app: &AppHandle,
@@ -2851,127 +2764,6 @@ fn close_all_overlay_windows(app: &AppHandle) {
         let _ = idle_win.hide();
         let _ = idle_win.destroy();
     }
-    win_wallpaper::clear_notes_window_tracking();
-    if let Some(notes_win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        let _ = notes_win.hide();
-        let _ = notes_win.destroy();
-    }
-}
-
-#[tauri::command]
-async fn open_notes_window(
-    app: AppHandle,
-    x: Option<i32>,
-    y: Option<i32>,
-    width: Option<i32>,
-    height: Option<i32>,
-) -> Result<(), String> {
-    let (wx, wy, ww, wh) = get_primary_work_area(&app);
-    let scale = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0);
-    let logical_w = width.unwrap_or(860).max(360).min(((ww as f64 / scale) * 0.96) as i32) as f64;
-    let logical_h = height.unwrap_or(620).max(320).min(((wh as f64 / scale) * 0.94) as i32) as f64;
-    let phys_w = (logical_w * scale).round() as i32;
-    let phys_h = (logical_h * scale).round() as i32;
-    let default_x = wx + ((ww - phys_w) / 2);
-    let default_y = wy + ((wh - phys_h) / 2);
-    let pos_x = x
-        .map(|vx| wx + ((vx as f64) * scale).round() as i32)
-        .unwrap_or(default_x)
-        .max(wx)
-        .min((wx + ww - phys_w).max(wx));
-    let pos_y = y
-        .map(|vy| wy + ((vy as f64) * scale).round() as i32)
-        .unwrap_or(default_y)
-        .max(wy)
-        .min((wy + wh - phys_h).max(wy));
-
-    if let Some(existing) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        win_wallpaper::apply_notes_window_win32_styles(&existing, (pos_x, pos_y), (phys_w, phys_h));
-        return Ok(());
-    }
-
-    let url = resolve_notes_url(&app);
-    let data_dir = resolve_webview_data_dir_handle(&app);
-    let win = WebviewWindowBuilder::new(&app, NOTES_WINDOW_LABEL, WebviewUrl::External(url))
-        .title("GrindBoard Notes")
-        .decorations(false)
-        .transparent(true)
-        .background_color(Color(0, 0, 0, 0))
-        .always_on_top(false)
-        .skip_taskbar(true)
-        .shadow(false)
-        .resizable(false)
-        .focused(true)
-        .visible(true)
-        .inner_size(logical_w, logical_h)
-        .data_directory(data_dir)
-        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-        .initialization_script(NO_CONTEXTMENU_SCRIPT)
-        .build()
-        .map_err(|e| format!("Failed creating notes window: {e}"))?;
-
-    let _ = win.set_decorations(false);
-    let _ = win.set_shadow(false);
-    let _ = win.set_resizable(false);
-    let _ = win.set_skip_taskbar(true);
-    win_wallpaper::configure_webview_defaults(&win, true);
-    win_wallpaper::apply_notes_window_win32_styles(&win, (pos_x, pos_y), (phys_w, phys_h));
-    Ok(())
-}
-
-#[tauri::command]
-async fn toggle_notes_window(
-    app: AppHandle,
-    x: Option<i32>,
-    y: Option<i32>,
-    width: Option<i32>,
-    height: Option<i32>,
-) -> Result<bool, String> {
-    if let Some(existing) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        win_wallpaper::clear_notes_window_tracking();
-        let _ = existing.hide();
-        let _ = existing.destroy();
-        return Ok(false);
-    }
-    open_notes_window(app, x, y, width, height).await?;
-    Ok(true)
-}
-
-#[tauri::command]
-fn set_notes_window_bounds(app: AppHandle, x: i32, y: i32, width: i32, height: i32) {
-    if let Some(win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        let (wx, wy, ww, wh) = get_primary_work_area(&app);
-        let scale = app
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .map(|m| m.scale_factor())
-            .unwrap_or(1.0);
-        let phys_w = ((width.max(360) as f64) * scale).round() as i32;
-        let phys_h = ((height.max(320) as f64) * scale).round() as i32;
-        let pos_x = (wx + ((x as f64) * scale).round() as i32)
-            .max(wx)
-            .min((wx + ww - phys_w).max(wx));
-        let pos_y = (wy + ((y as f64) * scale).round() as i32)
-            .max(wy)
-            .min((wy + wh - phys_h).max(wy));
-        win_wallpaper::set_notes_window_bounds_win32(&win, (pos_x, pos_y), (phys_w, phys_h));
-    }
-}
-
-#[tauri::command]
-async fn close_notes_window(app: AppHandle) -> Result<(), String> {
-    win_wallpaper::clear_notes_window_tracking();
-    if let Some(win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        let _ = win.hide();
-        let _ = win.destroy();
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -3181,11 +2973,6 @@ fn is_scroll_helper_running(app: AppHandle) -> bool {
 
 #[tauri::command]
 fn reload_grindboard(app: AppHandle) -> Result<(), String> {
-    win_wallpaper::clear_notes_window_tracking();
-    if let Some(notes_win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
-        let _ = notes_win.hide();
-        let _ = notes_win.destroy();
-    }
     win_wallpaper::clear_idle_overlay_tracking();
     if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
         let _ = idle_win.hide();
@@ -3261,10 +3048,6 @@ pub fn run() {
             stop_alarm_sound,
             show_idle_overlay,
             hide_idle_overlay,
-            open_notes_window,
-            toggle_notes_window,
-            set_notes_window_bounds,
-            close_notes_window,
         ])
         .setup(|app| {
             let app_handle = app.handle();

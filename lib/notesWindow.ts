@@ -1,7 +1,5 @@
 'use client';
 
-import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
-
 export interface NotesWindowRect {
   x: number;
   y: number;
@@ -52,34 +50,4 @@ export function saveNotesRect(rect: NotesWindowRect): void {
   try {
     localStorage.setItem(NOTES_RECT_STORAGE_KEY, JSON.stringify(rect));
   } catch {}
-}
-
-export function openStandaloneNotesWindow(): boolean {
-  if (!isTauriDesktop()) return false;
-  const rect = readSavedNotesRect(
-    typeof window !== 'undefined' ? window.screen?.availWidth || window.innerWidth : 1440,
-    typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight : 900,
-  );
-  void tauriInvoke('open_notes_window', {
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-  });
-  return true;
-}
-
-export function toggleStandaloneNotesWindow(): boolean {
-  if (!isTauriDesktop()) return false;
-  const rect = readSavedNotesRect(
-    typeof window !== 'undefined' ? window.screen?.availWidth || window.innerWidth : 1440,
-    typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight : 900,
-  );
-  void tauriInvoke('toggle_notes_window', {
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-  });
-  return true;
 }
