@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { fetchQuote } from '@/utils/quoteEngine';
 import { getDeviceId } from '@/utils/deviceId';
 import { checkTimerStillActiveInDB, forcePushTimerState } from '@/store/dashboardStore/sync';
 import {
@@ -32,7 +31,7 @@ export default function PersistentTimerAudioManager() {
   const isAlarmPlaying = useDashboardStore((s) => s.isAlarmPlaying);
   const isTimerIntervalRinging = useDashboardStore((s) => s.isTimerIntervalRinging);
   const isStopwatchIntervalRinging = useDashboardStore((s) => s.isStopwatchIntervalRinging);
-  const enableAlarmSound = useDashboardStore((s) => s.enableAlarmSound);
+  const enableAlarmSound = useDashboardStore((s) => s.enableAlarmSound ?? true);
   const enableAlarmVibration = useDashboardStore((s) => s.enableAlarmVibration);
   const alarmSound = useDashboardStore((s) => s.alarmSound);
   const alarmVolume = useDashboardStore((s) => s.alarmVolume);
@@ -69,9 +68,10 @@ export default function PersistentTimerAudioManager() {
 
   const getAlarmTitle = () => {
     const st = useDashboardStore.getState();
-    return st.enableAlarmSound && st.enableAlarmVibration
+    const soundEnabled = st.enableAlarmSound ?? true;
+    return soundEnabled && st.enableAlarmVibration
       ? 'PWA_ALARM_RING_VIBRATE'
-      : st.enableAlarmSound
+      : soundEnabled
         ? 'PWA_ALARM_RING'
         : st.enableAlarmVibration
           ? 'PWA_ALARM_VIBRATE'
@@ -87,20 +87,12 @@ export default function PersistentTimerAudioManager() {
 
   const triggerTimerAlarmNow = () => {
     const st = useDashboardStore.getState();
-    console.log('[ALARM-TRACE]', '3_ALARM_TRIGGER_ENTER', {
-      caller: 'triggerTimerAlarmNow',
-      enableAlarmSound: st.enableAlarmSound,
-      isAlarmPlaying: st.isAlarmPlaying,
-      isMuted: false,
-      volume: st.alarmVolume ?? 1,
-      selectedRingtone: st.alarmSound,
-      isOverlayRoute: typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay'),
-    });
+    const soundEnabled = st.enableAlarmSound ?? true;
     clearAlarmTimeout();
     alarmTriggeredDirectlyRef.current = true;
     st.setIsAlarmPlaying(true);
 
-    if (st.enableAlarmSound) {
+    if (soundEnabled) {
       void startAlarmLoop({
         soundUrl: st.alarmSound,
         volume: st.alarmVolume ?? 1,
@@ -115,7 +107,7 @@ export default function PersistentTimerAudioManager() {
           body: 'Focus session ended.',
           icon: '/icon-192x192.png',
           vibrate: st.enableAlarmVibration ? [500, 500, 500, 500, 500] : undefined,
-          silent: !st.enableAlarmSound,
+          silent: !soundEnabled,
           requireInteraction: true,
           tag: 'alarm-alert',
           renotify: true,
@@ -136,21 +128,13 @@ export default function PersistentTimerAudioManager() {
 
   const triggerTimerIntervalChimeNow = () => {
     const st = useDashboardStore.getState();
-    console.log('[ALARM-TRACE]', '3_ALARM_TRIGGER_ENTER', {
-      caller: 'triggerTimerIntervalChimeNow',
-      enableAlarmSound: st.enableAlarmSound,
-      isAlarmPlaying: st.isAlarmPlaying,
-      isMuted: false,
-      volume: st.alarmVolume ?? 1,
-      selectedRingtone: st.alarmSound,
-      isOverlayRoute: typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay'),
-    });
+    const soundEnabled = st.enableAlarmSound ?? true;
     if (timerIntervalTimeoutRef.current) {
       clearTimeout(timerIntervalTimeoutRef.current);
       timerIntervalTimeoutRef.current = null;
     }
     st.setIsTimerIntervalRinging(true);
-    if (st.enableAlarmSound) {
+    if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
         volume: st.alarmVolume ?? 1,
@@ -173,21 +157,13 @@ export default function PersistentTimerAudioManager() {
 
   const triggerStopwatchIntervalChimeNow = () => {
     const st = useDashboardStore.getState();
-    console.log('[ALARM-TRACE]', '3_ALARM_TRIGGER_ENTER', {
-      caller: 'triggerStopwatchIntervalChimeNow',
-      enableAlarmSound: st.enableAlarmSound,
-      isAlarmPlaying: st.isAlarmPlaying,
-      isMuted: false,
-      volume: st.alarmVolume ?? 1,
-      selectedRingtone: st.alarmSound,
-      isOverlayRoute: typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay'),
-    });
+    const soundEnabled = st.enableAlarmSound ?? true;
     if (swIntervalTimeoutRef.current) {
       clearTimeout(swIntervalTimeoutRef.current);
       swIntervalTimeoutRef.current = null;
     }
     st.setIsStopwatchIntervalRinging(true);
-    if (st.enableAlarmSound) {
+    if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
         volume: st.alarmVolume ?? 1,
@@ -428,24 +404,17 @@ export default function PersistentTimerAudioManager() {
     };
   }, [isAlarmPlaying, enableAlarmVibration]);
 
-  // Handle store.timerTrigger (from TaskManager, GrindBot, OverlaySyncBridge, or Test 3s Timer)
+  // Handle store.timerTrigger (from TaskManager, GrindBot, or OverlaySyncBridge)
   useEffect(() => {
     if (!timerTrigger) return;
     const st = useDashboardStore.getState();
 
-    if (timerTrigger.seconds && timerTrigger.seconds > 0 && !timerTrigger.taskId) {
-      timerAlertedChunksRef.current = 0;
-      timerLastIntervalMinsRef.current = 0;
-      timerLastIntervalEnabledRef.current = false;
-      timerDeadmanTriggeredAtRef.current = null;
-      timerLastTickRef.current = Date.now();
-      startTimerSession(timerTrigger.seconds, { isTest: true });
-    } else if (
+    if (
       timerTrigger.taskId &&
       timerTrigger.taskId === st.activeTaskId &&
       st.timerPausedLeft !== null
     ) {
-      if (st.enableAlarmSound) unlockAlarmAudio(st.alarmSound);
+      if (st.enableAlarmSound ?? true) unlockAlarmAudio(st.alarmSound);
       st.setTimerEndAt(Date.now() + st.timerPausedLeft * 1000);
       st.setTimerPausedLeft(null);
       timerLastTickRef.current = Date.now();
@@ -553,18 +522,9 @@ export default function PersistentTimerAudioManager() {
               timerAlertedChunksRef.current = curChunk;
             } else if (curChunk > timerAlertedChunksRef.current && curChunk > 0) {
               timerAlertedChunksRef.current = curChunk;
-              console.log('[ALARM-TRACE]', '2_TICK_ZERO', {
-                file: 'PersistentTimerAudioManager.tsx',
-                kind: 'timer-interval',
-                curChunk,
-                remaining,
-                isOwner,
-                timerDeviceId: st.timerDeviceId,
-                localDeviceId: getDeviceId(),
-              });
               if (isOwner || !st.timerDeviceId) {
                 st.setTimerLastAlertedChunks(curChunk);
-                if (st.enableAlarmSound || st.enableAlarmVibration) {
+                if ((st.enableAlarmSound ?? true) || st.enableAlarmVibration) {
                   triggerTimerIntervalChimeNow();
                 }
               }
@@ -578,22 +538,9 @@ export default function PersistentTimerAudioManager() {
         clearInterval(interval);
         const currentSt = useDashboardStore.getState();
         const shouldRing = isOwner || !currentSt.timerDeviceId || currentSt.timerInitialMins === 0;
-        console.log('[ALARM-TRACE]', '2_TICK_ZERO', {
-          file: 'PersistentTimerAudioManager.tsx',
-          kind: 'timer-finish',
-          remaining,
-          wasSleeping,
-          endedRecently: currentSt.timerEndAt ? now - currentSt.timerEndAt < 120000 : false,
-          isOwner,
-          shouldRing,
-          timerDeviceId: currentSt.timerDeviceId,
-          localDeviceId: getDeviceId(),
-          timerInitialMins: currentSt.timerInitialMins,
-        });
 
         if (currentSt.timerInitialMins && currentSt.timerInitialMins > 0 && isOwner) {
           processTimerChunks(0, true);
-          void fetchQuote().then((q) => currentSt.showQuotePopup(q));
         }
 
         const endedRecently = currentSt.timerEndAt ? now - currentSt.timerEndAt < 120000 : false;
@@ -777,7 +724,7 @@ export default function PersistentTimerAudioManager() {
         if (!swDeadmanTriggeredAtRef.current) {
           swDeadmanTriggeredAtRef.current = now;
           st.setStopwatchDeadmanActive(true);
-          if (st.enableAlarmSound) {
+          if (st.enableAlarmSound ?? true) {
             void playIntervalChime({
               soundUrl: st.alarmSound,
               volume: st.alarmVolume ?? 1,
@@ -818,16 +765,7 @@ export default function PersistentTimerAudioManager() {
         const chunks = Math.floor(currentElapsed / (st.stopwatchIntervalMins * 60));
         if (chunks > swAlertedChunksRef.current) {
           swAlertedChunksRef.current = chunks;
-          console.log('[ALARM-TRACE]', '2_TICK_ZERO', {
-            file: 'PersistentTimerAudioManager.tsx',
-            kind: 'stopwatch-interval',
-            chunks,
-            currentElapsed,
-            isOwner,
-            stopwatchDeviceId: st.stopwatchDeviceId,
-            localDeviceId: getDeviceId(),
-          });
-          if ((isOwner || !st.stopwatchDeviceId) && (st.enableAlarmSound || st.enableAlarmVibration)) {
+          if ((isOwner || !st.stopwatchDeviceId) && ((st.enableAlarmSound ?? true) || st.enableAlarmVibration)) {
             triggerStopwatchIntervalChimeNow();
           }
         }

@@ -80,6 +80,10 @@ export type OverlayCommand =
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
   | { type: 'IDLE_NUDGE_CHANGED'; active: boolean; cooldownUntil?: number; lastFocusAt?: number }
+  | { type: 'IDLE_STATE_UPDATED'; snapshot: any }
+  | { type: 'SQUEEZE_IDLE_OVERLAY'; ts?: number }
+  | { type: 'IDLE_SQUEEZE_ANIM'; ts: number }
+  | { type: 'IDLE_START_FOCUS'; mins?: number }
   | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' };
 
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';

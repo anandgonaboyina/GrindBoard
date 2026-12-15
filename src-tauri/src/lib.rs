@@ -28,6 +28,7 @@ const NO_CONTEXTMENU_SCRIPT: &str =
     "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);";
 
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
+const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -491,6 +492,15 @@ fn resolve_overlay_url(app: &AppHandle) -> tauri::Url {
     })
 }
 
+fn resolve_idle_overlay_url(app: &AppHandle) -> tauri::Url {
+    let base = resolve_target_url_handle(app);
+    base.join("idle-overlay").unwrap_or_else(|_| {
+        format!("{}/idle-overlay", base.as_str().trim_end_matches('/'))
+            .parse()
+            .expect("valid idle overlay URL")
+    })
+}
+
 /// Full monitor bounds (includes the area behind the taskbar so wallpaper spans edge-to-edge).
 fn get_primary_monitor_rect(app: &AppHandle) -> (i32, i32, i32, i32) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -655,6 +665,7 @@ mod win_wallpaper {
     static RENDER_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    static IDLE_OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -866,15 +877,24 @@ mod win_wallpaper {
     }
 
     fn is_overlay_or_child(fg: HWND) -> bool {
-        let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
-        if ov_raw == 0 || fg.is_invalid() {
+        if fg.is_invalid() {
             return false;
         }
-        let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
-        if fg == ov_hwnd {
-            return true;
+        let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if ov_raw != 0 {
+            let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
+            if fg == ov_hwnd || unsafe { IsChild(ov_hwnd, fg).as_bool() } {
+                return true;
+            }
         }
-        unsafe { IsChild(ov_hwnd, fg).as_bool() }
+        let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if idle_raw != 0 {
+            let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
+            if fg == idle_hwnd || unsafe { IsChild(idle_hwnd, fg).as_bool() } {
+                return true;
+            }
+        }
+        false
     }
 
     unsafe extern "system" fn has_visible_app_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -895,8 +915,9 @@ mod win_wallpaper {
         }
         let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         let raw = hwnd.0 as isize;
-        if raw == main_raw || raw == ov_raw {
+        if raw == main_raw || raw == ov_raw || raw == idle_raw {
             return BOOL(1);
         }
         if is_desktop_shell_window(hwnd) || is_taskbar_window(hwnd) {
@@ -1222,6 +1243,25 @@ mod win_wallpaper {
 
         let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
+
+        // Let clicks inside the active click-interactive idle overlay pass straight to WebView2
+        let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if idle_raw != 0 {
+            let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
+            if IsWindow(Some(idle_hwnd)).as_bool() && IsWindowVisible(idle_hwnd).as_bool() {
+                let mut idle_rect = RECT::default();
+                if GetWindowRect(idle_hwnd, &mut idle_rect).is_ok()
+                    && ms.pt.x >= idle_rect.left
+                    && ms.pt.x < idle_rect.right
+                    && ms.pt.y >= idle_rect.top
+                    && ms.pt.y < idle_rect.bottom
+                {
+                    return CallNextHookEx(None, code, wparam, lparam);
+                }
+            } else {
+                IDLE_OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
+            }
+        }
 
         // Dynamically toggle WS_EX_TRANSPARENT on the single overlay window so empty space
         // between widgets never steals or blocks clicks on applications underneath.
@@ -2353,6 +2393,50 @@ mod win_wallpaper {
             }
         }
     }
+
+    pub fn apply_idle_overlay_win32_styles(
+        window: &WebviewWindow,
+        pos: (i32, i32),
+        size: (i32, i32),
+    ) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            IDLE_OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
+            unsafe {
+                let _ = enforce_borderless_overlay_hwnd(hwnd);
+
+                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let strip_ex = (WS_EX_APPWINDOW.0
+                    | WS_EX_WINDOWEDGE.0
+                    | WS_EX_CLIENTEDGE.0
+                    | WS_EX_DLGMODALFRAME.0
+                    | WS_EX_STATICEDGE.0
+                    | WS_EX_NOACTIVATE.0
+                    | WS_EX_TRANSPARENT.0) as isize;
+                let new_ex =
+                    (ex_style & !strip_ex) | (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0) as isize;
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    pos.0,
+                    pos.1,
+                    size.0.max(1),
+                    size.1.max(1),
+                    SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+
+    pub fn clear_idle_overlay_tracking() {
+        IDLE_OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2395,6 +2479,15 @@ mod win_wallpaper {
         _height: i32,
     ) {
     }
+
+    pub fn apply_idle_overlay_win32_styles(
+        _window: &WebviewWindow,
+        _pos: (i32, i32),
+        _size: (i32, i32),
+    ) {
+    }
+
+    pub fn clear_idle_overlay_tracking() {}
 
     pub fn attach_window_to_workerw(
         _app: &AppHandle,
@@ -2513,6 +2606,68 @@ fn close_single_overlay_window(app: &AppHandle) {
 
 fn close_all_overlay_windows(app: &AppHandle) {
     close_single_overlay_window(app);
+}
+
+#[tauri::command]
+fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
+    let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let logical_w = 520.0_f64;
+    let logical_h = 340.0_f64;
+    let phys_w = ((logical_w * scale).round() as i32).min(mon_w.max(320));
+    let phys_h = ((logical_h * scale).round() as i32).min(mon_h.max(240));
+    let pos_x = mon_x + ((mon_w - phys_w) / 2);
+    let pos_y = mon_y + ((mon_h - phys_h) / 2);
+
+    if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::apply_idle_overlay_win32_styles(&existing, (pos_x, pos_y), (phys_w, phys_h));
+        return Ok(());
+    }
+
+    let url = resolve_idle_overlay_url(&app);
+    let data_dir = resolve_webview_data_dir_handle(&app);
+
+    let win = WebviewWindowBuilder::new(&app, IDLE_OVERLAY_WINDOW_LABEL, WebviewUrl::External(url))
+        .title("")
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .resizable(false)
+        .focused(true)
+        .visible(false)
+        .inner_size(logical_w, logical_h)
+        .data_directory(data_dir)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .initialization_script(NO_CONTEXTMENU_SCRIPT)
+        .build()
+        .map_err(|e| format!("Failed creating idle overlay window: {e}"))?;
+
+    let _ = win.set_decorations(false);
+    let _ = win.set_shadow(false);
+    let _ = win.set_resizable(false);
+    let _ = win.set_skip_taskbar(true);
+    win_wallpaper::configure_webview_defaults(&win, true);
+    win_wallpaper::apply_idle_overlay_win32_styles(&win, (pos_x, pos_y), (phys_w, phys_h));
+
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
+    win_wallpaper::clear_idle_overlay_tracking();
+    if let Some(win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+        let _ = win.hide();
+        let _ = win.close();
+    }
+    Ok(())
 }
 
 fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
@@ -2728,6 +2883,8 @@ pub fn run() {
             set_desktop_companion_rect,
             play_alarm_sound,
             stop_alarm_sound,
+            show_idle_overlay,
+            hide_idle_overlay,
         ])
         .setup(|app| {
             let app_handle = app.handle();

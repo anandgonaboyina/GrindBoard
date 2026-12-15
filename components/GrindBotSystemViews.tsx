@@ -26,6 +26,7 @@ import {
   addDaysToDateKey,
 } from '@/lib/grindBotEngine';
 import GrindBotAvatar from './GrindBotAvatar';
+import IdleSettingsSection from './settings/IdleSettingsSection';
 import {
   AVAILABLE_GRINDBOT_CHARACTERS,
   PENDING_QUOTA_CHARACTERS,
@@ -2212,6 +2213,8 @@ export function GrindBotSettingsModal({
                 </div>
               </div>
             </section>
+
+            <IdleSettingsSection />
           </div>
         </div>
 

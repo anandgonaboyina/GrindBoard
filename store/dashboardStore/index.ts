@@ -6,6 +6,7 @@ import { filterActiveDeadlines, mergeDailyTimes } from './helpers';
 import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/lib/grindBotEngine';
 import { useTaskStore } from '@/store/taskStore';
 import { unlockAlarmAudio } from '@/lib/alarmAudio';
+import { markIdleActivity } from '@/lib/idleState';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
@@ -64,6 +65,7 @@ const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
   'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+  'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
@@ -248,16 +250,49 @@ export const useDashboardStore = create<DashboardState>()(
         queueSetting('grindBotMobileSize', safe);
         return { grindBotMobileSize: safe };
       }),
-      grindBotIdleNudgeEnabled: true,
+      grindBotIdleNudgeEnabled: false,
       setGrindBotIdleNudgeEnabled: (enabled) => set(() => {
         queueSetting('grindBotIdleNudgeEnabled', enabled);
-        return { grindBotIdleNudgeEnabled: enabled };
+        queueSetting('idleOverlayEnabled', enabled);
+        return { grindBotIdleNudgeEnabled: enabled, idleOverlayEnabled: enabled };
       }),
       grindBotIdleNudgeMins: 15,
       setGrindBotIdleNudgeMins: (mins) => set(() => {
         const safe = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
         queueSetting('grindBotIdleNudgeMins', safe);
-        return { grindBotIdleNudgeMins: safe };
+        queueSetting('idleThresholdMins', safe);
+        return { grindBotIdleNudgeMins: safe, idleThresholdMins: safe };
+      }),
+
+      idleOverlayEnabled: false,
+      setIdleOverlayEnabled: (enabled) => set(() => {
+        queueSetting('idleOverlayEnabled', enabled);
+        queueSetting('grindBotIdleNudgeEnabled', enabled);
+        return { idleOverlayEnabled: enabled, grindBotIdleNudgeEnabled: enabled };
+      }),
+      idleThresholdMins: 15,
+      setIdleThresholdMins: (mins) => set(() => {
+        const safe = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
+        queueSetting('idleThresholdMins', safe);
+        queueSetting('grindBotIdleNudgeMins', safe);
+        return { idleThresholdMins: safe, grindBotIdleNudgeMins: safe };
+      }),
+      idleCooldownMins: 5,
+      setIdleCooldownMins: (mins) => set(() => {
+        const safe = Math.max(1, Math.min(120, Math.round(Number(mins) || 5)));
+        queueSetting('idleCooldownMins', safe);
+        return { idleCooldownMins: safe };
+      }),
+      idleQuoteSource: 'both',
+      setIdleQuoteSource: (source) => set(() => {
+        const safe = source === 'custom' || source === 'default' || source === 'both' ? source : 'both';
+        queueSetting('idleQuoteSource', safe);
+        return { idleQuoteSource: safe };
+      }),
+      useDefaultQuotes: true,
+      setUseDefaultQuotes: (useDefault) => set(() => {
+        queueSetting('useDefaultQuotes', useDefault);
+        return { useDefaultQuotes: useDefault };
       }),
 
       grindTargets: [],
@@ -287,12 +322,18 @@ export const useDashboardStore = create<DashboardState>()(
         return { grindTargets: updated };
       }),
       toggleGrindTargetToday: (id, dateKey) => set((state) => {
+        let completedNow = false;
         const updated = (state.grindTargets || []).map((t) => {
           if (t.id !== id) return t;
-          return isTargetCompletedOn(t, dateKey)
+          const wasCompleted = isTargetCompletedOn(t, dateKey);
+          if (!wasCompleted) completedNow = true;
+          return wasCompleted
             ? undoTargetOnDate(t, dateKey)
             : completeTargetOnDate(t, dateKey);
         });
+        if (completedNow && typeof window !== 'undefined') {
+          markIdleActivity();
+        }
         queueSetting('grindTargets', updated);
         return { grindTargets: updated };
       }),
@@ -319,6 +360,9 @@ export const useDashboardStore = create<DashboardState>()(
           return { ...t, focusSpentByDate: prevMap };
         });
         if (!touched) return state;
+        if (typeof window !== 'undefined') {
+          markIdleActivity();
+        }
         queueSetting('grindTargets', updated);
         return { grindTargets: updated };
       }),
@@ -419,7 +463,7 @@ export const useDashboardStore = create<DashboardState>()(
       timerTrigger: null,
 
       triggerTimer: (mins, taskId, taskTitle) => set((state) => {
-        if (typeof window !== 'undefined' && state.enableAlarmSound) {
+        if (typeof window !== 'undefined' && (state.enableAlarmSound ?? true)) {
           unlockAlarmAudio(state.alarmSound);
         }
         const currentZ = state.widgetZIndices || {};
@@ -428,14 +472,6 @@ export const useDashboardStore = create<DashboardState>()(
           timerTrigger: { mins, ts: Date.now(), taskId, taskTitle }, showTimer: true, isTimerOpen: true, isHidden: false,
           hideConfig: { ...state.hideConfig, timer: false }, mobileHideConfig: { ...state.mobileHideConfig, timer: false },
           widgetZIndices: { ...currentZ, timer: maxZ + 1 }
-        };
-      }),
-      triggerTestTimer: (seconds = 3) => set((state) => {
-        if (typeof window !== 'undefined' && state.enableAlarmSound) {
-          unlockAlarmAudio(state.alarmSound);
-        }
-        return {
-          timerTrigger: { mins: 0, seconds: Math.max(1, Math.round(seconds)), ts: Date.now() },
         };
       }),
 
@@ -783,6 +819,24 @@ export const useDashboardStore = create<DashboardState>()(
           persistedState.timerInitialMins = null; persistedState.timerDeviceId = null; persistedState.timerLastSavedChunks = 0; persistedState.timerLastAlertedChunks = 0; persistedState.activeTaskId = null; persistedState.activeTaskTitle = null;
         }
         persistedState.isAlarmPlaying = false;
+        if (persistedState.enableAlarmSound === undefined) persistedState.enableAlarmSound = true;
+        // Keep Idle Overlay disabled by default unless explicitly opted in
+        if (persistedState.idleOverlayEnabled === undefined) {
+          persistedState.idleOverlayEnabled = false;
+          persistedState.grindBotIdleNudgeEnabled = false;
+        } else {
+          persistedState.grindBotIdleNudgeEnabled = Boolean(persistedState.idleOverlayEnabled);
+        }
+        if (persistedState.idleThresholdMins === undefined) {
+          persistedState.idleThresholdMins =
+            typeof persistedState.grindBotIdleNudgeMins === 'number'
+              ? persistedState.grindBotIdleNudgeMins
+              : 15;
+        }
+        persistedState.grindBotIdleNudgeMins = persistedState.idleThresholdMins;
+        if (persistedState.idleCooldownMins === undefined) persistedState.idleCooldownMins = 5;
+        if (persistedState.idleQuoteSource === undefined) persistedState.idleQuoteSource = 'both';
+        if (persistedState.useDefaultQuotes === undefined) persistedState.useDefaultQuotes = true;
         if (persistedState.hideConfig && currentState.hideConfig) persistedState.hideConfig = { ...currentState.hideConfig, ...persistedState.hideConfig };
         if (persistedState.mobileHideConfig && currentState.mobileHideConfig) persistedState.mobileHideConfig = { ...currentState.mobileHideConfig, ...persistedState.mobileHideConfig };
         if (!persistedState._focusPillDefaultsUpdated) {

@@ -330,11 +330,7 @@ function startSynthLoop(vol: number, loop: boolean, durationMs?: number): void {
 function stopNativeTauriAudioIfActive(caller: string): void {
   const s = getSingleton();
   if (!s.usingNativeAudio) return;
-  console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-    outcome: 'paused',
-    method: 'tauri-native',
-    caller,
-  });
+  void caller;
   s.usingNativeAudio = false;
   if (isTauriDesktop()) {
     void tauriInvoke('stop_alarm_sound');
@@ -349,18 +345,10 @@ function stopSingletonPlayback(caller: string): void {
   if (s.audioEl) {
     s.audioEl.onerror = null;
     s.audioEl.onended = null;
-    const wasPlaying = !s.audioEl.paused;
     try {
       s.audioEl.pause();
       s.audioEl.currentTime = 0;
     } catch {}
-    if (wasPlaying) {
-      console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-        outcome: 'paused',
-        method: 'html-audio',
-        caller,
-      });
-    }
   }
 }
 
@@ -379,15 +367,6 @@ async function tryNativeTauriAlarm(opts: {
     return false;
   }
 
-  console.log('[ALARM-TRACE]', '4_AUDIO_ELEMENT_PLAY', {
-    path: 'tauri-native',
-    src: opts.soundUrl,
-    volume: opts.volume,
-    loop: opts.loop,
-    durationMs: opts.durationMs ?? null,
-    isTauri: true,
-  });
-
   const res = await tauriInvoke<boolean>('play_alarm_sound', {
     soundUrl: opts.soundUrl,
     volume: opts.volume,
@@ -397,29 +376,13 @@ async function tryNativeTauriAlarm(opts: {
 
   if (opts.token !== s.token) {
     if (res) void tauriInvoke('stop_alarm_sound');
-    console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-      outcome: 'paused',
-      method: 'tauri-native',
-      caller: 'token-superseded',
-    });
     return false;
   }
 
   if (res === true) {
     s.usingNativeAudio = true;
-    console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-      outcome: 'resolved',
-      method: 'tauri-native',
-      src: opts.soundUrl,
-    });
     return true;
   }
-  console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-    outcome: 'rejected',
-    method: 'tauri-native',
-    src: opts.soundUrl,
-    error: 'play_alarm_sound returned non-true (falling back to WebView2 Audio)',
-  });
   return false;
 }
 
@@ -498,14 +461,6 @@ async function playOnSingleton(opts: {
 
   const el = ensureSingletonAudioElement();
   if (!el) {
-    console.log('[ALARM-TRACE]', '4_AUDIO_ELEMENT_PLAY', {
-      path: 'web-audio-synth',
-      src: srcUrl,
-      volume,
-      muted: false,
-      readyState: 0,
-      reason: 'no-HTMLAudioElement',
-    });
     startSynthLoop(volume, loop, durationMs);
     return;
   }
@@ -545,12 +500,6 @@ async function playOnSingleton(opts: {
   const handlePlaybackFailure = async (err?: unknown) => {
     if (token !== s.token) return;
     const errName = (err as { name?: string })?.name || '';
-    console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-      outcome: 'rejected',
-      method: 'html-audio',
-      src: srcUrl,
-      error: errName || String(err || el.error?.message || 'unknown'),
-    });
     console.warn('Singleton audio playback failed, trying fallback:', err);
 
     if (retryAbort && errName === 'AbortError') {
@@ -599,13 +548,6 @@ async function playOnSingleton(opts: {
     }
 
     if (token === s.token) {
-      console.log('[ALARM-TRACE]', '4_AUDIO_ELEMENT_PLAY', {
-        path: 'web-audio-synth',
-        src: srcUrl,
-        volume,
-        muted: false,
-        readyState: el.readyState,
-      });
       startSynthLoop(volume, loop, durationMs);
     }
   };
@@ -614,30 +556,10 @@ async function playOnSingleton(opts: {
     void handlePlaybackFailure(el.error);
   };
 
-  console.log('[ALARM-TRACE]', '4_AUDIO_ELEMENT_PLAY', {
-    path: 'html-audio',
-    src: srcUrl,
-    volume: el.volume,
-    muted: el.muted,
-    readyState: el.readyState,
-    loop: el.loop,
-    unlocked: s.unlocked,
-    activeKind: s.activeKind,
-    alarmOwner: s.alarmOwner,
-    isTauri: isTauriDesktop(),
-  });
-
   try {
     await el.play();
     if (token === s.token) {
       s.unlocked = true;
-      console.log('[ALARM-TRACE]', '5_AUDIO_OUTCOME', {
-        outcome: 'resolved',
-        method: 'html-audio',
-        src: srcUrl,
-        pausedAfterPlay: el.paused,
-        currentTime: el.currentTime,
-      });
     }
   } catch (err) {
     await handlePlaybackFailure(err);
@@ -657,14 +579,6 @@ export async function startAlarmLoop(opts: {
   source?: AlarmSource;
 }): Promise<void> {
   if (typeof window === 'undefined') return;
-  console.log('[ALARM-TRACE]', '3_ALARM_TRIGGER_ENTER', {
-    caller: `startAlarmLoop(${opts.source ?? 'timer'})`,
-    isOverlayWindow: Boolean(opts.isOverlayWindow),
-    isOverlayRoute: window.location.pathname.startsWith('/overlay'),
-    soundUrl: opts.soundUrl,
-    volume: opts.volume,
-    isTauri: isTauriDesktop(),
-  });
   // Only the persistent main window owns audio playback; /overlay never plays or suppresses main.
   if (opts.isOverlayWindow) return;
 

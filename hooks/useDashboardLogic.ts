@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { fetchQuote } from '@/utils/quoteEngine';
 
 // Shared helper to advance to the next available valid wallpaper for desktop or mobile
 export async function cycleNextWallpaper(isMobile: boolean) {
@@ -143,21 +142,12 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
     return () => { if (calendarTimeoutRef.current) clearTimeout(calendarTimeoutRef.current); };
   }, [useDashboardStore.getState().isCalendarBusy, useDashboardStore.getState().isCalendarOpen, _hasHydrated]);
 
-  // --- Quotes & Countdowns Initialization ---
+  // --- Countdowns Initialization ---
   useEffect(() => {
     if (!_hasHydrated) return;
-    const showQuotePopup = useDashboardStore.getState().showQuotePopup;
-    
-    const initialTimer = setTimeout(async () => showQuotePopup(await fetchQuote()), 5000);
-    const interval = setInterval(async () => showQuotePopup(await fetchQuote()), 30 * 60 * 1000);
 
     const autoOpen = useDashboardStore.getState().autoOpenCountdowns;
     if (autoOpen !== false) useDashboardStore.getState().setIsMobileCountdownsVisible(true);
-
-    return () => {
-      clearTimeout(initialTimer);
-      clearInterval(interval);
-    };
   }, [_hasHydrated]);
 
   // --- Auto Wallpaper Rollover Timer ---

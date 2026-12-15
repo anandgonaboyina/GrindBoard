@@ -19,6 +19,7 @@ import {
 import Tooltip from './Tooltip';
 import ConfirmationModal from './ConfirmationModal';
 import { broadcastOverlayMessage } from '@/lib/desktopOverlay';
+import { markIdleActivity } from '@/lib/idleState';
 
 export default function Timer({
   isOverlayMode = false,
@@ -119,15 +120,6 @@ export default function Timer({
 
   const startTimer = (seconds: number, isTask = false) => {
     if (isOverlayMode) {
-      console.log('[ALARM-TRACE]', '1_TIMER_START', {
-        caller: 'OverlayTimerUI',
-        seconds,
-        timerEndAt: Date.now() + seconds * 1000,
-        enableAlarmSound: store.enableAlarmSound,
-        isAlarmPlaying: store.isAlarmPlaying,
-        volume: store.alarmVolume ?? 1,
-        selectedRingtone: store.alarmSound,
-      });
       broadcastOverlayMessage({ type: 'START_CUSTOM_TIMER', seconds });
       return;
     }
@@ -158,16 +150,8 @@ export default function Timer({
       }
     } else if (store.timerPausedLeft !== null) {
       const newEndAt = Date.now() + store.timerPausedLeft * 1000;
-      console.log('[ALARM-TRACE]', '1_TIMER_START', {
-        caller: forceVisible ? 'TopPillTimerResume' : 'DashboardTimerResume',
-        seconds: store.timerPausedLeft,
-        timerEndAt: newEndAt,
-        enableAlarmSound: store.enableAlarmSound,
-        isAlarmPlaying: store.isAlarmPlaying,
-        volume: store.alarmVolume ?? 1,
-        selectedRingtone: store.alarmSound,
-      });
-      if (store.enableAlarmSound) unlockAlarmAudio(store.alarmSound);
+      if (store.enableAlarmSound ?? true) unlockAlarmAudio(store.alarmSound);
+      markIdleActivity();
       store.setTimerEndAt(newEndAt);
       store.setTimerPausedLeft(null);
       store.setTimerDeviceId(getDeviceId());
@@ -392,7 +376,7 @@ export default function Timer({
         title="Resume Session"
         message={<div className="flex flex-col gap-2"><p className="text-white/80">You were away for an extended period of time.</p><p className="text-white">Your session paused automatically at <strong className="text-blue-300">({pausedAtString || 'your last active time'})</strong>, <strong className="text-amber-400 font-bold">no extra hours added</strong> while away.</p><p className="text-white/80 mt-2">Do you want to continue your session from exactly where you left off?</p></div>}
         confirmText="Yes, Continue" cancelText="Cancel"
-        onConfirm={() => { setShowContinuePrompt(false); setShowResumeModal(false); if (store.timerPausedLeft !== null) { if (store.enableAlarmSound) unlockAlarmAudio(store.alarmSound); store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000); store.setTimerPausedLeft(null); store.setTimerDeviceId(getDeviceId()); updateInteraction(); forcePushTimerState(); } }}
+        onConfirm={() => { setShowContinuePrompt(false); setShowResumeModal(false); if (store.timerPausedLeft !== null) { if (store.enableAlarmSound ?? true) unlockAlarmAudio(store.alarmSound); markIdleActivity(); store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000); store.setTimerPausedLeft(null); store.setTimerDeviceId(getDeviceId()); updateInteraction(); forcePushTimerState(); } }}
       />
 
       {/* 3-Hour Deadman Switch */}

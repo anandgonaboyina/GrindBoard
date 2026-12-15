@@ -127,6 +127,17 @@ export interface DashboardState {
   grindBotIdleNudgeMins: number;
   setGrindBotIdleNudgeMins: (mins: number) => void;
 
+  idleOverlayEnabled: boolean;
+  setIdleOverlayEnabled: (enabled: boolean) => void;
+  idleThresholdMins: number;
+  setIdleThresholdMins: (mins: number) => void;
+  idleCooldownMins: number;
+  setIdleCooldownMins: (mins: number) => void;
+  idleQuoteSource: 'custom' | 'default' | 'both';
+  setIdleQuoteSource: (source: 'custom' | 'default' | 'both') => void;
+  useDefaultQuotes: boolean;
+  setUseDefaultQuotes: (useDefault: boolean) => void;
+
   grindTargets: GrindTarget[];
   setGrindTargets: (targets: GrindTarget[]) => void;
   addGrindTarget: (target: Omit<GrindTarget, 'id' | 'completedDates' | 'createdAt'>) => void;
@@ -182,9 +193,8 @@ export interface DashboardState {
   selectedGroupId: string | null;
   setSelectedGroupId: (id: string | null) => void;
 
-  timerTrigger: { mins: number; seconds?: number; ts: number; taskId?: string; taskTitle?: string } | null;
+  timerTrigger: { mins: number; ts: number; taskId?: string; taskTitle?: string } | null;
   triggerTimer: (mins: number, taskId?: string, taskTitle?: string) => void;
-  triggerTestTimer: (seconds?: number) => void;
 
   activeTaskId: string | null;
   activeTaskTitle: string | null;

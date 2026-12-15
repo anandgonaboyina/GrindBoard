@@ -13,6 +13,7 @@ import { getDeviceId } from '@/utils/deviceId';
 import Tooltip from './Tooltip';
 import { forcePushTimerState } from '@/store/dashboardStore/sync';
 import { broadcastOverlayMessage } from '@/lib/desktopOverlay';
+import { markIdleActivity } from '@/lib/idleState';
 import { processStopwatchChunks } from '@/lib/timerSession';
 
 const STOPWATCH_LAST_TICK_KEY = 'stopwatch_last_tick';
@@ -73,7 +74,7 @@ export default function Stopwatch({
   const handleStartClick = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!isRunning) {
-      if (store.enableAlarmSound && typeof window !== 'undefined') {
+      if ((store.enableAlarmSound ?? true) && typeof window !== 'undefined') {
         unlockAlarmAudio(store.alarmSound);
       }
       setShowStartPrompt(true);
@@ -97,6 +98,9 @@ export default function Stopwatch({
     store.setStopwatchDeviceId(getDeviceId());
     setIsRunning(true);
     if (typeof window !== 'undefined') {
+      markIdleActivity();
+    }
+    if (typeof window !== 'undefined') {
       localStorage.removeItem('stopwatch_paused_secs');
       localStorage.setItem(STOPWATCH_LAST_TICK_KEY, Date.now().toString());
     }
@@ -104,7 +108,7 @@ export default function Stopwatch({
     forcePushTimerState();
     if (typeof window !== 'undefined' && window.innerWidth < 768) setTimeout(() => useDashboardStore.setState({ isStopwatchOpen: false }), 3000);
 
-    if (store.enableAlarmSound && typeof window !== 'undefined') {
+    if ((store.enableAlarmSound ?? true) && typeof window !== 'undefined') {
       unlockAlarmAudio(store.alarmSound);
     }
   };

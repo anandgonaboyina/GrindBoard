@@ -12,7 +12,6 @@ import BigClock from "@/components/BigClock";
 import Timer from "@/components/Timer";
 import Stopwatch from "@/components/Stopwatch";
 import TaskManager from "@/components/TaskManager";
-import QuotePopup from "@/components/QuotePopup";
 import StatsModal from "@/components/modals/StatsModal";
 import NotesManager from "@/components/NotesManager";
 import RoadmapManager from "@/components/RoadmapManager";
@@ -37,6 +36,7 @@ import GuidedTour from "@/components/GuidedTour";
 import GrindBot from "@/components/GrindBot";
 import OverlaySyncBridge from "@/components/OverlaySyncBridge";
 import PersistentTimerAudioManager from "@/components/PersistentTimerAudioManager";
+import IdleOverlayController from "@/components/IdleOverlayController";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 // Logic & Stores
 import { useDashboardStore } from "@/store/dashboardStore";
@@ -132,7 +132,6 @@ export default function Dashboard() {
   const bringToFront = useDashboardStore((state) => state.bringToFront);
 
   // Component Visibilities
-  const showQuote = useDashboardStore((state) => state.showQuote);
   const showTimer = useDashboardStore((state) => state.showTimer);
   const showStopwatch = useDashboardStore((state) => state.showStopwatch);
   const showCountdowns = useDashboardStore((state) => state.showCountdowns);
@@ -273,6 +272,7 @@ export default function Dashboard() {
       
       {_hasHydrated && (
       <main className="relative overflow-hidden overscroll-none w-full h-dvh max-h-dvh flex-1" style={{ zoom: activeDashboardScale }}>
+        <IdleOverlayController />
         <ConnectionStatusToast />
         <VideoBackground />
 
@@ -289,7 +289,6 @@ export default function Dashboard() {
         <div className={isPanicHidden ? 'hidden' : 'block'}>
 
           {/* Independent UI Components */}
-          {showQuote && <div className={(!isHidden || !hideConfig.quote) ? 'block' : 'hidden'}><QuotePopup /></div>}
           {showStats && <div className={(!isHidden || !hideConfig.stats) ? 'block' : 'hidden'}><StatsModal /></div>}
           <DayStartModal />
           {showNotes && <div className={(!isHidden || !hideConfig.notes) ? 'block' : 'hidden'}><NotesManager /></div>}

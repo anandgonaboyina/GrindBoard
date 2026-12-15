@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useTaskStore } from '@/store/taskStore';
-import { fetchQuote } from '@/utils/quoteEngine';
+import { markIdleActivity } from '@/lib/idleState';
 
 export function useTaskManagerLogic() {
     const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -127,7 +127,7 @@ export function useTaskManagerLogic() {
         const task = currentTasks.find(t => t.id === id);
         taskStore.toggleTask(id, activeTab);
         if (task && !task.completed) {
-            dashboardStore.showQuotePopup(await fetchQuote());
+            markIdleActivity();
         }
     };
 

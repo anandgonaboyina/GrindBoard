@@ -150,11 +150,7 @@ export default function OverlaySyncBridge({
           st.triggerTimer(Math.max(1, msg.mins || 25));
           break;
         case 'START_CUSTOM_TIMER':
-          if (msg.seconds && msg.seconds < 60) {
-            st.triggerTestTimer(msg.seconds);
-          } else {
-            st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
-          }
+          st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
           break;
         case 'STOP_TIMER':
           st.setIsAlarmPlaying(false);

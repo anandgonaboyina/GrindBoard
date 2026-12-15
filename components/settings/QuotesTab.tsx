@@ -12,8 +12,11 @@ interface QuotesTabProps {
 export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps) {
   const {
     customQuotes, setCustomQuotes,
-    useCustomQuotes, setUseCustomQuotes,
+    idleQuoteSource, setIdleQuoteSource,
+    useDefaultQuotes, setUseDefaultQuotes,
   } = useDashboardStore();
+  const effectiveSource = idleQuoteSource || 'both';
+  const effectiveDefaultQuotes = useDefaultQuotes ?? true;
 
   const [newQuoteText, setNewQuoteText] = useState('');
   const [newQuoteAuthor, setNewQuoteAuthor] = useState('');
@@ -74,33 +77,69 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
       <div className="flex items-start justify-between gap-2 px-1">
         <div className="flex flex-col">
           <h3 className="text-sm md:text-base font-bold text-white/90 tracking-tight">Quotes Settings</h3>
-          <p className="text-white/50 text-[10px] md:text-[11px] leading-snug break-words mt-0.5">Manage your custom motivational quotes for the dashboard.</p>
+          <p className="text-white/50 text-[10px] md:text-[11px] leading-snug break-words mt-0.5">Choose quote pools and manage custom quotes shown in the Idle Time &amp; Quote Overlay.</p>
         </div>
       </div>
 
-      {/* Main Toggle */}
-      <div 
-        className="group flex flex-row items-center justify-between p-2.5 md:p-3 rounded-xl bg-white/[0.02] border border-white/5 hover:border-white/10 gap-3 shadow-sm transition-colors cursor-pointer"
-        onClick={() => setUseCustomQuotes(!useCustomQuotes)}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className={`p-2 rounded-lg border shrink-0 transition-colors ${useCustomQuotes ? 'bg-pink-500/20 border-pink-500/30' : 'bg-white/5 border-white/10 group-hover:bg-white/10'}`}>
-            <MessageSquare className={`w-4 h-4 transition-colors ${useCustomQuotes ? 'text-pink-400' : 'text-white/40 group-hover:text-white/60'}`} />
-          </div>
+      {/* Quote Pool Mode Selector */}
+      <div className="flex flex-col gap-2.5 p-2.5 md:p-3 rounded-xl bg-white/[0.02] border border-white/5 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex flex-col min-w-0">
-            <span className="font-bold text-[11px] md:text-xs text-white/90 break-words">Use Custom Quotes</span>
-            <span className="text-[9px] md:text-[10px] text-white/50 leading-snug mt-0.5 break-words">Show your custom list instead of system defaults</span>
+            <span className="font-bold text-[11px] md:text-xs text-white/90">Idle Overlay Quote Source</span>
+            <span className="text-[9px] md:text-[10px] text-white/50 leading-snug mt-0.5">Pick non-repeating quotes from Custom, Default Time Quotes, or Both.</span>
           </div>
         </div>
-        <button
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 outline-none ${useCustomQuotes ? 'bg-pink-500' : 'bg-white/10 group-hover:bg-white/20'}`}
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              { id: 'custom', label: 'Custom Quotes', desc: 'Your saved list' },
+              { id: 'default', label: 'Default Time Quotes', desc: 'Built-in focus quotes' },
+              { id: 'both', label: 'Both Pools', desc: 'Combined rotation' },
+            ] as const
+          ).map((opt) => {
+            const active = effectiveSource === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setIdleQuoteSource(opt.id)}
+                className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-pink-500/20 border-pink-400/70 text-white'
+                    : 'bg-black/30 border-white/10 text-white/65 hover:text-white hover:border-white/20'
+                }`}
+              >
+                <div className="text-[10px] md:text-[11px] font-bold leading-tight">{opt.label}</div>
+                <div className="text-[8.5px] md:text-[9px] text-white/50 mt-0.5">{opt.desc}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Toggle Default Hardcoded Quotes */}
+        <div
+          className="group flex flex-row items-center justify-between p-2.5 rounded-xl bg-black/30 border border-white/5 hover:border-white/10 gap-3 transition-colors cursor-pointer"
+          onClick={() => setUseDefaultQuotes(!effectiveDefaultQuotes)}
         >
-          <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${useCustomQuotes ? 'translate-x-4.5' : 'translate-x-1'}`} />
-        </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className={`p-1.5 rounded-lg border shrink-0 transition-colors ${effectiveDefaultQuotes ? 'bg-emerald-500/20 border-emerald-500/30' : 'bg-white/5 border-white/10'}`}>
+              <MessageSquare className={`w-3.5 h-3.5 transition-colors ${effectiveDefaultQuotes ? 'text-emerald-400' : 'text-white/40'}`} />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-bold text-[10.5px] md:text-[11px] text-white/90">Include Default Time Quotes</span>
+              <span className="text-[9px] text-white/50 leading-snug">Keep curated focus &amp; time-awareness quotes enabled in rotation</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 outline-none ${effectiveDefaultQuotes ? 'bg-emerald-500' : 'bg-white/10 group-hover:bg-white/20'}`}
+          >
+            <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${effectiveDefaultQuotes ? 'translate-x-4.5' : 'translate-x-1'}`} />
+          </button>
+        </div>
       </div>
 
-      {useCustomQuotes && (
-        <div className="flex flex-col gap-2.5 p-2.5 md:p-3 rounded-xl bg-black/20 border border-white/5 animate-in slide-in-from-top-2 duration-200">
+      <div className="flex flex-col gap-2.5 p-2.5 md:p-3 rounded-xl bg-black/20 border border-white/5">
           {/* Add new quote form */}
           <div className="bg-black/40 border border-white/5 rounded-xl p-2.5 md:p-3 flex flex-col gap-2 shadow-inner">
             <h4 className="text-[10px] md:text-[11px] font-bold text-white/80 uppercase tracking-widest flex items-center gap-1.5">
@@ -183,7 +222,6 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
             </ScrollableWithArrows>
           </div>
         </div>
-      )}
 
       {/* GRINDBOT CONTEXT-AWARE QUOTES INFO */}
       <div className="flex items-start gap-2.5 mt-1 bg-sky-500/10 border border-sky-400/25 rounded-xl p-3 shadow-sm">

@@ -7,20 +7,22 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
-  IDLE_NUDGE_COOLDOWN_MS,
   broadcastOverlayMessage,
   isTauriDesktop,
-  readIdleLastFocusAt,
-  readIdleNudgeCooldownUntil,
   resolveCompanionScreenPos,
   setIdleNudgeActiveState,
   tauriInvoke,
-  triggerIdleNudgeCooldown,
   useCompanionOverlayLayout,
   useDesktopOverlayVisibility,
   useWallpaperOccluded,
-  writeIdleLastFocusAt,
 } from '@/lib/desktopOverlay';
+import {
+  formatCooldownMMSS,
+  readIdleConfigSnapshot,
+  squeezeIdleOverlay,
+  useIdleSqueezeAnim,
+  useIdleState,
+} from '@/lib/idleState';
 import {
   computeGrindBotMood,
   computeTodayRankFromLeaderboard,
@@ -137,8 +139,8 @@ export default function GrindBot({
     setGrindBotLocked,
     grindBotDesktopSize,
     grindBotMobileSize,
-    grindBotIdleNudgeEnabled,
-    grindBotIdleNudgeMins,
+    idleOverlayEnabled,
+    idleCooldownMins,
     toggleHide,
   } = useDashboardStore();
 
@@ -407,11 +409,53 @@ export default function GrindBot({
   const onIdlePointChangedRef = useRef(onIdlePointChanged);
   onIdlePointChangedRef.current = onIdlePointChanged;
 
+  const idleState = useIdleState();
+  const isSqueezeAnimating = useIdleSqueezeAnim();
+  const [cooldownNow, setCooldownNow] = useState<number>(() => Date.now());
+
+  const effectiveIdleConfig = useMemo(() => {
+    const snap = readIdleConfigSnapshot();
+    if (isOverlayMode) return snap;
+    return {
+      ...snap,
+      enabled: Boolean(idleOverlayEnabled),
+      cooldownMins: Math.max(1, Number(idleCooldownMins) || snap.cooldownMins || 5),
+    };
+  }, [isOverlayMode, idleOverlayEnabled, idleCooldownMins, idleState.updatedAt]);
+
   const effectiveTimerEndAt = isOverlayMode ? (overlayTimerEndAt ?? timerEndAt) : timerEndAt;
   const effectiveStopwatchStartTime = isOverlayMode
     ? (overlayStopwatchStartTime ?? stopwatchStartTime)
     : stopwatchStartTime;
   const isFocusRunning = Boolean(effectiveTimerEndAt || effectiveStopwatchStartTime);
+
+  const isSnoozedCooldown =
+    effectiveIdleConfig.enabled &&
+    !isFocusRunning &&
+    idleState.phase === 'snoozed_cooldown' &&
+    Boolean(idleState.cooldownUntil && idleState.cooldownUntil > cooldownNow);
+
+  useEffect(() => {
+    if (!effectiveIdleConfig.enabled || idleState.phase !== 'snoozed_cooldown' || isFocusRunning) {
+      return;
+    }
+    setCooldownNow(Date.now());
+    const id = setInterval(() => setCooldownNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [effectiveIdleConfig.enabled, idleState.phase, idleState.cooldownUntil, isFocusRunning]);
+
+  const triggerCompanionSqueeze = useCallback(() => {
+    const mins = effectiveIdleConfig.cooldownMins || 5;
+    squeezeIdleOverlay(mins);
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'SQUEEZE_IDLE_OVERLAY', ts: Date.now() });
+    }
+    idlePointingRef.current = false;
+    setIsIdlePointing(false);
+    setPointDelta(null);
+    setIdleNudgeActiveState(false);
+    onIdlePointChangedRef.current?.();
+  }, [effectiveIdleConfig.cooldownMins, isOverlayMode]);
 
   const computeIdlePointDelta = useCallback((): { x: number; y: number } | null => {
     if (typeof document === 'undefined' || !companionRef.current) return null;
@@ -424,14 +468,15 @@ export default function GrindBot({
     const originX = isOverlayMode ? (overlayOriginCss?.x ?? 0) : 0;
     const originY = isOverlayMode ? (overlayOriginCss?.y ?? 0) : 0;
     const focusEl = document.querySelector('[data-tour="focus-pill"]');
-    let targetX = Math.min(viewW - 128, Math.round(viewW / 2) + 160);
-    let targetY = 10;
+    // Position Companion near the top-right of the Focus Pill, staying well clear of center idle modal
+    let targetX = Math.min(viewW - 140, Math.round(viewW / 2) + 210);
+    let targetY = 12;
 
     if (focusEl) {
       const pillRect = focusEl.getBoundingClientRect();
       if (pillRect.width > 0 && pillRect.height > 0) {
-        targetX = Math.max(12, Math.min(viewW - 128, Math.round(originX + pillRect.right + 22)));
-        targetY = Math.max(8, Math.min(viewH - 130, Math.round(originY + pillRect.top - 2)));
+        targetX = Math.max(12, Math.min(viewW - 140, Math.round(originX + pillRect.right + 26)));
+        targetY = Math.max(8, Math.min(Math.round(viewH * 0.24), Math.round(originY + pillRect.top - 2)));
       }
     }
 
@@ -449,8 +494,7 @@ export default function GrindBot({
     companionOverlayLayout,
   ]);
 
-  // Persistent wall-clock idle focus nudge: glides Companion to point at Focus Pill until a Timer/Stopwatch runs
-  // (or until dragged aside, which triggers a 5-minute cooldown).
+  // Synchronize Companion visual idle nudge state from unified idleState snapshot
   useEffect(() => {
     if (!_hasHydrated && !isOverlayMode) return;
     if (typeof window === 'undefined') return;
@@ -465,18 +509,14 @@ export default function GrindBot({
       }
     };
 
-    if (isFocusRunning) {
-      writeIdleLastFocusAt(Date.now());
-      clearNudge();
-      return;
-    }
-
     const activeHide = isMobile ? mobileHideConfig : hideConfig;
     const hiddenDesktop = !isOverlayMode && isHidden && (activeHide?.grindBot ?? activeHide?.manifestation ?? true);
     const hiddenOverlayComp = !isOverlayMode && isOverlayActiveFor('companion');
 
     if (
-      !grindBotIdleNudgeEnabled ||
+      !effectiveIdleConfig.enabled ||
+      isFocusRunning ||
+      idleState.phase !== 'idle_alert' ||
       (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenDesktop || hiddenOverlayComp)) ||
       effectiveGrindBotOpen ||
       Boolean(radialMenuState) ||
@@ -486,39 +526,25 @@ export default function GrindBot({
       return;
     }
 
-    const evaluateIdle = () => {
-      const now = Date.now();
-      const lastActiveAt = readIdleLastFocusAt();
-      const cooldownUntil = readIdleNudgeCooldownUntil();
-      const thresholdMs = Math.max(1, Number(grindBotIdleNudgeMins) || 15) * 60 * 1000;
-
-      if (now >= cooldownUntil && now - lastActiveAt >= thresholdMs) {
-        const delta = computeIdlePointDelta();
-        if (delta) {
-          setPointDelta((prev) =>
-            prev && prev.x === delta.x && prev.y === delta.y ? prev : delta,
-          );
-          if (!idlePointingRef.current) {
-            idlePointingRef.current = true;
-            setIsIdlePointing(true);
-            setIdleNudgeActiveState(true);
-            onIdlePointChangedRef.current?.();
-          }
-        }
-      } else {
-        clearNudge();
+    const delta = computeIdlePointDelta();
+    if (delta) {
+      setPointDelta((prev) =>
+        prev && prev.x === delta.x && prev.y === delta.y ? prev : delta,
+      );
+      if (!idlePointingRef.current) {
+        idlePointingRef.current = true;
+        setIsIdlePointing(true);
+        setIdleNudgeActiveState(true);
+        onIdlePointChangedRef.current?.();
       }
-    };
-
-    evaluateIdle();
-    const interval = setInterval(evaluateIdle, 3000);
-    return () => clearInterval(interval);
+    }
   }, [
     _hasHydrated,
     isOverlayMode,
+    effectiveIdleConfig.enabled,
     isFocusRunning,
-    grindBotIdleNudgeEnabled,
-    grindBotIdleNudgeMins,
+    idleState.phase,
+    idleState.updatedAt,
     showGrindBot,
     isPanicHidden,
     isHidden,
@@ -721,13 +747,9 @@ export default function GrindBot({
         if (!wasDraggedRef.current && isOverlayMode) {
           onDragActiveChange?.(true);
         }
-        // Dragging the companion aside while nudging activates a 5-minute cooldown before nudging again
-        if (idlePointingRef.current || pointDelta) {
-          idlePointingRef.current = false;
-          setIsIdlePointing(false);
-          setPointDelta(null);
-          triggerIdleNudgeCooldown(IDLE_NUDGE_COOLDOWN_MS);
-          onIdlePointChangedRef.current?.();
+        // Dragging the companion aside during idle_alert squeezes & snoozes the idle overlay
+        if (idlePointingRef.current || pointDelta || (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert')) {
+          triggerCompanionSqueeze();
         }
         wasDraggedRef.current = true;
         const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
@@ -824,25 +846,28 @@ export default function GrindBot({
                 : ''
           }`}
         >
-          {/* Idle Nudge Speech Cue (stays active until Timer/Stopwatch starts or user drags aside for 5m cooldown) */}
-          {isIdlePointing && (
+          {/* Idle Alert Squeeze Pill or Snoozed Cooldown Countdown Pill */}
+          {isIdlePointing ? (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                triggerIdleNudgeCooldown(IDLE_NUDGE_COOLDOWN_MS);
-                idlePointingRef.current = false;
-                setIsIdlePointing(false);
-                setPointDelta(null);
-                onIdlePointChangedRef.current?.();
+                triggerCompanionSqueeze();
               }}
               className="px-2.5 py-0.5 rounded-full bg-amber-400/95 hover:bg-amber-300 text-slate-950 text-[9.5px] font-black shadow-[0_0_16px_rgba(251,191,36,0.6)] flex items-center gap-1 cursor-pointer transition-all animate-bounce whitespace-nowrap"
-              title="Start a Timer or Stopwatch on the Focus Pill — or drag Companion / click to pause nudging for 5m"
+              title={`Click to squeeze & snooze for ${effectiveIdleConfig.cooldownMins}m`}
             >
-              <span>Idle {Math.max(1, Number(grindBotIdleNudgeMins) || 15)}m · Start Timer!</span>
+              <span>Idle &middot; Squeeze ({effectiveIdleConfig.cooldownMins}m)</span>
             </button>
-          )}
-          {/* Companion Clickable Body (Click: System | Right-click: Menu | Unlocked: Direct Drag) */}
+          ) : isSnoozedCooldown && idleState.cooldownUntil ? (
+            <span
+              className="px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-sky-400/40 text-sky-200 text-[9.5px] font-bold font-mono tabular-nums shadow-[0_0_12px_rgba(56,189,248,0.25)] whitespace-nowrap"
+              title="Idle overlay snoozed"
+            >
+              Snoozed &middot; {formatCooldownMMSS(idleState.cooldownUntil - cooldownNow)}
+            </span>
+          ) : null}
+          {/* Companion Clickable Body (Click: System or Squeeze | Right-click: Menu | Unlocked: Direct Drag) */}
           <button
             type="button"
             onPointerDown={handleCompanionPointerDown}
@@ -859,6 +884,10 @@ export default function GrindBot({
                 wasDraggedRef.current = false;
                 return;
               }
+              if (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert') {
+                triggerCompanionSqueeze();
+                return;
+              }
               setEffectiveGrindBotOpen(true);
             }}
             style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
@@ -868,18 +897,26 @@ export default function GrindBot({
                 : 'cursor-pointer'
             }`}
             title={
-              !isMobile && !effectiveLocked
-                ? 'Drag to move • Click for System • Right-click for Menu'
-                : 'Click for System • Right-click for Notes, Tasks, Timetable, Stats, Settings & Lock'
+              effectiveIdleConfig.enabled && idleState.phase === 'idle_alert'
+                ? `Click or drag to squeeze & snooze idle alert (${effectiveIdleConfig.cooldownMins}m)`
+                : !isMobile && !effectiveLocked
+                  ? 'Drag to move • Click for System • Right-click for Menu'
+                  : 'Click for System • Right-click for Notes, Tasks, Timetable, Stats, Settings & Lock'
             }
           >
-            <GrindBotAvatar
-              skin={activeSkin}
-              mood={mood}
-              size={isMobile ? activeMobilePx : activeDesktopPx}
-              isPointing={Boolean(pointDelta)}
-              showEmote={isOverlayMode}
-            />
+            <div
+              className={`transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                isSqueezeAnimating ? 'scale-x-[1.18] scale-y-[0.84]' : 'scale-100'
+              }`}
+            >
+              <GrindBotAvatar
+                skin={activeSkin}
+                mood={mood}
+                size={isMobile ? activeMobilePx : activeDesktopPx}
+                isPointing={Boolean(pointDelta)}
+                showEmote={isOverlayMode}
+              />
+            </div>
             {effectivePendingCount > 0 && (
               <span className="absolute -top-1 -right-1 z-30 min-w-[20px] h-[20px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.85)]">
                 {effectivePendingCount}

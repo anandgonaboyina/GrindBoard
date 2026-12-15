@@ -2,16 +2,8 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock, Timer as TimerIcon, VolumeX } from 'lucide-react';
+import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
 import { saveAudioToDB, deleteAudioFromDB } from '@/lib/indexedDB';
-import {
-  OVERLAY_BROADCAST_CHANNEL,
-  OVERLAY_SNAPSHOT_STORAGE_KEY,
-  OverlayCommand,
-  OverlayDashboardSnapshot,
-  broadcastOverlayMessage,
-  readOverlaySnapshot,
-} from '@/lib/desktopOverlay';
 import {
   startAlarmLoop,
   startPreviewAudio,
@@ -46,51 +38,13 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
     enableAlarmVibration, setEnableAlarmVibration,
     taskIntervalAlertMins, setTaskIntervalAlertMins,
     taskIntervalRingSecs, setTaskIntervalRingSecs,
-    timerEndAt, isAlarmPlaying, triggerTestTimer, setIsAlarmPlaying,
   } = useDashboardStore();
+  const effectiveEnableAlarmSound = enableAlarmSound ?? true;
 
   const audioFileInputRef = useRef<HTMLInputElement>(null);
   const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
   const [isTestingAlarm, setIsTestingAlarm] = useState(false);
-  const [testCountdownSecs, setTestCountdownSecs] = useState<number | null>(null);
-  const [overlaySnap, setOverlaySnap] = useState<OverlayDashboardSnapshot | null>(null);
   const testAlarmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const isOverlayRoute =
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
-  const effectiveTimerEndAt = isOverlayRoute ? (overlaySnap?.timerEndAt ?? null) : timerEndAt;
-  const effectiveAlarmPlaying = isOverlayRoute ? Boolean(overlaySnap?.isAlarmPlaying) : isAlarmPlaying;
-
-  useEffect(() => {
-    if (!isOverlayRoute) return;
-    setOverlaySnap(readOverlaySnapshot());
-    broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
-
-    const onStorage = (ev: StorageEvent) => {
-      if (ev.key === OVERLAY_SNAPSHOT_STORAGE_KEY && ev.newValue) {
-        try {
-          setOverlaySnap(JSON.parse(ev.newValue));
-        } catch {}
-      }
-    };
-    const ch =
-      typeof BroadcastChannel !== 'undefined'
-        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
-        : null;
-    if (ch) {
-      ch.onmessage = (ev) => {
-        const msg = ev.data as OverlayCommand;
-        if (msg?.type === 'DASHBOARD_SNAPSHOT') {
-          setOverlaySnap(msg.snapshot);
-        }
-      };
-    }
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      ch?.close();
-    };
-  }, [isOverlayRoute]);
 
   const stopPreviewAudio = () => {
     stopPreviewAudioPlayback();
@@ -112,63 +66,12 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
   };
 
   useEffect(() => {
-    if (!effectiveTimerEndAt) {
-      setTestCountdownSecs(null);
-      return;
-    }
-    const update = () => {
-      const left = Math.max(0, Math.ceil((effectiveTimerEndAt - Date.now()) / 1000));
-      setTestCountdownSecs(left);
-    };
-    update();
-    const id = setInterval(update, 200);
-    return () => clearInterval(id);
-  }, [effectiveTimerEndAt]);
-
-  useEffect(() => {
     return () => {
       stopPreviewAudio();
       if (testAlarmTimeoutRef.current) clearTimeout(testAlarmTimeoutRef.current);
       stopAlarmPlayback('sound-test');
     };
   }, []);
-
-  const handleTest3sTimer = () => {
-    stopPreviewAudio();
-    if (testAlarmTimeoutRef.current) {
-      clearTimeout(testAlarmTimeoutRef.current);
-      testAlarmTimeoutRef.current = null;
-    }
-    if (isTestingAlarm) {
-      stopAlarmPlayback('sound-test');
-      setIsTestingAlarm(false);
-    }
-    if (effectiveAlarmPlaying) {
-      if (isOverlayRoute) {
-        broadcastOverlayMessage({ type: 'STOP_ALARM' });
-      } else {
-        setIsAlarmPlaying(false);
-        stopAlarmPlayback('timer');
-      }
-      return;
-    }
-    console.log('[ALARM-TRACE]', '1_TIMER_START', {
-      caller: 'SoundTab_Test3sTimer',
-      seconds: 3,
-      timerEndAt: Date.now() + 3000,
-      enableAlarmSound,
-      isAlarmPlaying: effectiveAlarmPlaying,
-      volume: alarmVolume ?? 1,
-      selectedRingtone: alarmSound,
-      isOverlayRoute,
-    });
-    unlockAlarmAudio(alarmSound);
-    if (isOverlayRoute) {
-      broadcastOverlayMessage({ type: 'START_CUSTOM_TIMER', seconds: 3 });
-    } else {
-      triggerTestTimer(3);
-    }
-  };
 
   const handleTestActiveAlarm = () => {
     stopPreviewAudio();
@@ -181,16 +84,6 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
       setIsTestingAlarm(false);
       return;
     }
-    console.log('[ALARM-TRACE]', '1_TIMER_START', {
-      caller: 'SoundTab_TestSound',
-      seconds: 0,
-      timerEndAt: null,
-      enableAlarmSound,
-      isAlarmPlaying: effectiveAlarmPlaying,
-      volume: alarmVolume ?? 1,
-      selectedRingtone: alarmSound,
-      isOverlayRoute,
-    });
     unlockAlarmAudio(alarmSound);
     setIsTestingAlarm(true);
     void startAlarmLoop({
@@ -427,35 +320,6 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleTest3sTimer}
-                title="Start a 3-second countdown and switch windows to verify alarm rings at 00:00"
-                className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
-                  effectiveAlarmPlaying
-                    ? 'bg-red-500/25 border-red-400/60 text-red-200 animate-pulse'
-                    : testCountdownSecs !== null && testCountdownSecs > 0
-                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 animate-pulse'
-                      : 'bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/35 text-sky-200'
-                }`}
-              >
-                {effectiveAlarmPlaying ? (
-                  <>
-                    <VolumeX className="w-3 h-3" />
-                    <span>Stop Ring</span>
-                  </>
-                ) : testCountdownSecs !== null && testCountdownSecs > 0 ? (
-                  <>
-                    <TimerIcon className="w-3 h-3" />
-                    <span>Ringing in {testCountdownSecs}s...</span>
-                  </>
-                ) : (
-                  <>
-                    <TimerIcon className="w-3 h-3" />
-                    <span>Test 3s Timer</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
                 onClick={handleTestActiveAlarm}
                 className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
                   isTestingAlarm
@@ -470,9 +334,9 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
           </div>
 
           <div className="flex flex-col gap-1 mt-0.5">
-            {!enableAlarmSound && (
+            {!effectiveEnableAlarmSound && (
               <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10px] font-semibold">
-                Enable Alarm Sound is currently OFF — Test 3s Timer and normal timers will stay silent until you turn it on below.
+                Enable Alarm Sound is currently OFF — timers will stay silent until you turn it on below.
               </div>
             )}
             {/* Auto Stop Timer */}
@@ -516,16 +380,16 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
             </div>
 
             {/* Enable Sound */}
-            <div className="group flex flex-row items-center justify-between p-2.5 rounded-lg bg-black/30 border border-white/5 gap-3 hover:border-white/10 transition-colors cursor-pointer" onClick={() => setEnableAlarmSound(!enableAlarmSound)}>
+            <div className="group flex flex-row items-center justify-between p-2.5 rounded-lg bg-black/30 border border-white/5 gap-3 hover:border-white/10 transition-colors cursor-pointer" onClick={() => setEnableAlarmSound(!effectiveEnableAlarmSound)}>
               <div className="flex items-center gap-2 min-w-0 pr-2">
-                <Music className={`w-3.5 h-3.5 shrink-0 transition-colors ${enableAlarmSound ? 'text-blue-400' : 'text-white/30 group-hover:text-white/50'}`} />
+                <Music className={`w-3.5 h-3.5 shrink-0 transition-colors ${effectiveEnableAlarmSound ? 'text-blue-400' : 'text-white/30 group-hover:text-white/50'}`} />
                 <div className="flex flex-col min-w-0">
                   <span className="text-[10px] md:text-[11px] font-bold text-white/90 break-words">Enable Alarm Sound</span>
                   <p className="text-[9px] text-white/50 leading-snug break-words">Play ringtone when timer completes.</p>
                 </div>
               </div>
-              <button className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors shrink-0 outline-none ${enableAlarmSound ? 'bg-blue-500' : 'bg-white/10 group-hover:bg-white/20'}`}>
-                <span className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${enableAlarmSound ? 'translate-x-4' : 'translate-x-1'}`} />
+              <button className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors shrink-0 outline-none ${effectiveEnableAlarmSound ? 'bg-blue-500' : 'bg-white/10 group-hover:bg-white/20'}`}>
+                <span className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${effectiveEnableAlarmSound ? 'translate-x-4' : 'translate-x-1'}`} />
               </button>
             </div>
 

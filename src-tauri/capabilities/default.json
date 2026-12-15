@@ -4,7 +4,8 @@
   "description": "Default capability for GrindBoard Wallpaper main and overlay windows",
   "windows": [
     "main",
-    "overlay"
+    "overlay",
+    "idle-overlay"
   ],
   "remote": {
     "urls": [

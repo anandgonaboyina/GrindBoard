@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { Plus, Play, Trash2, CheckCircle, Circle, Clock, RotateCcw, Filter, BellRing, ClipboardList, Info, X, ArrowRight, ArrowLeft, Sparkles, GripVertical } from 'lucide-react';
-import { fetchQuote } from '@/utils/quoteEngine';
+import { markIdleActivity } from '@/lib/idleState';
 import ScrollableWithArrows from './ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
 
@@ -28,7 +28,7 @@ export default function GroupTaskManager({
     compactMode = false,
     isCollapsed = false
 }: GroupTaskManagerProps) {
-    const { userGroups, setUserGroups, triggerTimer, isTaskManagerOpen, showQuotePopup, activeTaskId, isTaskIntervalAlertEnabled, setIsTaskIntervalAlertEnabled, taskIntervalAlertMins, setTaskIntervalAlertMins } = useDashboardStore();
+    const { userGroups, setUserGroups, triggerTimer, isTaskManagerOpen, activeTaskId, isTaskIntervalAlertEnabled, setIsTaskIntervalAlertEnabled, taskIntervalAlertMins, setTaskIntervalAlertMins } = useDashboardStore();
     const group = userGroups.find(g => g._id === groupId);
 
     const username = typeof window !== 'undefined' ? localStorage.getItem('dashboard_username') : '';
@@ -329,8 +329,7 @@ export default function GroupTaskManager({
         await updateCompletionInDB(id, newCompleted, comp.timeSpent);
 
         if (newCompleted) {
-            const q = await fetchQuote();
-            showQuotePopup(q);
+            markIdleActivity();
         }
     };
 

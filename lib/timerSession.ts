@@ -10,6 +10,7 @@ import {
   stopIntervalChime,
   unlockAlarmAudio,
 } from '@/lib/alarmAudio';
+import { markIdleActivity } from '@/lib/idleState';
 
 export const processTimerChunks = (
   currentRemainingSecs: number,
@@ -101,10 +102,11 @@ export async function scheduleTimerNotification(targetTime: number): Promise<voi
     Notification.permission === 'granted'
   ) {
     const st = useDashboardStore.getState();
+    const soundEnabled = st.enableAlarmSound ?? true;
     const title =
-      st.enableAlarmSound && st.enableAlarmVibration
+      soundEnabled && st.enableAlarmVibration
         ? 'PWA_ALARM_RING_VIBRATE'
-        : st.enableAlarmSound
+        : soundEnabled
           ? 'PWA_ALARM_RING'
           : st.enableAlarmVibration
             ? 'PWA_ALARM_VIBRATE'
@@ -116,7 +118,7 @@ export async function scheduleTimerNotification(targetTime: number): Promise<voi
       await reg.showNotification(title, {
         body: 'Session ended.',
         icon: '/icon-192x192.png',
-        silent: !st.enableAlarmSound,
+        silent: !soundEnabled,
         requireInteraction: true,
         tag: 'alarm-alert',
         showTrigger: new TriggerCtor(targetTime),
@@ -131,18 +133,12 @@ export function startTimerSession(
 ): void {
   const st = useDashboardStore.getState();
   const endAt = Date.now() + seconds * 1000;
-  console.log('[ALARM-TRACE]', '1_TIMER_START', {
-    caller: options.caller ?? (options.isTest ? 'Test3sTimer' : options.isTask ? 'TaskTimer' : 'MainTimer'),
-    seconds,
-    timerEndAt: endAt,
-    enableAlarmSound: st.enableAlarmSound,
-    isAlarmPlaying: st.isAlarmPlaying,
-    volume: st.alarmVolume ?? 1,
-    selectedRingtone: st.alarmSound,
-    isOverlayRoute: typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay'),
-  });
+  const soundEnabled = st.enableAlarmSound ?? true;
+  if (typeof window !== 'undefined') {
+    markIdleActivity();
+  }
 
-  if (st.enableAlarmSound && typeof window !== 'undefined') {
+  if (soundEnabled && typeof window !== 'undefined') {
     unlockAlarmAudio(st.alarmSound);
   }
 

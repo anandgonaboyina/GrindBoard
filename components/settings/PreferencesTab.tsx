@@ -5,6 +5,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { CompanionPickerModal } from '@/components/GrindBotSystemViews';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
+import IdleSettingsSection from './IdleSettingsSection';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -91,11 +92,9 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     dockOffset, setDockOffset,
     currentBgSrc, resetAllOffsets,
     lockedWidgets, toggleWidgetLock,
-    showQuote, showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
+    showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
     showGrindBot, setShowGrindBot, grindBotSkin,
     grindBotDesktopSize, setGrindBotDesktopSize, grindBotMobileSize, setGrindBotMobileSize,
-    grindBotIdleNudgeEnabled, setGrindBotIdleNudgeEnabled,
-    grindBotIdleNudgeMins, setGrindBotIdleNudgeMins,
     startTour, toggleSettings
   } = useDashboardStore();
   const [companionLayout, updateCompanionLayout] = useCompanionOverlayLayout();
@@ -103,7 +102,6 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
 
   // Optimized: Memoize the massive array of widget toggles so it doesn't rebuild on every render
   const widgetToggles = useMemo(() => [
-    { key: 'showQuote', icon: MessageSquare, label: 'Quote Box', color: 'text-purple-400', state: showQuote },
     { key: 'showTimer', icon: TimerIcon, label: 'Timer', color: 'text-yellow-400', state: showTimer },
     { key: 'showStopwatch', icon: Clock, label: 'Stopwatch', color: 'text-blue-400', state: showStopwatch },
     { key: 'showCountdowns', icon: Hourglass, label: 'Targets', color: 'text-indigo-400', state: showCountdowns },
@@ -120,7 +118,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     { key: 'showBgSwitcher', icon: ImageIcon, label: 'Bg Switch', color: 'text-green-300', state: showBgSwitcher },
     { key: 'showClock', icon: Clock, label: 'Big Clock', color: 'text-cyan-400', state: showClock },
   ], [
-    showQuote, showTimer, showStopwatch, showCountdowns, showVideoControls, showTodayWork, showTasks, showCalendar, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showClock
+    showTimer, showStopwatch, showCountdowns, showVideoControls, showTodayWork, showTasks, showCalendar, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showClock
   ]);
 
   return (
@@ -276,47 +274,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
               </div>
             </div>
           )}
-          {showGrindBot && (
-            <div className="flex flex-col gap-2 pt-2 border-t border-white/10">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-col min-w-0">
-                  <span className="text-[10px] text-white/85 font-bold">Idle Focus Nudge (Auto-Point)</span>
-                  <span className="text-[8.5px] text-white/50 leading-snug">
-                    Companion auto-moves to point at Focus Pill when no timer or stopwatch runs for the set time. Dragging it aside pauses nudging for 5 min.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setGrindBotIdleNudgeEnabled(!grindBotIdleNudgeEnabled)}
-                  className={`relative inline-flex h-4 w-8 items-center rounded-full transition-colors shrink-0 cursor-pointer ${
-                    grindBotIdleNudgeEnabled ? 'bg-amber-500' : 'bg-white/20'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white transition-transform ${
-                      grindBotIdleNudgeEnabled ? 'translate-x-4.5' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-              {grindBotIdleNudgeEnabled && (
-                <div className="flex items-center justify-between gap-2 bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5">
-                  <span className="text-[10px] text-white/75 font-bold">Idle Time Before Pointing</span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={grindBotIdleNudgeMins || 15}
-                      onChange={(e) => setGrindBotIdleNudgeMins(Number(e.target.value))}
-                      className="w-14 bg-black/50 border border-amber-400/35 rounded px-1.5 py-0.5 text-[11px] font-mono font-bold text-amber-300 text-center outline-none focus:border-amber-400"
-                    />
-                    <span className="text-[9.5px] text-white/50 font-semibold">min</span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {showGrindBot && <IdleSettingsSection compact />}
           {showGrindBot && (
             <div className="hidden sm:flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="flex flex-col">
