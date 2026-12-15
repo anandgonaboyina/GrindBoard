@@ -1,64 +1,24 @@
 'use client';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Play, Pause, Square, VolumeX, Check, ChevronUp, ChevronDown, BellRing, Clock, X, Loader2 } from 'lucide-react';
+import { Play, Pause, Square, VolumeX, Check, ChevronUp, ChevronDown, BellRing, Clock, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { useTaskStore } from '@/store/taskStore';
-import { fetchQuote } from '@/utils/quoteEngine';
-import { getLocalDateString } from '@/utils/date';
 import {
   attachGlobalAudioUnlockListeners,
-  playIntervalChime,
-  startAlarmLoop,
   stopAlarmPlayback,
   stopIntervalChime,
   unlockAlarmAudio,
 } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
-import { triggerInstantSave, checkTimerStillActiveInDB, forcePushTimerState, pushStreakToDB } from '@/store/dashboardStore/sync';
+import { forcePushTimerState } from '@/store/dashboardStore/sync';
+import {
+  saveAndClearActiveTaskTimer,
+  scheduleTimerNotification,
+  startTimerSession,
+} from '@/lib/timerSession';
 import Tooltip from './Tooltip';
 import ConfirmationModal from './ConfirmationModal';
 import { broadcastOverlayMessage } from '@/lib/desktopOverlay';
-
-// ----------------------------------------------------------------------------------
-//  ATOMIC LOCK (Placed OUTSIDE React to prevent duplicate-mount bugs)
-// ----------------------------------------------------------------------------------
-const processTimerChunks = (currentRemainingSecs: number, forceFinalize: boolean = false) => {
-  if (typeof window === 'undefined') return;
-  
-  const storeState = useDashboardStore.getState();
-  const taskStoreState = useTaskStore.getState();
-
-  if (!storeState.timerInitialMins || storeState.timerDeviceId !== getDeviceId()) return;
-
-  const elapsedSecs = (storeState.timerInitialMins * 60) - currentRemainingSecs;
-  if (elapsedSecs <= 0) return;
-
-  const totalMinsToSave = forceFinalize 
-    ? Math.floor(elapsedSecs / 60)         
-    : Math.floor(elapsedSecs / 300) * 5;   
-
-  const latestSavedChunks = storeState.timerLastSavedChunks || 0;
-  const savedMinsSoFar = latestSavedChunks * 5;
-  
-  const diffMins = totalMinsToSave - savedMinsSoFar;
-
-  if (diffMins > 0) {
-    storeState.setTimerLastSavedChunks(totalMinsToSave / 5);
-    storeState.addMins(getLocalDateString(), diffMins);
-
-    if (storeState.activeTaskId) {
-      storeState.updateTaskDuration(storeState.activeTaskId, diffMins);
-      if (taskStoreState && typeof taskStoreState.updateTaskDuration === 'function') {
-         taskStoreState.updateTaskDuration(storeState.activeTaskId, diffMins);
-      }
-      storeState.incrementGroupTaskTimeSpent(storeState.activeTaskId, diffMins);
-      storeState.logGrindTargetFocus(storeState.activeTaskId, getLocalDateString(), diffMins);
-    }
-    
-    forcePushTimerState();
-  }
-};
 
 export default function Timer({
   isOverlayMode = false,
@@ -73,18 +33,11 @@ export default function Timer({
   const effectiveAlarmPlaying = isOverlayMode
     ? Boolean(overlayAlarmPlaying ?? store.isAlarmPlaying)
     : store.isAlarmPlaying;
-  
-  const [customMins, setCustomMins] = useState<string>('');
-  const [isIntervalRinging, setIsIntervalRinging] = useState(false);
-  const [localTimeLeft, setLocalTimeLeft] = useState(0);
+  const isIntervalRinging = isOverlayMode ? false : store.isTimerIntervalRinging;
+  const showStillWorkingPrompt = isOverlayMode ? false : store.timerDeadmanActive;
 
-  const alertedChunksRef = useRef(store.timerLastAlertedChunks);
-  const isIntervalRingingRef = useRef(false);
-  const lastIntervalAlertMinsRef = useRef(store.taskIntervalAlertMins);
-  const lastIsIntervalEnabledRef = useRef(store.isTaskIntervalAlertEnabled);
-  const lastTickTimeRef = useRef<number>(Date.now());
-  const systemWakeTimeRef = useRef<number>(0);
-  const lastInteractionTimeRef = useRef(typeof window !== 'undefined' ? parseInt(localStorage.getItem('timer_last_active') || Date.now().toString()) : Date.now());
+  const [customMins, setCustomMins] = useState<string>('');
+  const [localTimeLeft, setLocalTimeLeft] = useState(0);
 
   const [isEditingTime, setIsEditingTime] = useState(false);
   const [editHours, setEditHours] = useState('00');
@@ -98,64 +51,51 @@ export default function Timer({
   const [showContinuePrompt, setShowContinuePrompt] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [pausedAtString, setPausedAtString] = useState<string>('');
-  const [showStillWorkingPrompt, setShowStillWorkingPrompt] = useState(false);
-
-  const deadmanTriggeredAtRef = useRef<number | null>(null); 
-  const deadmanTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const alarmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const intervalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      (window as any).skipTime = (minsToSkip = 1) => {
-        const st = useDashboardStore.getState();
-        if (st.timerEndAt) {
-          st.setTimerEndAt(st.timerEndAt - (minsToSkip * 60 * 1000));
-        }
-      };
-    }
-  }, []);
 
   useEffect(() => {
     const d = new Date();
-    let h = d.getHours();
+    const h = d.getHours();
     setSelectedAmPm(h >= 12 ? 'PM' : 'AM');
     setSelectedHr((h % 12 || 12).toString().padStart(2, '0'));
     setSelectedMin(d.getMinutes().toString().padStart(2, '0'));
   }, []);
 
   useEffect(() => {
-    const handler = (e: PromiseRejectionEvent) => {
-      const err = String(e.reason?.name || e.reason?.message || e.reason);
-      if (err.includes('NotSupportedError') || err.includes('no supported sources')) {
-        e.preventDefault(); e.stopImmediatePropagation();
-      }
+    if (isOverlayMode) return;
+    attachGlobalAudioUnlockListeners();
+    const onRemoteStop = () => {
+      setShowContinuePrompt(true);
+      setPausedAtString('another device');
     };
-    if (typeof window !== 'undefined') window.addEventListener('unhandledrejection', handler, { capture: true });
-    return () => window.removeEventListener('unhandledrejection', handler, { capture: true });
-  }, []);
-
-  useEffect(() => { alertedChunksRef.current = store.timerLastAlertedChunks; }, [store.timerLastAlertedChunks]);
+    window.addEventListener('grindboard-timer-stopped-remotely', onRemoteStop);
+    return () => {
+      window.removeEventListener('grindboard-timer-stopped-remotely', onRemoteStop);
+    };
+  }, [isOverlayMode]);
 
   useEffect(() => {
-    setLocalTimeLeft(store.timerEndAt ? Math.max(0, Math.floor((store.timerEndAt - Date.now()) / 1000)) : (store.timerPausedLeft || 0));
+    const computeRemaining = () => {
+      if (store.timerEndAt) {
+        return Math.max(0, Math.floor((store.timerEndAt - Date.now()) / 1000));
+      }
+      return store.timerPausedLeft || 0;
+    };
+
+    setLocalTimeLeft(computeRemaining());
+    if (!store.timerEndAt) return;
+
+    const interval = setInterval(() => {
+      setLocalTimeLeft(computeRemaining());
+    }, 250);
+    return () => clearInterval(interval);
   }, [store.timerEndAt, store.timerPausedLeft]);
 
   const updateInteraction = () => {
     const now = Date.now();
-    lastInteractionTimeRef.current = now;
     if (typeof window !== 'undefined') localStorage.setItem('timer_last_active', now.toString());
   };
 
-  useEffect(() => {
-    attachGlobalAudioUnlockListeners();
-  }, []);
-
   const stopAlarm = async () => {
-    if (alarmTimeoutRef.current) {
-      clearTimeout(alarmTimeoutRef.current);
-      alarmTimeoutRef.current = null;
-    }
     if (isOverlayMode) {
       broadcastOverlayMessage({ type: 'STOP_ALARM' });
       return;
@@ -163,354 +103,40 @@ export default function Timer({
     store.setIsAlarmPlaying(false);
     stopAlarmPlayback('timer');
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      try { (await navigator.serviceWorker.ready).getNotifications({ tag: 'alarm-alert' } as any).then(n => n.forEach(x => x.close())); } catch (e) {}
+      try {
+        (await navigator.serviceWorker.ready)
+          .getNotifications({ tag: 'alarm-alert' } as NotificationOptions)
+          .then((n) => n.forEach((x) => x.close()));
+      } catch {}
     }
   };
 
   const stopIntervalBeep = () => {
-    if (intervalTimeoutRef.current) {
-      clearTimeout(intervalTimeoutRef.current);
-      intervalTimeoutRef.current = null;
-    }
+    if (isOverlayMode) return;
+    store.setIsTimerIntervalRinging(false);
     stopIntervalChime('timer');
-    setIsIntervalRinging(false);
-    isIntervalRingingRef.current = false;
-  };
-
-  const saveAndClearActiveTaskTimer = () => {
-    const currentSt = useDashboardStore.getState();
-    if (currentSt.timerInitialMins && (currentSt.timerEndAt || currentSt.timerPausedLeft !== null)) {
-      const currentRemaining = currentSt.timerEndAt ? Math.max(0, Math.floor((currentSt.timerEndAt - Date.now()) / 1000)) : currentSt.timerPausedLeft!;
-      processTimerChunks(currentRemaining, true);
-    }
-    currentSt.setActiveTask(null, null);
-    currentSt.setTimerLastSavedChunks(0);
-    currentSt.setTimerLastAlertedChunks(0);
-    currentSt.setTimerInitialMins(null);
-    stopIntervalBeep();
-  };
-
-  useEffect(() => {
-    const handleSleepWakeCleanup = () => {
-      systemWakeTimeRef.current = Date.now();
-      const st = useDashboardStore.getState();
-      if (st.isAlarmPlaying && st.timerEndAt && Date.now() - st.timerEndAt > 15000) {
-        st.setIsAlarmPlaying(false);
-        stopAlarm();
-        stopIntervalBeep();
-      }
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('focus', handleSleepWakeCleanup);
-      document.addEventListener('visibilitychange', handleSleepWakeCleanup);
-      return () => { window.removeEventListener('focus', handleSleepWakeCleanup); document.removeEventListener('visibilitychange', handleSleepWakeCleanup); };
-    }
-  }, []);
-
-  useEffect(() => {
-    if (store.isSettingsOpen) {
-      if (useDashboardStore.getState().isAlarmPlaying) useDashboardStore.getState().setIsAlarmPlaying(false);
-      stopAlarm(); stopIntervalBeep();
-    }
-  }, [store.isSettingsOpen]);
-
-  // Main Tick Interval
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (store.timerEndAt) {
-      if (!lastTickTimeRef.current || Math.abs(Date.now() - lastTickTimeRef.current) > 60000) lastTickTimeRef.current = Date.now();
-      
-      interval = setInterval(() => {
-        const now = Date.now();
-        const wasSleeping = (now - (lastTickTimeRef.current || now)) > 60000;
-        lastTickTimeRef.current = now;
-        
-        const st = useDashboardStore.getState();
-        if (!st.timerEndAt) return clearInterval(interval);
-
-        const remaining = Math.floor((st.timerEndAt - now) / 1000);
-
-        if (isOverlayMode) {
-          if (remaining <= 0) {
-            clearInterval(interval);
-            setLocalTimeLeft(0);
-          } else {
-            setLocalTimeLeft(remaining);
-          }
-          return;
-        }
-
-        const isOwner = st.timerDeviceId === getDeviceId();
-
-        if (wasSleeping) {
-          const actvMins = st.activeTaskId ? st.taskIntervalAlertMins : st.timerIntervalMins;
-          if (actvMins > 0 && st.timerInitialMins) alertedChunksRef.current = Math.floor(Math.max(0, (st.timerInitialMins * 60) - remaining) / (actvMins * 60));
-        }
-
-        // 3-Hour Deadman Switch
-        if (st.timerInitialMins && isOwner && deadmanTriggeredAtRef && !deadmanTriggeredAtRef.current) {
-          const elapsedSecs = (st.timerInitialMins * 60) - remaining;
-          if (elapsedSecs >= 180 * 60 && remaining > 0) {
-            deadmanTriggeredAtRef.current = now;
-            playAlarm();
-            if (typeof setShowStillWorkingPrompt === 'function') setShowStillWorkingPrompt(true);
-            
-            if (deadmanTimeoutRef) {
-              deadmanTimeoutRef.current = setTimeout(() => {
-                const currentSt = useDashboardStore.getState();
-                if (currentSt.timerInitialMins) {
-                  const maxRemaining = (currentSt.timerInitialMins * 60) - (180 * 60);
-                  processTimerChunks(maxRemaining, true);
-                }
-                currentSt.setTimerEndAt(null);
-                currentSt.setTimerPausedLeft(null);
-                if (typeof setShowStillWorkingPrompt === 'function') setShowStillWorkingPrompt(false);
-                deadmanTriggeredAtRef.current = null;
-                stopAlarm();
-              }, 5 * 60 * 1000);
-            }
-            return;
-          }
-        }
-
-        if (deadmanTriggeredAtRef && deadmanTriggeredAtRef.current && deadmanTriggeredAtRef.current !== -1) {
-          setLocalTimeLeft(remaining > 0 ? remaining : 0);
-          return;
-        }
-
-        // 5-Minute Chunk Saving
-        if (st.timerInitialMins) {
-          if (isOwner && remaining >= 0) {
-            processTimerChunks(remaining, false);
-          }
-
-          const elapsedSecs = (st.timerInitialMins * 60) - remaining;
-          if (remaining > 5 && !wasSleeping && elapsedSecs >= 0) {
-            const isIntvActive = st.activeTaskId ? (st.isTaskIntervalAlertEnabled && st.taskIntervalAlertMins > 0) : (st.isTimerIntervalEnabled && st.timerIntervalMins > 0);
-            const intvMins = st.activeTaskId ? st.taskIntervalAlertMins : st.timerIntervalMins;
-            if (isIntvActive) {
-              const curChunk = Math.floor(elapsedSecs / (intvMins * 60));
-              if (lastIntervalAlertMinsRef.current !== intvMins || lastIsIntervalEnabledRef.current !== isIntvActive) {
-                lastIntervalAlertMinsRef.current = intvMins; lastIsIntervalEnabledRef.current = isIntvActive; alertedChunksRef.current = curChunk;
-              } else if (curChunk > alertedChunksRef.current && curChunk > 0) {
-                alertedChunksRef.current = curChunk;
-                if (isOwner) {
-                  st.setTimerLastAlertedChunks(curChunk);
-                  if (st.enableAlarmSound || st.enableAlarmVibration) {
-                    if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
-                    setIsIntervalRinging(true); 
-                    isIntervalRingingRef.current = true; 
-                    if (st.enableAlarmVibration && typeof navigator !== 'undefined' && navigator.vibrate) try { navigator.vibrate([300, 200, 300, 200, 300]); } catch (e) {}
-                    intervalTimeoutRef.current = setTimeout(() => {
-                      intervalTimeoutRef.current = null;
-                      setIsIntervalRinging(false);
-                      isIntervalRingingRef.current = false;
-                    }, (st.taskIntervalRingSecs || 2) * 1000);
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // Timer Ends
-        if (remaining <= 0) {
-          clearInterval(interval);
-          setLocalTimeLeft(0);
-          const currentSt = useDashboardStore.getState();
-
-          if (currentSt.timerInitialMins && currentSt.timerInitialMins > 0 && isOwner) {
-            processTimerChunks(0, true);
-            fetchQuote().then(q => currentSt.showQuotePopup(q));
-          }
-          const endedRecently = currentSt.timerEndAt ? (now - currentSt.timerEndAt) < 120000 : false;
-          currentSt.setTimerEndAt(null);
-          currentSt.setTimerPausedLeft(null);
-          stopIntervalBeep();
-
-          if (isOwner && (!wasSleeping || endedRecently)) playAlarm();
-        } else {
-          setLocalTimeLeft(remaining);
-        }
-
-        if (typeof window !== 'undefined') localStorage.setItem('timer_last_active', now.toString());
-      }, 250);
-    }
-    return () => clearInterval(interval);
-  }, [store.timerEndAt, store.timerInitialMins, store.timerDeviceId, isOverlayMode]);
-
-  // Cross-device timer sync (main dashboard window only)
-  useEffect(() => {
-    if (isOverlayMode) return;
-    if (!store.timerEndAt || !store.timerInitialMins) return;
-    const isOwner = store.timerDeviceId === getDeviceId();
-
-    const timerStartedAt = store.timerEndAt - (store.timerInitialMins * 60 * 1000);
-    const elapsedMs = Date.now() - timerStartedAt;
-    const FIVE_MINS_MS = 5 * 60 * 1000;
-    const initialDelay = Math.max(0, FIVE_MINS_MS - elapsedMs);
-
-    let pollInterval: NodeJS.Timeout | null = null;
-
-    const startPolling = () => {
-      pollInterval = setInterval(async () => {
-        const st = useDashboardStore.getState();
-        if (!st.timerEndAt && st.timerPausedLeft === null) {
-          if (pollInterval) clearInterval(pollInterval);
-          return;
-        }
-
-        const status = await checkTimerStillActiveInDB('timer');
-        if (status === 'stopped') {
-          // If this device owns the timer and time is still left, re-push instead of stopping
-          if (isOwner && st.timerEndAt && st.timerEndAt > Date.now()) {
-            forcePushTimerState();
-            return;
-          }
-
-          if (pollInterval) clearInterval(pollInterval);
-          const currentSt = useDashboardStore.getState();
-          if (currentSt.timerEndAt) {
-            const remaining = Math.max(0, Math.floor((currentSt.timerEndAt - Date.now()) / 1000));
-            processTimerChunks(remaining, true);
-          }
-          
-          currentSt.setTimerEndAt(null);
-          currentSt.setTimerPausedLeft(null);
-          currentSt.clearTimerState();
-          setShowContinuePrompt(true);
-          setPausedAtString('another device');
-        }
-      }, 60 * 1000); 
-    };
-
-    const delayTimeout = setTimeout(startPolling, initialDelay);
-
-    return () => {
-      clearTimeout(delayTimeout);
-      if (pollInterval) clearInterval(pollInterval);
-    };
-  }, [store.timerEndAt, store.timerDeviceId, store.timerInitialMins]);
-
-  useEffect(() => {
-    if (isOverlayMode) return;
-    if (store.timerTrigger) {
-      if (store.timerTrigger.taskId && store.timerTrigger.taskId === store.activeTaskId && store.timerPausedLeft !== null) {
-        store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000);
-        store.setTimerPausedLeft(null);
-        lastTickTimeRef.current = Date.now();
-        forcePushTimerState();
-      } else {
-        saveAndClearActiveTaskTimer();
-        if (store.timerTrigger.taskId) store.setActiveTask(store.timerTrigger.taskId, store.timerTrigger.taskTitle || null);
-        startTimer(store.timerTrigger.mins * 60, !!store.timerTrigger.taskId);
-      }
-      useDashboardStore.setState({ timerTrigger: null });
-    }
-  }, [store.timerTrigger]);
-
-  useEffect(() => {
-    if (isOverlayMode) return;
-    let vibe: NodeJS.Timeout;
-    if (store.isAlarmPlaying && store.enableAlarmVibration && typeof navigator !== 'undefined' && navigator.vibrate) {
-      try { navigator.vibrate([500, 500, 500, 500, 500]); vibe = setInterval(() => { try { navigator.vibrate([500, 500, 500, 500, 500]); } catch(e){} }, 2500); } catch(e){}
-    } else if (typeof navigator !== 'undefined' && navigator.vibrate) try { navigator.vibrate(0); } catch(e){}
-    return () => { if (vibe) clearInterval(vibe); if (typeof navigator !== 'undefined' && navigator.vibrate) try { navigator.vibrate(0); } catch(e){} };
-  }, [store.isAlarmPlaying, store.enableAlarmVibration]);
-
-  useEffect(() => {
-    if (isOverlayMode) return;
-    if (store.isAlarmPlaying && store.enableAlarmSound) {
-      void startAlarmLoop({
-        soundUrl: store.alarmSound,
-        volume: store.alarmVolume ?? 1,
-        isOverlayWindow: isOverlayMode,
-        source: 'timer',
-      });
-    } else {
-      stopAlarmPlayback('timer');
-    }
-  }, [store.isAlarmPlaying, store.enableAlarmSound, store.alarmVolume, store.alarmSound, isOverlayMode]);
-
-  useEffect(() => {
-    if (isOverlayMode) return;
-    if (isIntervalRinging && store.enableAlarmSound) {
-      void playIntervalChime({
-        soundUrl: store.alarmSound,
-        volume: store.alarmVolume ?? 1,
-        durationMs: (store.taskIntervalRingSecs || 2) * 1000,
-        isOverlayWindow: isOverlayMode,
-        channel: 'timer',
-      });
-    } else {
-      stopIntervalChime('timer');
-    }
-  }, [isIntervalRinging, store.enableAlarmSound, store.alarmVolume, store.alarmSound, store.taskIntervalRingSecs, isOverlayMode]);
-
-  useEffect(() => {
-    if (isOverlayMode) return;
-    return () => {
-      if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
-      if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
-      stopAlarmPlayback('timer');
-      stopIntervalChime('timer');
-    };
-  }, [isOverlayMode]);
-
-  const getAlarmTitle = () => store.enableAlarmSound && store.enableAlarmVibration ? 'PWA_ALARM_RING_VIBRATE' : store.enableAlarmSound ? 'PWA_ALARM_RING' : store.enableAlarmVibration ? 'PWA_ALARM_VIBRATE' : 'PWA_ALARM_TRIGGER';
-
-  const playAlarm = async () => {
-    if (alarmTimeoutRef.current) {
-      clearTimeout(alarmTimeoutRef.current);
-      alarmTimeoutRef.current = null;
-    }
-    store.setIsAlarmPlaying(true); 
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      try {
-        const opts = { body: 'Focus session ended.', icon: '/icon-192x192.png', vibrate: store.enableAlarmVibration ? [500,500,500,500,500] : undefined, silent: !store.enableAlarmSound, requireInteraction: true, tag: 'alarm-alert', renotify: true } as any;
-        if ('serviceWorker' in navigator) (await navigator.serviceWorker.ready).showNotification(getAlarmTitle(), opts);
-        else new Notification(getAlarmTitle(), opts);
-      } catch (e) {}
-    }
-    alarmTimeoutRef.current = setTimeout(() => {
-      alarmTimeoutRef.current = null;
-      useDashboardStore.getState().setIsAlarmPlaying(false);
-    }, (store.alarmDurationSecs || 60) * 1000);
   };
 
   const startTimer = (seconds: number, isTask = false) => {
     if (isOverlayMode) {
+      console.log('[ALARM-TRACE]', '1_TIMER_START', {
+        caller: 'OverlayTimerUI',
+        seconds,
+        timerEndAt: Date.now() + seconds * 1000,
+        enableAlarmSound: store.enableAlarmSound,
+        isAlarmPlaying: store.isAlarmPlaying,
+        volume: store.alarmVolume ?? 1,
+        selectedRingtone: store.alarmSound,
+      });
       broadcastOverlayMessage({ type: 'START_CUSTOM_TIMER', seconds });
       return;
     }
-    if (!isTask) saveAndClearActiveTaskTimer();
-    store.setTimerInitialMins(Math.round(seconds / 60)); 
-    store.setTimerPausedLeft(null); 
-    store.setTimerEndAt(Date.now() + seconds * 1000);
-    alertedChunksRef.current = 0; 
-    lastIntervalAlertMinsRef.current = 0; 
-    lastIsIntervalEnabledRef.current = false;
-    store.setTimerLastSavedChunks(0); 
-    store.setTimerLastAlertedChunks(0); 
-    store.setTimerDeviceId(getDeviceId()); 
-    lastTickTimeRef.current = Date.now();
-    stopAlarm(); 
-    updateInteraction();
-    if (deadmanTriggeredAtRef) deadmanTriggeredAtRef.current = null;
-    if (typeof window !== 'undefined' && window.innerWidth < 768) setTimeout(() => useDashboardStore.setState({ isTimerOpen: false }), 3000);
-    if (store.enableAlarmSound && typeof window !== 'undefined') {
-      unlockAlarmAudio(store.alarmSound);
-    }
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') scheduleNotification(Date.now() + seconds * 1000);
-
-    // Push state immediately so cross-device sync recognizes active session
-    forcePushTimerState();
-  };
-
-  const scheduleNotification = async (targetTime: number) => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && (window as any).TimestampTrigger) {
-      try { (await navigator.serviceWorker.ready).showNotification(getAlarmTitle(), { body: 'Session ended.', icon: '/icon-192x192.png', silent: !store.enableAlarmSound, requireInteraction: true, tag: 'alarm-alert', showTrigger: new (window as any).TimestampTrigger(targetTime) } as any); } catch (e) {}
-    }
+    window.dispatchEvent(new CustomEvent('grindboard-timer-reset'));
+    startTimerSession(seconds, {
+      isTask,
+      closeMobileDrawer: true,
+      caller: forceVisible ? 'TopPillTimerUI' : 'DashboardTimerUI',
+    });
   };
 
   const togglePause = () => {
@@ -519,20 +145,35 @@ export default function Timer({
       return;
     }
     if (store.timerEndAt) {
-      store.setTimerPausedLeft(localTimeLeft); 
-      store.setTimerEndAt(null); 
+      store.setTimerPausedLeft(localTimeLeft);
+      store.setTimerEndAt(null);
       stopIntervalBeep();
       forcePushTimerState();
-      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) navigator.serviceWorker.ready.then(async r => { try { (await r.getNotifications({ tag: 'alarm-alert', includeTriggered: true } as any)).forEach(n => n.close()); } catch(e){} });
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+        void navigator.serviceWorker.ready.then(async (r) => {
+          try {
+            (await r.getNotifications({ tag: 'alarm-alert', includeTriggered: true } as NotificationOptions)).forEach((n) => n.close());
+          } catch {}
+        });
+      }
     } else if (store.timerPausedLeft !== null) {
       const newEndAt = Date.now() + store.timerPausedLeft * 1000;
+      console.log('[ALARM-TRACE]', '1_TIMER_START', {
+        caller: forceVisible ? 'TopPillTimerResume' : 'DashboardTimerResume',
+        seconds: store.timerPausedLeft,
+        timerEndAt: newEndAt,
+        enableAlarmSound: store.enableAlarmSound,
+        isAlarmPlaying: store.isAlarmPlaying,
+        volume: store.alarmVolume ?? 1,
+        selectedRingtone: store.alarmSound,
+      });
       if (store.enableAlarmSound) unlockAlarmAudio(store.alarmSound);
-      store.setTimerEndAt(newEndAt); 
-      store.setTimerPausedLeft(null); 
-      store.setTimerDeviceId(getDeviceId()); 
-      lastTickTimeRef.current = Date.now();
+      store.setTimerEndAt(newEndAt);
+      store.setTimerPausedLeft(null);
+      store.setTimerDeviceId(getDeviceId());
+      updateInteraction();
       forcePushTimerState();
-      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') scheduleNotification(newEndAt);
+      void scheduleTimerNotification(newEndAt);
     }
   };
 
@@ -541,15 +182,18 @@ export default function Timer({
       broadcastOverlayMessage({ type: 'STOP_TIMER' });
       return;
     }
-    if (!store.timerInitialMins || typeof window === 'undefined') { saveAndClearActiveTaskTimer(); return stopAlarm(); }
-    saveAndClearActiveTaskTimer(); 
-    store.clearTimerState(); 
-    stopAlarm(); 
+    window.dispatchEvent(new CustomEvent('grindboard-timer-reset'));
+    if (!store.timerInitialMins || typeof window === 'undefined') {
+      saveAndClearActiveTaskTimer();
+      store.clearTimerState();
+      await stopAlarm();
+      return;
+    }
+    saveAndClearActiveTaskTimer();
+    store.clearTimerState();
+    await stopAlarm();
     stopIntervalBeep();
-
-    if (typeof setShowStillWorkingPrompt === 'function') setShowStillWorkingPrompt(false);
-    if (deadmanTimeoutRef && deadmanTimeoutRef.current) { clearTimeout(deadmanTimeoutRef.current); deadmanTimeoutRef.current = null; }
-    if (deadmanTriggeredAtRef) deadmanTriggeredAtRef.current = null;
+    store.setTimerDeadmanActive(false);
   };
 
   const handleCustomStart = () => {
@@ -763,10 +407,7 @@ export default function Timer({
             </div>
         <button
           onClick={() => {
-            if (deadmanTimeoutRef.current) { clearTimeout(deadmanTimeoutRef.current); deadmanTimeoutRef.current = null; }
-            deadmanTriggeredAtRef.current = -1; 
-            setShowStillWorkingPrompt(false);
-            stopAlarm();
+            window.dispatchEvent(new CustomEvent('grindboard-deadman-ack', { detail: 'timer' }));
           }}
           className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-xl transition-all active:scale-95 text-sm"
         >

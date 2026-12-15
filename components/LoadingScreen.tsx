@@ -6,7 +6,7 @@ import {
   Trophy, Sigma, Smartphone, Layers, Lock, Sparkles, Compass, Flame, Users
 } from 'lucide-react';
 import { useDashboardStore } from "@/store/dashboardStore";
-import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB } from "@/store/dashboardStore/sync";
+import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB, setSyncingFromCloud } from "@/store/dashboardStore/sync";
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { useNoteStore } from '@/store/noteStore';
@@ -262,9 +262,14 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
             .then((res) => res.json())
             .then((json) => {
               if (json.updatedHistory) {
-                useDashboardStore.setState((state: any) => ({
-                  history: { ...state.history, ...json.updatedHistory },
-                }));
+                setSyncingFromCloud(true);
+                try {
+                  useDashboardStore.setState((state: any) => ({
+                    history: { ...state.history, ...json.updatedHistory },
+                  }));
+                } finally {
+                  setSyncingFromCloud(false);
+                }
               }
             })
             .catch(() => {});

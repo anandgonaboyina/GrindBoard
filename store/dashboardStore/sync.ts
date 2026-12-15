@@ -9,14 +9,108 @@ export let lastSavedValue: string | null = null;
 export let isSaving = false;
 export let isSyncing = false;
 export let isSyncingFromCloud = false;
+export let isRemoteHydration = false;
 export let isAuthTransition = false;
 export let bypassCloudSync = false;
 export let abortInstantLoad = false;
 export let hasCloudStoreSynced = false;
 
 let saveTimeout: NodeJS.Timeout | null = null;
+let skipNextCloudGetItem = false;
+let lastSyncedPayloadHash: string | null = null;
+let lastStoreFetchAt = 0;
+let inFlightStoreFetch: Promise<{
+  ok: boolean;
+  upToDate?: boolean;
+  lastModified?: number;
+  data?: { state?: Record<string, any> };
+} | null> | null = null;
 
-export const setSyncingFromCloud = (val: boolean) => { isSyncingFromCloud = val; };
+export const isOverlaySyncDisabled = (): boolean =>
+  typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
+
+export const setSyncingFromCloud = (val: boolean) => {
+  isSyncingFromCloud = val;
+  isRemoteHydration = val;
+};
+
+const computeStablePayloadHash = (rawValue: string | null): string | null => {
+  if (!rawValue) return null;
+  try {
+    const parsed = JSON.parse(rawValue);
+    const st = parsed?.state && typeof parsed.state === 'object' ? { ...parsed.state } : {};
+    delete st.timerLastUpdated;
+    delete st.lastModified;
+    delete st.isAlarmPlaying;
+    delete st.isTimerIntervalRinging;
+    delete st.isStopwatchIntervalRinging;
+    delete st.timerDeadmanActive;
+    delete st.stopwatchDeadmanActive;
+    return generateHash(JSON.stringify(st));
+  } catch {
+    return generateHash(rawValue);
+  }
+};
+
+export async function fetchStoreFromCloudShared(opts: {
+  minIntervalMs?: number;
+  timeoutMs?: number;
+} = {}): Promise<{
+  ok: boolean;
+  upToDate?: boolean;
+  lastModified?: number;
+  data?: { state?: Record<string, any> };
+} | null> {
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) {
+    return null;
+  }
+  const token = getSyncToken();
+  if (!token) return null;
+
+  if (inFlightStoreFetch) {
+    return inFlightStoreFetch;
+  }
+
+  const minGap = opts.minIntervalMs ?? 0;
+  if (minGap > 0 && Date.now() - lastStoreFetchAt < minGap) {
+    return null;
+  }
+
+  lastStoreFetchAt = Date.now();
+  inFlightStoreFetch = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), opts.timeoutMs ?? 8000);
+      const localLastMod = getSyncLastModified() || 0;
+      const res = await fetch(`/api/store?t=${Date.now()}&localModified=${localLastMod}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      inFlightStoreFetch = null;
+    }
+  })();
+
+  return inFlightStoreFetch;
+}
+
+export async function rehydrateDashboardFromLocalOnly(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  skipNextCloudGetItem = true;
+  setSyncingFromCloud(true);
+  try {
+    await useDashboardStore.persist.rehydrate();
+  } finally {
+    skipNextCloudGetItem = false;
+    setSyncingFromCloud(false);
+  }
+}
 export const setAuthTransition = (val: boolean) => { isAuthTransition = val; };
 export const setBypassCloudSync = (bypass: boolean = true) => { bypassCloudSync = bypass; };
 export const setAbortInstantLoad = (val: boolean) => { abortInstantLoad = val; };
@@ -95,7 +189,7 @@ const FOCUS_SYNC_LOCK_KEY = 'unsaved_focus_sync_lock';
 const FOCUS_SYNC_LOCK_TTL_MS = 15000;
 
 export const syncFocusQueue = async () => {
-  if (typeof window === 'undefined' || !navigator.onLine) return;
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) return;
   if (isSyncingQueue) return;
 
   const token = getSyncToken();
@@ -160,7 +254,7 @@ export const syncFocusQueue = async () => {
 };
 
 export const pushStreakToDB = (dateKey: string, minutes: number) => {
-  if (typeof window === 'undefined' || minutes <= 0) return;
+  if (typeof window === 'undefined' || minutes <= 0 || isOverlaySyncDisabled()) return;
 
   const token = getSyncToken();
   const syncId = createFocusSyncId(dateKey);
@@ -202,23 +296,13 @@ export const pushStreakToDB = (dateKey: string, minutes: number) => {
 // CROSS-DEVICE TIMER CHECK
 // ----------------------------------------------------------------------
 export const checkTimerStillActiveInDB = async (type: 'timer' | 'stopwatch'): Promise<'active' | 'stopped' | 'unknown'> => {
-  if (typeof window === 'undefined' || !navigator.onLine) return 'unknown';
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) return 'unknown';
   const token = getSyncToken();
   if (!token) return 'unknown';
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-    const localLastMod = getSyncLastModified() || 0;
-    const res = await fetch(`/api/store?t=${Date.now()}&localModified=${localLastMod}`, {
-      headers: { 'Authorization': `Bearer ${token}` },
-      cache: 'no-store',
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (!res.ok) return 'unknown';
-    const json = await res.json();
+    const json = await fetchStoreFromCloudShared({ minIntervalMs: 15000, timeoutMs: 6000 });
+    if (!json) return 'unknown';
     if (json.upToDate) return 'active';
 
     const cloudState = json?.data?.state;
@@ -240,9 +324,22 @@ export const checkTimerStillActiveInDB = async (type: 'timer' | 'stopwatch'): Pr
 // MAIN STATE SAVE: Only handles DashboardStorage now!
 // ----------------------------------------------------------------------
 export const performSave = async () => {
+  if (isOverlaySyncDisabled()) {
+    saveTimeout = null;
+    pendingValue = null;
+    return;
+  }
   await syncFocusQueue();
 
-  if (!pendingValue || isSyncingFromCloud || isAuthTransition) {
+  if (!pendingValue || isSyncingFromCloud || isRemoteHydration || isAuthTransition) {
+    saveTimeout = null;
+    return;
+  }
+
+  const nextHash = computeStablePayloadHash(pendingValue);
+  if (nextHash && nextHash === lastSyncedPayloadHash) {
+    pendingValue = null;
+    hasUnsavedChanges = false;
     saveTimeout = null;
     return;
   }
@@ -291,7 +388,7 @@ export const performSave = async () => {
         'isStatsOpen', 'isMobileCountdownsVisible', 'isCalendarBusy', 'expandedLeaderboardUserId',
         'pendingValue', 'saveTimeout', 'activeNoteId', 'activeCountdownIndex',
         'settingsActiveTab', 'connectInitialTab', 
-        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isQuotePopupOpen', 'isGrindBotOpen', 'isHidden', 'isPanicHidden'
+        'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isQuotePopupOpen', 'isGrindBotOpen', 'isHidden', 'isPanicHidden'
       ];
 
       Object.keys(newState).forEach(key => {
@@ -421,47 +518,63 @@ export const performSave = async () => {
         dailyTimes: mergeDailyTimes(parsedLocal.state?.dailyTimes || {}, parsedCloud.state?.dailyTimes || {}),
       };
 
-      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId'];
+      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId'];
       transientKeys.forEach(key => delete (mergedState as any)[key]);
 
       const mergedStr = JSON.stringify({ version: 2, state: mergedState });
 
-      isSyncingFromCloud = true;
-      setSyncLastModified(json.cloudLastModified);
-      
+      setSyncingFromCloud(true);
+      if (json.cloudLastModified) setSyncLastModified(json.cloudLastModified);
+
       try { localStorage.setItem('dashboard-storage', mergedStr); } catch (e) { }
       useDashboardStore.setState(mergedState);
 
-      pendingValue = mergedStr;
-      
       const pureCloudBaseline = { ...parsedLocal.state, ...parsedCloud.state };
       lastSavedValue = JSON.stringify({ version: 2, state: pureCloudBaseline });
+      lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);
 
-      hasUnsavedChanges = true;
-      if (saveTimeout) clearTimeout(saveTimeout);
-      saveTimeout = setTimeout(performSave, 500);
+      const hasRealUserMods = Object.keys(userModifications).length > 0;
+      if (hasRealUserMods) {
+        pendingValue = mergedStr;
+        hasUnsavedChanges = true;
+        if (saveTimeout) clearTimeout(saveTimeout);
+        saveTimeout = setTimeout(performSave, 2000);
+      } else {
+        pendingValue = null;
+        hasUnsavedChanges = false;
+        lastSavedValue = mergedStr;
+        lastSyncedPayloadHash = computeStablePayloadHash(mergedStr);
+      }
 
-      setTimeout(() => { isSyncingFromCloud = false; }, 500);
+      setTimeout(() => { setSyncingFromCloud(false); }, 500);
       isSaving = false;
-      isSyncing = false; 
+      isSyncing = false;
       return;
     }
 
     if (!res.ok) throw new Error(`API save failed with status ${res.status}`);
 
     const json = await res.json();
-    setSyncLastModified(json.lastModified);
-    
+    if (json.lastModified) setSyncLastModified(json.lastModified);
+
     success = true;
     lastSavedValue = valueToSave;
+    lastSyncedPayloadHash = computeStablePayloadHash(valueToSave);
 
     if (json.updatedHistory) {
-      useDashboardStore.setState((state: any) => ({ history: { ...state.history, ...json.updatedHistory } }));
-      const currentPending = JSON.parse(pendingValue || lastSavedValue);
-      if (currentPending.state) {
-        currentPending.state.history = { ...currentPending.state.history, ...json.updatedHistory };
-        pendingValue = JSON.stringify(currentPending);
-        lastSavedValue = pendingValue;
+      setSyncingFromCloud(true);
+      try {
+        useDashboardStore.setState((state: any) => ({ history: { ...state.history, ...json.updatedHistory } }));
+        const currentPending = JSON.parse(pendingValue || lastSavedValue);
+        if (currentPending.state) {
+          currentPending.state.history = { ...currentPending.state.history, ...json.updatedHistory };
+          const updatedStr = JSON.stringify(currentPending);
+          pendingValue = updatedStr;
+          lastSavedValue = updatedStr;
+          lastSyncedPayloadHash = computeStablePayloadHash(updatedStr);
+        }
+      } finally {
+        setSyncingFromCloud(false);
       }
     }
   } catch (err) {
@@ -482,15 +595,14 @@ export const performSave = async () => {
         localStorage.removeItem('roadmaps_offline_queue');
       }
       
-      if (pendingValue === valueToSave) { 
-        pendingValue = null; 
-        hasUnsavedChanges = false; 
-        saveTimeout = null; 
-      } else { 
-        saveTimeout = setTimeout(performSave, 800); 
+      if (pendingValue === valueToSave || computeStablePayloadHash(pendingValue) === lastSyncedPayloadHash) {
+        pendingValue = null;
+        hasUnsavedChanges = false;
+        saveTimeout = null;
+      } else {
+        saveTimeout = setTimeout(performSave, 2000);
       }
     } else {
-      setSyncLastModified(Date.now());
       hasUnsavedChanges = true;
       if (!saveTimeout) saveTimeout = setTimeout(performSave, 5000);
     }
@@ -498,7 +610,7 @@ export const performSave = async () => {
 };
 
 export const forcePushTimerState = () => {
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !isOverlaySyncDisabled()) {
     if (pendingValue) {
       if (!isSaving) { saveTimeout = setTimeout(performSave, 0); }
       const token = getSyncToken();
@@ -553,27 +665,32 @@ export const forcePushTimerState = () => {
 };
 
 export const triggerInstantSave = () => {
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !isOverlaySyncDisabled()) {
     if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
-    saveTimeout = setTimeout(performSave, 0);
+    saveTimeout = setTimeout(performSave, 2000);
   }
 };
 
 if (typeof window !== 'undefined') {
   const triggerAutoSyncOnOnline = () => {
+    if (isOverlaySyncDisabled()) return;
     try {
-      syncFocusQueue(); 
+      syncFocusQueue();
       const stateObj = useDashboardStore.getState();
       if (!stateObj || typeof stateObj !== 'object' || !stateObj._hasHydrated) return;
 
       const filteredState = { ...stateObj } as any;
-      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
+      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
       transientKeys.forEach(key => delete filteredState[key]);
 
-      pendingValue = JSON.stringify({ state: filteredState });
+      const serialized = JSON.stringify({ state: filteredState });
+      const nextHash = computeStablePayloadHash(serialized);
+      if (nextHash && nextHash === lastSyncedPayloadHash) return;
+
+      pendingValue = serialized;
       hasUnsavedChanges = true;
       failedToLoadDB = false;
-      if (!saveTimeout) saveTimeout = setTimeout(performSave, 5000);
+      if (!saveTimeout) saveTimeout = setTimeout(performSave, 2000);
     } catch (e) { console.warn("Auto sync trigger failed:", e); }
   };
   window.addEventListener('online', triggerAutoSyncOnOnline);
@@ -592,94 +709,120 @@ export const clearAllDataAPI = async () => { };
 export const fileStorage = createJSONStorage(() => ({
   getItem: async (_name: string): Promise<string | null> => {
     if (typeof window === 'undefined') return null;
-    const token = getSyncToken();
     const localDataStr = localStorage.getItem('dashboard-storage');
 
-    if (bypassCloudSync || (typeof navigator !== 'undefined' && !navigator.onLine) || abortInstantLoad) {
-      abortInstantLoad = false; bypassCloudSync = false; lastSavedValue = localDataStr;
+    // /overlay and local-only rehydrations must NEVER hit /api/store or write back to localStorage.
+    if (
+      isOverlaySyncDisabled() ||
+      skipNextCloudGetItem ||
+      bypassCloudSync ||
+      (typeof navigator !== 'undefined' && !navigator.onLine) ||
+      abortInstantLoad
+    ) {
+      abortInstantLoad = false;
+      bypassCloudSync = false;
+      lastSavedValue = localDataStr;
+      lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
       hasCloudStoreSynced = true;
       return localDataStr;
     }
 
+    const token = getSyncToken();
     if (token) {
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
-        const localLastMod = getSyncLastModified() || 0;
-        const res = await fetch(`/api/store?t=${Date.now()}&localModified=${localLastMod}`, {
-          headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store', signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-
-        if (res.ok) {
+        const json = await fetchStoreFromCloudShared({ timeoutMs: 8000 });
+        if (json) {
           failedToLoadDB = false;
-          const json = await res.json();
-          syncFocusQueue(); 
+          void syncFocusQueue();
           if (json.lastModified) setSyncLastModified(json.lastModified);
           if (json.upToDate) {
             lastSavedValue = localDataStr;
+            lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
             hasCloudStoreSynced = true;
             return localDataStr;
           }
 
           if (json.data && json.data.state) {
-            let localState: any = {};
-            if (localDataStr) { try { localState = JSON.parse(localDataStr).state || {}; } catch (e) { } }
-            
-            const cloudState = json.data.state;
-            const hasExistingUserActivity =
-              Object.keys(cloudState.history || {}).length > 0 ||
-              Object.keys(cloudState.dailyTimes || {}).length > 0 ||
-              (Array.isArray(cloudState.roadmaps) && cloudState.roadmaps.length > 0) ||
-              (Array.isArray(cloudState.deadlines) && cloudState.deadlines.length > 0);
+            setSyncingFromCloud(true);
+            try {
+              let localState: any = {};
+              if (localDataStr) { try { localState = JSON.parse(localDataStr).state || {}; } catch (e) { } }
 
-            const isBrandNewRegistration = localStorage.getItem('grindboard_newly_registered') === '1';
-            // Only treat hasSeenOnboarding as false for explicitly false new registrations
-            const resolvedHasSeenOnboarding =
-              Boolean(cloudState.hasSeenOnboarding) ||
-              (!isBrandNewRegistration && (cloudState.hasSeenOnboarding !== false || hasExistingUserActivity));
+              const cloudState = json.data.state;
+              const hasExistingUserActivity =
+                Object.keys(cloudState.history || {}).length > 0 ||
+                Object.keys(cloudState.dailyTimes || {}).length > 0 ||
+                (Array.isArray(cloudState.roadmaps) && cloudState.roadmaps.length > 0) ||
+                (Array.isArray(cloudState.deadlines) && cloudState.deadlines.length > 0);
 
-            if (resolvedHasSeenOnboarding) {
-              localStorage.setItem('grindboard_has_seen_onboarding', 'true');
+              const isBrandNewRegistration = localStorage.getItem('grindboard_newly_registered') === '1';
+              const resolvedHasSeenOnboarding =
+                Boolean(cloudState.hasSeenOnboarding) ||
+                (!isBrandNewRegistration && (cloudState.hasSeenOnboarding !== false || hasExistingUserActivity));
+
+              if (resolvedHasSeenOnboarding) {
+                localStorage.setItem('grindboard_has_seen_onboarding', 'true');
+              }
+
+              const mergedDaily = mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {});
+              const cloudDailyNormalized = cloudState.dailyTimes || {};
+
+              const mergedState = {
+                ...cloudState,
+                hasSeenOnboarding: resolvedHasSeenOnboarding,
+                isHidden: false,
+                isPanicHidden: false,
+                isAlarmPlaying: false,
+                isSettingsOpen: false, settingsActiveTab: 'preferences', connectInitialTab: undefined,
+                history: { ...(cloudState.history || {}) },
+                dailyTimes: mergedDaily,
+                activeDesktopCustomIndex: localState.activeDesktopCustomIndex !== undefined ? localState.activeDesktopCustomIndex : cloudState.activeDesktopCustomIndex,
+                activeMobileCustomIndex: localState.activeMobileCustomIndex !== undefined ? localState.activeMobileCustomIndex : cloudState.activeMobileCustomIndex,
+                activePeekModeCustomIndex: localState.activePeekModeCustomIndex !== undefined ? localState.activePeekModeCustomIndex : cloudState.activePeekModeCustomIndex,
+              };
+
+              const cloudStr = JSON.stringify({ version: 2, state: mergedState });
+              localStorage.setItem('dashboard-storage', cloudStr);
+
+              if (JSON.stringify(mergedDaily) !== JSON.stringify(cloudDailyNormalized)) {
+                lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
+                lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);
+                pendingValue = cloudStr;
+                hasUnsavedChanges = true;
+                if (saveTimeout) clearTimeout(saveTimeout);
+                saveTimeout = setTimeout(performSave, 2000);
+              } else {
+                lastSavedValue = cloudStr;
+                lastSyncedPayloadHash = computeStablePayloadHash(cloudStr);
+              }
+              hasCloudStoreSynced = true;
+              return cloudStr;
+            } finally {
+              setTimeout(() => setSyncingFromCloud(false), 300);
             }
-
-            const mergedState = {
-              ...cloudState,
-              hasSeenOnboarding: resolvedHasSeenOnboarding,
-              isHidden: false,
-              isPanicHidden: false,
-              isSettingsOpen: false, settingsActiveTab: 'preferences', connectInitialTab: undefined,
-              history: { ...(cloudState.history || {}) },
-              dailyTimes: mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {}),
-              activeDesktopCustomIndex: localState.activeDesktopCustomIndex !== undefined ? localState.activeDesktopCustomIndex : cloudState.activeDesktopCustomIndex,
-              activeMobileCustomIndex: localState.activeMobileCustomIndex !== undefined ? localState.activeMobileCustomIndex : cloudState.activeMobileCustomIndex,
-              activePeekModeCustomIndex: localState.activePeekModeCustomIndex !== undefined ? localState.activePeekModeCustomIndex : cloudState.activePeekModeCustomIndex,
-            };
-
-            const cloudStr = JSON.stringify({ version: 2, state: mergedState });
-            localStorage.setItem('dashboard-storage', cloudStr);
-
-            if (JSON.stringify(mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {})) !== JSON.stringify(cloudState.dailyTimes)) {
-              lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
-              pendingValue = cloudStr; hasUnsavedChanges = true;
-              if (!saveTimeout) saveTimeout = setTimeout(performSave, 1000);
-            } else { lastSavedValue = cloudStr; }
-            hasCloudStoreSynced = true;
-            return cloudStr;
           }
         }
       } catch (e) { console.warn("Cloud fetch failed (network error), falling back to local cache."); }
     }
     if (!localDataStr) failedToLoadDB = true;
     lastSavedValue = localDataStr;
+    lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
     hasCloudStoreSynced = true;
     return localDataStr;
   },
   setItem: async (_name: string, value: string): Promise<void> => {
-    if (typeof window === 'undefined' || isSyncingFromCloud || isAuthTransition) return;
-    if (value === lastSavedValue) return;
+    if (typeof window === 'undefined' || isSyncingFromCloud || isRemoteHydration || isAuthTransition) return;
     if (useDashboardStore?.getState && !useDashboardStore.getState()._hasHydrated) return;
+
+    const nextHash = computeStablePayloadHash(value);
+    if (value === lastSavedValue || (nextHash && nextHash === lastSyncedPayloadHash)) {
+      try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
+      return;
+    }
+
     try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
+    if (isOverlaySyncDisabled()) return;
+
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       pendingValue = value;
       if (saveTimeout) clearTimeout(saveTimeout);

@@ -8,24 +8,28 @@ export default function ConnectionStatusToast() {
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || window.location.pathname.startsWith('/overlay')) return;
     let previousState = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    let isChecking = false;
 
     const checkRealConnection = async () => {
-      if (!navigator.onLine) {
-        if (previousState !== false) {
-          previousState = false;
-          setIsOnline(false);
-          setIsVisible(true);
-          setTimeout(() => setIsVisible(false), 3500);
-        }
-        return;
-      }
-
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isChecking) return;
+      isChecking = true;
       try {
+        if (!navigator.onLine) {
+          if (previousState !== false) {
+            previousState = false;
+            setIsOnline(false);
+            setIsVisible(true);
+            setTimeout(() => setIsVisible(false), 3500);
+          }
+          return;
+        }
+
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3 * 60 * 1000);
-        
-        // Real network ping test
+        const timeoutId = setTimeout(() => controller.abort(), 10_000);
+
         const res = await fetch('/api/store?ping=true', {
           method: 'HEAD',
           cache: 'no-store',
@@ -50,6 +54,8 @@ export default function ConnectionStatusToast() {
           setIsVisible(true);
           setTimeout(() => setIsVisible(false), 3500);
         }
+      } finally {
+        isChecking = false;
       }
     };
 
@@ -73,7 +79,7 @@ export default function ConnectionStatusToast() {
     window.addEventListener('offline', handleOffline);
 
     // Periodically verify true connection in the background every 20 seconds
-    const interval = setInterval(checkRealConnection, 25000);
+    const interval = setInterval(checkRealConnection, 30000);
 
     return () => {
       clearTimeout(initialTimer);

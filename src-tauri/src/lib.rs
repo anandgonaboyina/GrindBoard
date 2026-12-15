@@ -1,8 +1,10 @@
+use std::borrow::Cow;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::image::Image;
@@ -60,6 +62,379 @@ struct OverlayManagerState {
 }
 
 struct ScrollHelperState(Mutex<Option<Child>>);
+
+mod native_alarm_audio {
+    use super::*;
+    use rodio::{Decoder, OutputStream, Sink, Source};
+
+    pub struct NativeAlarmState {
+        generation: Arc<AtomicU64>,
+        active_sink: Arc<Mutex<Option<Arc<Sink>>>>,
+    }
+
+    impl Default for NativeAlarmState {
+        fn default() -> Self {
+            Self {
+                generation: Arc::new(AtomicU64::new(0)),
+                active_sink: Arc::new(Mutex::new(None)),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn resolve_audio_bytes_for_test(sound_url: &str) -> Result<Vec<u8>, String> {
+        let clean = sound_url
+            .trim()
+            .replace("%20", " ")
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let file_name = clean.rsplit('/').next().unwrap_or(&clean);
+        let mapped = if file_name.eq_ignore_ascii_case("alarm.mp3") || file_name.is_empty() {
+            "narutoBGM.mp3"
+        } else {
+            file_name
+        };
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("public")
+            .join("ringtones")
+            .join(mapped);
+        std::fs::read(&path).map_err(|e| format!("Failed reading {}: {e}", path.display()))
+    }
+
+    fn resolve_audio_bytes(app: &AppHandle, sound_url: &str) -> Result<Cow<'static, [u8]>, String> {
+        let clean = sound_url
+            .trim()
+            .replace("%20", " ")
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_string();
+
+        if clean.starts_with("blob:") || clean.starts_with("custom-audio-") {
+            return Err("Custom blob audio is handled by WebView2".to_string());
+        }
+
+        let direct = PathBuf::from(&clean);
+        if direct.is_file() {
+            let bytes = std::fs::read(&direct)
+                .map_err(|e| format!("Failed reading local audio file: {e}"))?;
+            return Ok(Cow::Owned(bytes));
+        }
+
+        if let Some(raw_name) = clean.rsplit('/').next().filter(|s| !s.is_empty()) {
+            let file_name = if raw_name.eq_ignore_ascii_case("alarm.mp3") {
+                "narutoBGM.mp3"
+            } else {
+                raw_name
+            };
+            let mut candidates = Vec::new();
+            if let Ok(res_dir) = app.path().resource_dir() {
+                candidates.push(res_dir.join("ringtones").join(file_name));
+                candidates.push(res_dir.join("public").join("ringtones").join(file_name));
+                candidates.push(res_dir.join("_up_").join("public").join("ringtones").join(file_name));
+            }
+            if let Ok(exe_path) = std::env::current_exe() {
+                if let Some(exe_dir) = exe_path.parent() {
+                    candidates.push(exe_dir.join("resources").join("ringtones").join(file_name));
+                    candidates.push(exe_dir.join("ringtones").join(file_name));
+                }
+            }
+            candidates.push(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("public")
+                    .join("ringtones")
+                    .join(file_name),
+            );
+            for candidate in candidates {
+                if candidate.is_file() {
+                    let bytes = std::fs::read(&candidate)
+                        .map_err(|e| format!("Failed reading ringtone asset: {e}"))?;
+                    return Ok(Cow::Owned(bytes));
+                }
+            }
+        }
+
+        Err(format!("Unsupported or uncached sound asset: {sound_url}"))
+    }
+
+    pub fn stop_alarm(app: &AppHandle) {
+        if let Some(state) = app.try_state::<NativeAlarmState>() {
+            state.generation.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut guard) = state.active_sink.lock() {
+                if let Some(sink) = guard.take() {
+                    sink.stop();
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn play_via_winrt_media_player(
+        cache_dir: PathBuf,
+        sound_url: &str,
+        bytes: &[u8],
+        clamped_vol: f32,
+        loop_audio: bool,
+        duration_ms: Option<u64>,
+        gen_ref: &Arc<AtomicU64>,
+        my_gen: u64,
+        tx: &std::sync::mpsc::SyncSender<Result<(), String>>,
+    ) -> bool {
+        use windows::core::HSTRING;
+        use windows::Foundation::Uri;
+        use windows::Media::Core::MediaSource;
+        use windows::Media::Playback::{MediaPlaybackState, MediaPlayer};
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let is_mp4 = bytes.len() >= 8 && &bytes[4..8] == b"ftyp";
+        let decoded_url = sound_url.trim().replace("%20", " ");
+        let base_name = decoded_url
+            .rsplit('/')
+            .next()
+            .unwrap_or("alarm")
+            .split('?')
+            .next()
+            .unwrap_or("alarm");
+        let sanitized: String = base_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let file_name = if is_mp4 {
+            format!("{sanitized}.mp4")
+        } else {
+            sanitized
+        };
+        let cached_path = cache_dir.join(file_name);
+        if !cached_path.is_file() || cached_path.metadata().map(|m| m.len() != bytes.len() as u64).unwrap_or(true) {
+            if std::fs::write(&cached_path, bytes).is_err() {
+                return false;
+            }
+        }
+
+        let abs_str = cached_path.to_string_lossy().replace('\\', "/");
+        let file_uri = if abs_str.starts_with('/') {
+            format!("file://{abs_str}")
+        } else {
+            format!("file:///{abs_str}")
+        };
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+
+        let res: Result<(), String> = (|| {
+            let uri = Uri::CreateUri(&HSTRING::from(file_uri))
+                .map_err(|e| format!("Uri::CreateUri failed: {e}"))?;
+            let source = MediaSource::CreateFromUri(&uri)
+                .map_err(|e| format!("MediaSource::CreateFromUri failed: {e}"))?;
+            let player = MediaPlayer::new()
+                .map_err(|e| format!("MediaPlayer::new failed: {e}"))?;
+            player
+                .SetVolume(clamped_vol as f64)
+                .map_err(|e| format!("SetVolume failed: {e}"))?;
+            player
+                .SetIsLoopingEnabled(loop_audio)
+                .map_err(|e| format!("SetIsLoopingEnabled failed: {e}"))?;
+            player
+                .SetSource(&source)
+                .map_err(|e| format!("SetSource failed: {e}"))?;
+            player
+                .Play()
+                .map_err(|e| format!("Play failed: {e}"))?;
+
+            if gen_ref.load(Ordering::SeqCst) != my_gen {
+                let _ = player.Pause();
+                return Ok(());
+            }
+
+            let _ = tx.send(Ok(()));
+            let started_at = Instant::now();
+            // Wait briefly for initial buffering before checking playback Ended state
+            let mut saw_playing = false;
+            loop {
+                if gen_ref.load(Ordering::SeqCst) != my_gen {
+                    break;
+                }
+                if let Some(max_ms) = duration_ms {
+                    if started_at.elapsed() >= Duration::from_millis(max_ms) {
+                        break;
+                    }
+                }
+                if let Ok(sess) = player.PlaybackSession() {
+                    if let Ok(state) = sess.PlaybackState() {
+                        if state == MediaPlaybackState::Playing {
+                            saw_playing = true;
+                        } else if !loop_audio
+                            && saw_playing
+                            && (state == MediaPlaybackState::Paused || state == MediaPlaybackState::None)
+                            && started_at.elapsed() > Duration::from_millis(400)
+                        {
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            let _ = player.Pause();
+            let _ = player.Close();
+            Ok(())
+        })();
+
+        unsafe {
+            CoUninitialize();
+        }
+
+        if let Err(err) = res {
+            eprintln!("WinRT MediaPlayer fallback failed: {err}");
+            return false;
+        }
+        true
+    }
+
+    pub fn play_alarm(
+        app: &AppHandle,
+        sound_url: String,
+        volume: f32,
+        loop_audio: bool,
+        duration_ms: Option<u64>,
+    ) -> Result<bool, String> {
+        let bytes = resolve_audio_bytes(app, &sound_url)?;
+        let scaled = if volume.is_nan() {
+            1.0
+        } else if volume > 1.0 {
+            volume / 100.0
+        } else {
+            volume
+        };
+        let clamped_vol = scaled.clamp(0.05, 1.0);
+
+        let state = app.state::<NativeAlarmState>();
+        let my_gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut guard) = state.active_sink.lock() {
+            if let Some(prev) = guard.take() {
+                prev.stop();
+            }
+        }
+
+        let gen_ref = Arc::clone(&state.generation);
+        let sink_store = Arc::clone(&state.active_sink);
+        let cache_dir = resolve_webview_data_dir_handle(app).join("ringtones_cache");
+        let sound_url_clone = sound_url.clone();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
+
+        std::thread::spawn(move || {
+            let bytes_slice: Vec<u8> = bytes.into_owned();
+            let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Decoder::new(Cursor::new(bytes_slice.clone()))
+            }));
+
+            let decoder = match decoded {
+                Ok(Ok(d)) => d,
+                Ok(Err(err)) => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        if play_via_winrt_media_player(
+                            cache_dir,
+                            &sound_url_clone,
+                            &bytes_slice,
+                            clamped_vol,
+                            loop_audio,
+                            duration_ms,
+                            &gen_ref,
+                            my_gen,
+                            &tx,
+                        ) {
+                            return;
+                        }
+                    }
+                    let _ = tx.send(Err(format!("Failed to decode audio: {err}")));
+                    return;
+                }
+                Err(_) => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        if play_via_winrt_media_player(
+                            cache_dir,
+                            &sound_url_clone,
+                            &bytes_slice,
+                            clamped_vol,
+                            loop_audio,
+                            duration_ms,
+                            &gen_ref,
+                            my_gen,
+                            &tx,
+                        ) {
+                            return;
+                        }
+                    }
+                    let _ = tx.send(Err("Audio decoder panicked on unsupported container".to_string()));
+                    return;
+                }
+            };
+
+            let Ok((_stream, stream_handle)) = OutputStream::try_default() else {
+                let _ = tx.send(Err("Failed to open default Windows audio output stream".to_string()));
+                return;
+            };
+
+            let Ok(sink) = Sink::try_new(&stream_handle) else {
+                let _ = tx.send(Err("Failed to create rodio audio sink".to_string()));
+                return;
+            };
+
+            sink.set_volume(clamped_vol);
+            if loop_audio {
+                sink.append(decoder.repeat_infinite());
+            } else {
+                sink.append(decoder);
+            }
+
+            let sink_arc = Arc::new(sink);
+            if gen_ref.load(Ordering::SeqCst) != my_gen {
+                sink_arc.stop();
+                let _ = tx.send(Ok(()));
+                return;
+            }
+
+            if let Ok(mut guard) = sink_store.lock() {
+                *guard = Some(Arc::clone(&sink_arc));
+            }
+            let _ = tx.send(Ok(()));
+
+            let started_at = Instant::now();
+            loop {
+                if gen_ref.load(Ordering::SeqCst) != my_gen {
+                    break;
+                }
+                if sink_arc.empty() {
+                    break;
+                }
+                if let Some(max_ms) = duration_ms {
+                    if started_at.elapsed() >= Duration::from_millis(max_ms) {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+
+            sink_arc.stop();
+            if gen_ref.load(Ordering::SeqCst) == my_gen {
+                if let Ok(mut guard) = sink_store.lock() {
+                    *guard = None;
+                }
+            }
+        });
+
+        rx.recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "Timed out initializing native audio playback".to_string())?
+            .map(|_| true)
+    }
+}
 
 struct WallpaperModeState {
     attached: AtomicBool,
@@ -2295,6 +2670,28 @@ fn reload_grindboard(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn play_alarm_sound(
+    app: AppHandle,
+    sound_url: String,
+    volume: f32,
+    loop_audio: Option<bool>,
+    duration_ms: Option<u64>,
+) -> Result<bool, String> {
+    native_alarm_audio::play_alarm(
+        &app,
+        sound_url,
+        volume,
+        loop_audio.unwrap_or(false),
+        duration_ms,
+    )
+}
+
+#[tauri::command]
+fn stop_alarm_sound(app: AppHandle) {
+    native_alarm_audio::stop_alarm(&app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -2303,6 +2700,7 @@ pub fn run() {
             None,
         ))
         .manage(ScrollHelperState(Mutex::new(None)))
+        .manage(native_alarm_audio::NativeAlarmState::default())
         .manage(WallpaperModeState {
             attached: AtomicBool::new(true),
             interactive: AtomicBool::new(true),
@@ -2328,6 +2726,8 @@ pub fn run() {
             get_primary_work_area_bounds,
             set_overlay_focusable,
             set_desktop_companion_rect,
+            play_alarm_sound,
+            stop_alarm_sound,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -2560,6 +2960,7 @@ pub fn run() {
                         let _ = reload_grindboard(app.clone());
                     }
                     "quit" => {
+                        native_alarm_audio::stop_alarm(app);
                         stop_scroll_helper(app);
                         close_all_overlay_windows(app);
                         if let Some(main_win) = app.get_webview_window("main") {
@@ -2578,8 +2979,41 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            native_alarm_audio::stop_alarm(app_handle);
             stop_scroll_helper(app_handle);
             close_all_overlay_windows(app_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_alarm_audio;
+    use rodio::Decoder;
+    use std::io::Cursor;
+
+    #[test]
+    fn bundled_ringtones_decode_with_rodio() {
+        let urls = [
+            "/ringtones/narutoBGM.mp3",
+            "/ringtones/Fight Song.mp3",
+            "/ringtones/Heart broken.mp3",
+            "/ringtones/Moneyheist.mp3",
+            "/ringtones/On My Way.mp3",
+            "/ringtones/Unstoppable.mp3",
+            "/ringtones/alarm.mp3",
+        ];
+        let mut failures = Vec::new();
+        for url in urls {
+            let bytes = native_alarm_audio::resolve_audio_bytes_for_test(url)
+                .unwrap_or_else(|e| panic!("Missing ringtone for {url}: {e}"));
+            let res = std::panic::catch_unwind(|| Decoder::new(Cursor::new(bytes)));
+            match res {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => failures.push(format!("{url}: {err:?}")),
+                Err(_) => failures.push(format!("{url}: panicked in rodio")),
+            }
+        }
+        assert!(failures.is_empty(), "rodio failures:\n{}", failures.join("\n"));
+    }
 }

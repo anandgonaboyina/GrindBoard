@@ -36,6 +36,7 @@ import Tooltip from "@/components/Tooltip";
 import GuidedTour from "@/components/GuidedTour";
 import GrindBot from "@/components/GrindBot";
 import OverlaySyncBridge from "@/components/OverlaySyncBridge";
+import PersistentTimerAudioManager from "@/components/PersistentTimerAudioManager";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 // Logic & Stores
 import { useDashboardStore } from "@/store/dashboardStore";
@@ -46,6 +47,7 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
 import { useWallpaperOccluded } from "@/lib/desktopOverlay";
+import { setSyncingFromCloud } from "@/store/dashboardStore/sync";
 
 export default function Dashboard() {
   const isMobile = useIsMobile(769);
@@ -250,7 +252,12 @@ export default function Dashboard() {
           });
           const json = await res.json();
           if (json.success && json.data?.countdowns) {
-            useDashboardStore.setState({ countdowns: json.data.countdowns });
+            setSyncingFromCloud(true);
+            try {
+              useDashboardStore.setState({ countdowns: json.data.countdowns });
+            } finally {
+              setSyncingFromCloud(false);
+            }
           }
         } catch (e) {
           console.warn("Failed to load countdowns", e);
@@ -427,6 +434,7 @@ export default function Dashboard() {
         <StartupUpdateChecker />
         <GrindBot />
         <OverlaySyncBridge onNextWallpaper={cycleWallpaper} />
+        <PersistentTimerAudioManager />
         <FriendRequestPopup />
         <GroupRequestPopup />
         <GlobalBroadcastPopup />

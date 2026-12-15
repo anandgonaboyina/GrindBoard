@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Radio, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 
@@ -14,29 +14,41 @@ interface Broadcast {
 
 export default function GlobalBroadcastPopup() {
   const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
-  const { dismissedBroadcasts, dismissBroadcast } = useDashboardStore();
+  const dismissBroadcast = useDashboardStore((s) => s.dismissBroadcast);
+  const isFetchingRef = useRef(false);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || window.location.pathname.startsWith('/overlay')) return;
+
     const fetchLatestBroadcast = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (isFetchingRef.current) return;
+      isFetchingRef.current = true;
       try {
         const apiUrl = process.env.NEXT_PUBLIC_IS_LOCAL === 'true' ? 'https://dashboard-cloud-nu.vercel.app' : '';
         const res = await fetch(`${apiUrl}/api/broadcasts`);
         const data = await res.json();
-        
+
         if (res.ok && data.broadcasts && data.broadcasts.length > 0) {
           const latest = data.broadcasts[0];
-          
-          // Check if already dismissed in store
-          if (!dismissedBroadcasts.includes(latest.id)) {
+          const dismissed = useDashboardStore.getState().dismissedBroadcasts || [];
+          if (!dismissed.includes(latest.id)) {
             setBroadcast(latest);
           }
         }
       } catch (err) {
         console.warn('Failed to fetch broadcasts:', err);
+      } finally {
+        isFetchingRef.current = false;
       }
     };
-    fetchLatestBroadcast();
-  }, [dismissedBroadcasts]); // Re-run if dismissed list changes
+
+    void fetchLatestBroadcast();
+    const interval = setInterval(() => {
+      void fetchLatestBroadcast();
+    }, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   const handleDismiss = () => {
     if (!broadcast) return;

@@ -27,7 +27,8 @@
       "icons/icon.png"
     ],
     "resources": [
-      "resources/GrindBoard-ScrollHelper.exe"
+      "resources/GrindBoard-ScrollHelper.exe",
+      "../public/ringtones/*.mp3"
     ],
     "windows": {
       "webviewInstallMode": {

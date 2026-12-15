@@ -5,15 +5,17 @@ import { getLocalDateString } from '@/utils/date';
 import { filterActiveDeadlines, mergeDailyTimes } from './helpers';
 import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/lib/grindBotEngine';
 import { useTaskStore } from '@/store/taskStore';
+import { unlockAlarmAudio } from '@/lib/alarmAudio';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
   mergeArraysById
 } from './helpers';
 
-import { 
-  fileStorage, triggerInstantSave, pushStreakToDB, 
-  clearOldDataAPI, clearAllDataAPI, forcePushTimerState, checkTimerStillActiveInDB
+import {
+  fileStorage, triggerInstantSave, pushStreakToDB,
+  clearOldDataAPI, clearAllDataAPI, forcePushTimerState, checkTimerStillActiveInDB,
+  fetchStoreFromCloudShared, isOverlaySyncDisabled, setSyncingFromCloud,
 } from './sync';
 
 // ----------------------------------------------------------------------
@@ -140,29 +142,34 @@ export const useDashboardStore = create<DashboardState>()(
       lockedWallpaper: null,
       history: {},
       syncTodayFocus: async () => {
-          if (typeof window === 'undefined' || !navigator.onLine) return;
+          if (
+            typeof window === 'undefined' ||
+            !navigator.onLine ||
+            isOverlaySyncDisabled() ||
+            (typeof document !== 'undefined' && document.hidden)
+          ) {
+            return;
+          }
           try {
-            const token = localStorage.getItem('dashboard_sync_token');
-            if (!token) return;
-            
-            const localLastMod = getSyncLastModified() || 0;
-            const res = await fetch(`/api/store?t=${Date.now()}&localModified=${localLastMod}`, {
-              method: 'GET', headers: { 'Authorization': `Bearer ${token}` }, signal: AbortSignal.timeout(5000)
-            });
-            
-            const json = await res.json();
-            if (json.upToDate) return; 
+            const json = await fetchStoreFromCloudShared({ minIntervalMs: 25000, timeoutMs: 5000 });
+            if (!json || json.upToDate) return;
+            if (json.lastModified) setSyncLastModified(json.lastModified);
 
-            if (res.ok && json.data?.state?.history) {
+            if (json.data?.state?.history) {
               const clientOffset = new Date().getTimezoneOffset();
               const now = Date.now();
               const localMs = now - (clientOffset * 60 * 1000);
               const todayStr = new Date(localMs).toISOString().split('T')[0];
               const dbToday = json.data.state.history[todayStr] || 0;
               const currentLocal = get().history[todayStr] || 0;
-              
+
               if (dbToday != currentLocal) {
-                set((state) => ({ history: { ...state.history, [todayStr]: dbToday } }));
+                setSyncingFromCloud(true);
+                try {
+                  set((state) => ({ history: { ...state.history, [todayStr]: dbToday } }));
+                } finally {
+                  setSyncingFromCloud(false);
+                }
               }
             }
           } catch (e) {}
@@ -412,12 +419,23 @@ export const useDashboardStore = create<DashboardState>()(
       timerTrigger: null,
 
       triggerTimer: (mins, taskId, taskTitle) => set((state) => {
+        if (typeof window !== 'undefined' && state.enableAlarmSound) {
+          unlockAlarmAudio(state.alarmSound);
+        }
         const currentZ = state.widgetZIndices || {};
         const maxZ = Object.values(currentZ).length > 0 ? Math.max(...Object.values(currentZ)) : 50;
         return {
           timerTrigger: { mins, ts: Date.now(), taskId, taskTitle }, showTimer: true, isTimerOpen: true, isHidden: false,
           hideConfig: { ...state.hideConfig, timer: false }, mobileHideConfig: { ...state.mobileHideConfig, timer: false },
           widgetZIndices: { ...currentZ, timer: maxZ + 1 }
+        };
+      }),
+      triggerTestTimer: (seconds = 3) => set((state) => {
+        if (typeof window !== 'undefined' && state.enableAlarmSound) {
+          unlockAlarmAudio(state.alarmSound);
+        }
+        return {
+          timerTrigger: { mins: 0, seconds: Math.max(1, Math.round(seconds)), ts: Date.now() },
         };
       }),
 
@@ -522,6 +540,10 @@ export const useDashboardStore = create<DashboardState>()(
       timerLastAlertedChunks: 0,
       timerLastUpdated: 0,
       isAlarmPlaying: false,
+      isTimerIntervalRinging: false,
+      isStopwatchIntervalRinging: false,
+      timerDeadmanActive: false,
+      stopwatchDeadmanActive: false,
       alarmSound: '/ringtones/narutoBGM.mp3',
       customAlarmSounds: [],
 
@@ -555,6 +577,10 @@ export const useDashboardStore = create<DashboardState>()(
       setTimerLastSavedChunks: (chunks) => set({ timerLastSavedChunks: chunks }),
       setTimerLastAlertedChunks: (chunks) => set({ timerLastAlertedChunks: chunks }),
       setIsAlarmPlaying: (playing) => set({ isAlarmPlaying: playing }),
+      setIsTimerIntervalRinging: (ringing) => set({ isTimerIntervalRinging: ringing }),
+      setIsStopwatchIntervalRinging: (ringing) => set({ isStopwatchIntervalRinging: ringing }),
+      setTimerDeadmanActive: (active) => set({ timerDeadmanActive: active }),
+      setStopwatchDeadmanActive: (active) => set({ stopwatchDeadmanActive: active }),
       
       setAlarmSound: (sound) => set((state) => { queueSetting('alarmSound', sound); return { alarmSound: sound }; }),
       alarmDurationSecs: 60,
@@ -729,13 +755,21 @@ export const useDashboardStore = create<DashboardState>()(
           'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
-          'widgetZIndices', 'isAlarmPlaying', 'isTourOpen', 'isGrindBotOpen', 'isNewsOpen',
+          'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',
+          'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isGrindBotOpen', 'isNewsOpen',
           'isHidden', 'isPanicHidden'
         ].includes(key))
       ),
       merge: (persistedState: any, currentState: DashboardState) => {
         if (!persistedState) return currentState;
-        const transientKeys = [ 'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'isAlarmPlaying', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId', 'isHidden', 'isPanicHidden' ];
+        const transientKeys = [
+          'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
+          'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
+          'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
+          'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',
+          'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen',
+          'isGrindBotOpen', 'selectedGroupId', 'isHidden', 'isPanicHidden'
+        ];
         transientKeys.forEach(key => { if (persistedState[key] !== undefined) delete persistedState[key]; });
         if (persistedState.showGrindBot === undefined && persistedState.showManifestationBoard !== undefined) {
           persistedState.showGrindBot = persistedState.showManifestationBoard;

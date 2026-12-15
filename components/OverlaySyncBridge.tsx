@@ -6,9 +6,9 @@ import { useNoteStore } from '@/store/noteStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
-import { attachGlobalAudioUnlockListeners, claimMainSoundLeader, stopAlarmPlayback } from '@/lib/alarmAudio';
+import { attachGlobalAudioUnlockListeners, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
-import { forcePushTimerState } from '@/store/dashboardStore/sync';
+import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import {
   OVERLAY_BROADCAST_CHANNEL,
@@ -42,7 +42,7 @@ function buildSnapshot(): OverlayDashboardSnapshot {
     stopwatchStartTime: st.stopwatchStartTime ?? null,
     stopwatchPausedSecs: pausedSw,
     isAlarmPlaying: Boolean(st.isAlarmPlaying),
-    isIntervalRinging: false,
+    isIntervalRinging: Boolean(st.isTimerIntervalRinging || st.isStopwatchIntervalRinging),
     todayMins,
     isHidden: Boolean(st.isHidden),
     isPanicHidden: Boolean(st.isPanicHidden),
@@ -107,8 +107,6 @@ export default function OverlaySyncBridge({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     attachGlobalAudioUnlockListeners();
-    claimMainSoundLeader();
-    const leaderHeartbeat = setInterval(claimMainSoundLeader, 5000);
 
     if (isTauriDesktop()) {
       tauriInvoke('get_overlay_widgets').then((rustCfg: unknown) => {
@@ -152,11 +150,17 @@ export default function OverlaySyncBridge({
           st.triggerTimer(Math.max(1, msg.mins || 25));
           break;
         case 'START_CUSTOM_TIMER':
-          st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
+          if (msg.seconds && msg.seconds < 60) {
+            st.triggerTestTimer(msg.seconds);
+          } else {
+            st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
+          }
           break;
         case 'STOP_TIMER':
           st.setIsAlarmPlaying(false);
+          st.setIsTimerIntervalRinging(false);
           stopAlarmPlayback('timer');
+          stopIntervalChime('timer');
           st.clearTimerState();
           break;
         case 'TOGGLE_TIMER_INTERVAL':
@@ -198,6 +202,8 @@ export default function OverlaySyncBridge({
             const elapsed = Math.max(0, Math.floor((Date.now() - st.stopwatchStartTime) / 1000));
             localStorage.setItem('stopwatch_paused_secs', String(elapsed));
             st.setStopwatchStartTime(null);
+            st.setIsStopwatchIntervalRinging(false);
+            stopIntervalChime('stopwatch');
             forcePushTimerState();
             writeOverlaySnapshot(buildSnapshot());
           }
@@ -217,6 +223,9 @@ export default function OverlaySyncBridge({
           st.setStopwatchStartTime(null);
           st.setStopwatchDeviceId(null);
           st.setStopwatchLastSavedChunks(0);
+          st.setIsStopwatchIntervalRinging(false);
+          st.setStopwatchDeadmanActive(false);
+          stopIntervalChime('stopwatch');
           localStorage.removeItem('stopwatch_paused_secs');
           localStorage.removeItem('stopwatch_last_active');
           localStorage.removeItem('stopwatch_last_tick');
@@ -269,7 +278,7 @@ export default function OverlaySyncBridge({
           } else if (msg.target === 'timetable') {
             void useTimetableStore.persist.rehydrate();
           } else {
-            void useDashboardStore.persist.rehydrate();
+            void rehydrateDashboardFromLocalOnly();
           }
           break;
         default:
@@ -287,7 +296,7 @@ export default function OverlaySyncBridge({
 
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === 'dashboard-storage') {
-        void useDashboardStore.persist.rehydrate();
+        void rehydrateDashboardFromLocalOnly();
       } else if (ev.key === 'notes-storage') {
         void useNoteStore.persist.rehydrate();
       } else if (ev.key === 'tasks-storage') {
@@ -307,7 +316,6 @@ export default function OverlaySyncBridge({
     window.addEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
 
     return () => {
-      clearInterval(leaderHeartbeat);
       channel?.close();
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('grindboard-tray-overlay-sync', onTauriTraySync);

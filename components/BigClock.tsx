@@ -628,8 +628,14 @@ export default function BigClock() {
   const today = getLocalDateString();
   const todayMins = history[today] || 0;
   useEffect(() => {
-    syncTodayFocus();
-  }, [todayMins, syncTodayFocus]);
+    if (typeof window === 'undefined' || window.location.pathname.startsWith('/overlay')) return;
+    const poll = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void useDashboardStore.getState().syncTodayFocus();
+    };
+    const id = setInterval(poll, 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   if (!time) {
     return (

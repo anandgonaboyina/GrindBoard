@@ -182,8 +182,9 @@ export interface DashboardState {
   selectedGroupId: string | null;
   setSelectedGroupId: (id: string | null) => void;
 
-  timerTrigger: { mins: number; ts: number; taskId?: string; taskTitle?: string } | null;
+  timerTrigger: { mins: number; seconds?: number; ts: number; taskId?: string; taskTitle?: string } | null;
   triggerTimer: (mins: number, taskId?: string, taskTitle?: string) => void;
+  triggerTestTimer: (seconds?: number) => void;
 
   activeTaskId: string | null;
   activeTaskTitle: string | null;
@@ -225,6 +226,14 @@ export interface DashboardState {
   setTimerLastSavedChunks: (chunks: number) => void;
   setTimerLastAlertedChunks: (chunks: number) => void;
   setIsAlarmPlaying: (playing: boolean) => void;
+  isTimerIntervalRinging: boolean;
+  setIsTimerIntervalRinging: (ringing: boolean) => void;
+  isStopwatchIntervalRinging: boolean;
+  setIsStopwatchIntervalRinging: (ringing: boolean) => void;
+  timerDeadmanActive: boolean;
+  setTimerDeadmanActive: (active: boolean) => void;
+  stopwatchDeadmanActive: boolean;
+  setStopwatchDeadmanActive: (active: boolean) => void;
   setAlarmSound: (sound: string) => void;
   setAlarmDurationSecs: (secs: number) => void;
   setAlarmVolume: (vol: number) => void;

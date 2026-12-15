@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getLocalDateString } from '@/utils/date';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import { useNoteStore } from '@/store/noteStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
@@ -163,7 +164,7 @@ export default function OverlayPage() {
           setSnapshot(JSON.parse(e.newValue));
         } catch {}
       } else if (e.key === 'dashboard-storage') {
-        void useDashboardStore.persist.rehydrate();
+        void rehydrateDashboardFromLocalOnly();
       } else if (e.key === 'notes-storage') {
         void useNoteStore.persist.rehydrate();
       } else if (e.key === 'tasks-storage') {
@@ -193,7 +194,7 @@ export default function OverlayPage() {
           } else if (msg.target === 'timetable') {
             void useTimetableStore.persist.rehydrate();
           } else {
-            void useDashboardStore.persist.rehydrate();
+            void rehydrateDashboardFromLocalOnly();
           }
         }
       };
@@ -487,14 +488,14 @@ export default function OverlayPage() {
               setIsTimetableModalOpen(true);
             }}
             onOpenStats={() => {
-              void useDashboardStore.persist.rehydrate();
+              void rehydrateDashboardFromLocalOnly();
               useDashboardStore.setState({ isStatsOpen: true, viewingFriend: null });
             }}
             onOpenLeaderboard={() => {
               setIsLeaderboardModalOpen(true);
             }}
             onOpenSettings={() => {
-              void useDashboardStore.persist.rehydrate();
+              void rehydrateDashboardFromLocalOnly();
               useDashboardStore.setState({
                 isSettingsOpen: true,
                 settingsActiveTab: 'preferences',
