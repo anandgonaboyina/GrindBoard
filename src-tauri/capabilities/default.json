@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for GrindBoard Wallpaper main window",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://wallpaper-dashboard-cloud.vercel.app/*",
+      "http://localhost:3000/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
+  ]
+}

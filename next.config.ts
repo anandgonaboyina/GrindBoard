@@ -10,14 +10,13 @@ const withPWA = withPWAInit({
   aggressiveFrontEndNavCaching: true,
   reloadOnOnline: false,
   customWorkerSrc: "worker",
-  // Exclude large media from install-blocking precache (they still cache on demand at runtime)
+  // Precache default wallpapers, ringtones, and companions so offline playback and automatic
+  // background updates work via Next.js deploys without recompiling the desktop shell.
   publicExcludes: [
     '!noprecache/**/*',
     '!branding/*.mp4',
-    '!companions/**/*',
-    '!ringtones/**/*',
     '!wallpaper-tutorial/**/*',
-    '!wallpapers/**/*',
+    '!latex-worker/**/*',
   ],
   // Disabling automatic register so our custom client component handles it
   register: false,
@@ -25,6 +24,7 @@ const withPWA = withPWAInit({
   workboxOptions: {
     skipWaiting: true,
     clientsClaim: true,
+    maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
     exclude: [
       /\/_next\/static\/.*(?<!\.p)\.woff2/,
       /\.map$/,

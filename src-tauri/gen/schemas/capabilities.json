@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capability for GrindBoard Wallpaper main window","remote":{"urls":["https://wallpaper-dashboard-cloud.vercel.app/*","http://localhost:3000/*"]},"local":true,"windows":["main"],"permissions":["core:default","autostart:allow-enable","autostart:allow-disable","autostart:allow-is-enabled"]}}

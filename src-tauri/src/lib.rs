@@ -1,0 +1,1611 @@
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Mutex;
+
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
+use tauri::tray::TrayIconBuilder;
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct ScrollHelperState(Mutex<Option<Child>>);
+
+struct WallpaperModeState {
+    attached: AtomicBool,
+    interactive: AtomicBool,
+}
+
+fn resolve_webview_data_dir_handle(app: &AppHandle) -> PathBuf {
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let path = PathBuf::from(local_app_data).join("GrindBoardWallpaper");
+        let _ = std::fs::create_dir_all(&path);
+        return path;
+    }
+
+    let fallback = app
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("GrindBoardWallpaper"));
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
+}
+
+fn resolve_webview_data_dir(app: &tauri::App) -> PathBuf {
+    resolve_webview_data_dir_handle(app.handle())
+}
+
+fn resolve_target_url(app: &tauri::App) -> tauri::Url {
+    if cfg!(debug_assertions) {
+        if let Some(dev_url) = app.config().build.dev_url.as_ref() {
+            return dev_url.clone();
+        }
+        return "http://localhost:3000"
+            .parse()
+            .expect("valid default devUrl");
+    }
+
+    match app.config().build.frontend_dist.as_ref() {
+        Some(tauri::utils::config::FrontendDist::Url(url)) => url.clone(),
+        _ => "https://wallpaper-dashboard-cloud.vercel.app"
+            .parse()
+            .expect("valid default hosted frontendDist URL"),
+    }
+}
+
+/// Full monitor bounds (includes the area behind the taskbar so wallpaper spans edge-to-edge).
+fn get_primary_monitor_rect(app: &AppHandle) -> (i32, i32, i32, i32) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let pos = monitor.position();
+        let size = monitor.size();
+        return (pos.x, pos.y, size.width as i32, size.height as i32);
+    }
+    (0, 0, 1920, 1080)
+}
+
+/// Work area bounds used only when detached into floating normal window mode.
+fn get_primary_work_area(app: &AppHandle) -> (i32, i32, i32, i32) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let area = monitor.work_area();
+        return (
+            area.position.x,
+            area.position.y,
+            area.size.width as i32,
+            area.size.height as i32,
+        );
+    }
+    (0, 0, 1920, 1040)
+}
+
+fn resolve_scroll_helper_path(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("resources").join("GrindBoard-ScrollHelper.exe"));
+        candidates.push(res_dir.join("GrindBoard-ScrollHelper.exe"));
+    }
+
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("resources").join("GrindBoard-ScrollHelper.exe"));
+            candidates.push(exe_dir.join("GrindBoard-ScrollHelper.exe"));
+        }
+    }
+
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("GrindBoard-ScrollHelper.exe"),
+    );
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("GrindBoard-ScrollHelper.exe"),
+    );
+
+    candidates.into_iter().find(|p| p.exists())
+}
+
+fn start_scroll_helper(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<ScrollHelperState>();
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "ScrollHelper mutex poisoned".to_string())?;
+
+    if let Some(child) = guard.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return Ok(()),
+            _ => {
+                *guard = None;
+            }
+        }
+    }
+
+    let helper_path = resolve_scroll_helper_path(app)
+        .ok_or_else(|| "GrindBoard-ScrollHelper.exe resource was not found".to_string())?;
+
+    let mut cmd = Command::new(&helper_path);
+    cmd.arg("--embedded");
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn GrindBoard-ScrollHelper.exe: {e}"))?;
+    *guard = Some(child);
+    Ok(())
+}
+
+fn stop_scroll_helper(app: &AppHandle) {
+    if let Some(state) = app.try_state::<ScrollHelperState>() {
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+fn is_scroll_helper_active(app: &AppHandle) -> bool {
+    if let Some(state) = app.try_state::<ScrollHelperState>() {
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(child) = guard.as_mut() {
+                match child.try_wait() {
+                    Ok(None) => return true,
+                    _ => {
+                        *guard = None;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "windows")]
+mod win_wallpaper {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU8};
+    use std::sync::OnceLock;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+    use windows::core::{w, BOOL, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, SetFocus,
+        ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+        VK_F1, VK_F12, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN,
+        VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
+        VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, EnumChildWindows, EnumWindows, FindWindowExW,
+        FindWindowW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+        GetWindowRect, GetWindowThreadProcessId, IsChild, IsWindow, PostMessageW,
+        SendMessageTimeoutW, SetForegroundWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
+        SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOP, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED,
+        LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+    };
+
+    static HOOK_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+    static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    static RENDER_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+
+    // Track real pointer/drag/focus state explicitly because LL hooks consume clicks
+    static LBUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+    static MBUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+    static PRESSED_ON_DESKTOP: AtomicBool = AtomicBool::new(false);
+    static DESKTOP_FOCUSED: AtomicBool = AtomicBool::new(false);
+    static WAS_OVER_DESKTOP: AtomicBool = AtomicBool::new(false);
+
+    // Coalesce high-frequency mouse moves onto Tauri's main thread
+    static PENDING_MOVE_PACKED: AtomicI64 = AtomicI64::new(0);
+    static MOVE_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+    // Multi-click detection
+    static LAST_CLICK_MS: AtomicI64 = AtomicI64::new(0);
+    static LAST_CLICK_X: AtomicI32 = AtomicI32::new(0);
+    static LAST_CLICK_Y: AtomicI32 = AtomicI32::new(0);
+    static LAST_CLICK_BTN: AtomicU8 = AtomicU8::new(0);
+    static LAST_CLICK_COUNT: AtomicI32 = AtomicI32::new(1);
+
+    fn now_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    }
+
+    fn get_window_class(hwnd: HWND) -> String {
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        if len > 0 {
+            String::from_utf16_lossy(&buf[..len as usize])
+        } else {
+            String::new()
+        }
+    }
+
+    unsafe extern "system" fn find_render_child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let cls = get_window_class(hwnd);
+        if cls == "Chrome_RenderWidgetHostHWND" {
+            let out = lparam.0 as *mut HWND;
+            if !out.is_null() {
+                *out = hwnd;
+            }
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    fn resolve_render_hwnd(main_hwnd: HWND) -> HWND {
+        let cached = HWND(RENDER_HWND_RAW.load(Ordering::Relaxed) as *mut std::ffi::c_void);
+        unsafe {
+            if !cached.is_invalid() && IsWindow(Some(cached)).as_bool() {
+                return cached;
+            }
+
+            let mut found = HWND::default();
+            let _ = EnumChildWindows(
+                Some(main_hwnd),
+                Some(find_render_child_proc),
+                LPARAM(&mut found as *mut HWND as isize),
+            );
+            if !found.is_invalid() {
+                RENDER_HWND_RAW.store(found.0 as isize, Ordering::SeqCst);
+                return found;
+            }
+        }
+        main_hwnd
+    }
+
+    fn is_desktop_shell_window(hwnd: HWND) -> bool {
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let cls = get_window_class(hwnd);
+        matches!(
+            cls.as_str(),
+            "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32"
+        )
+    }
+
+    fn is_desktop_or_wallpaper_fg(fg: HWND, main_hwnd: HWND) -> bool {
+        if fg.is_invalid() {
+            return false;
+        }
+        if fg == main_hwnd {
+            return true;
+        }
+        unsafe {
+            if IsChild(main_hwnd, fg).as_bool() {
+                return true;
+            }
+        }
+        is_desktop_shell_window(fg)
+    }
+
+    fn is_key_down(vk: u16) -> bool {
+        unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+    }
+
+    fn is_alt_pressed() -> bool {
+        is_key_down(VK_MENU.0)
+    }
+
+    fn cdp_modifiers() -> i32 {
+        let mut mods = 0;
+        if is_key_down(VK_MENU.0) {
+            mods |= 1; // Alt
+        }
+        if is_key_down(VK_CONTROL.0) {
+            mods |= 2; // Ctrl
+        }
+        if is_key_down(VK_LWIN.0) || is_key_down(VK_RWIN.0) {
+            mods |= 4; // Meta
+        }
+        if is_key_down(VK_SHIFT.0) {
+            mods |= 8; // Shift
+        }
+        mods
+    }
+
+    fn cdp_buttons_mask() -> i32 {
+        let mut mask = 0;
+        if LBUTTON_DOWN.load(Ordering::Relaxed) {
+            mask |= 1;
+        }
+        if MBUTTON_DOWN.load(Ordering::Relaxed) {
+            mask |= 4;
+        }
+        mask
+    }
+
+    fn screen_to_css_coords(
+        app: &AppHandle,
+        main_hwnd: HWND,
+        screen_x: i32,
+        screen_y: i32,
+    ) -> (f64, f64) {
+        let mut pt = POINT {
+            x: screen_x,
+            y: screen_y,
+        };
+        unsafe {
+            if !ScreenToClient(main_hwnd, &mut pt).as_bool() {
+                let mut r = RECT::default();
+                if GetWindowRect(main_hwnd, &mut r).is_ok() {
+                    pt.x = screen_x - r.left;
+                    pt.y = screen_y - r.top;
+                }
+            }
+        }
+        let scale = app
+            .get_webview_window("main")
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0)
+            .max(0.1);
+        ((pt.x as f64) / scale, (pt.y as f64) / scale)
+    }
+
+    fn call_cdp(app: &AppHandle, method: &str, params: Value) {
+        let Some(win) = app.get_webview_window("main") else {
+            return;
+        };
+        let method_owned = method.to_string();
+        let params_owned = params.to_string();
+        let _ = win.with_webview(move |webview| unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+            let method_w = HSTRING::from(method_owned.as_str());
+            let params_w = HSTRING::from(params_owned.as_str());
+            let handler =
+                CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_hr, _res| Ok(())));
+            let _ = core.CallDevToolsProtocolMethod(
+                PCWSTR(method_w.as_ptr()),
+                PCWSTR(params_w.as_ptr()),
+                Some(&handler),
+            );
+        });
+    }
+
+    fn focus_wallpaper_for_input(app: &AppHandle, main_hwnd: HWND) {
+        DESKTOP_FOCUSED.store(true, Ordering::SeqCst);
+        let render_hwnd = resolve_render_hwnd(main_hwnd);
+        let progman = HWND(PROGMAN_HWND_RAW.load(Ordering::Relaxed) as *mut std::ffi::c_void);
+        unsafe {
+            let fg = GetForegroundWindow();
+            if !progman.is_invalid() && fg != progman {
+                let cur_thread = GetCurrentThreadId();
+                let fg_thread = if !fg.is_invalid() {
+                    GetWindowThreadProcessId(fg, None)
+                } else {
+                    0
+                };
+                if fg_thread != 0 && fg_thread != cur_thread {
+                    let _ = AttachThreadInput(cur_thread, fg_thread, true);
+                }
+                let _ = SetForegroundWindow(progman);
+                if fg_thread != 0 && fg_thread != cur_thread {
+                    let _ = AttachThreadInput(cur_thread, fg_thread, false);
+                }
+            }
+            let _ = PostMessageW(Some(render_hwnd), WM_SETFOCUS, WPARAM(0), LPARAM(0));
+            let _ = SetFocus(Some(render_hwnd));
+        }
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.with_webview(|webview| unsafe {
+                let _ = webview
+                    .controller()
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            });
+        }
+    }
+
+    fn dispatch_mouse_move_coalesced(app: &AppHandle, screen_x: i32, screen_y: i32) {
+        let packed = ((screen_x as i64) << 32) | ((screen_y as u32) as i64);
+        PENDING_MOVE_PACKED.store(packed, Ordering::Release);
+        if MOVE_SCHEDULED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            MOVE_SCHEDULED.store(false, Ordering::Release);
+            let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+            if main_raw == 0 {
+                return;
+            }
+            let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+            let latest = PENDING_MOVE_PACKED.load(Ordering::Acquire);
+            let sx = (latest >> 32) as i32;
+            let sy = (latest & 0xFFFF_FFFF) as u32 as i32;
+            let (css_x, css_y) = screen_to_css_coords(&app_clone, main_hwnd, sx, sy);
+            call_cdp(
+                &app_clone,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": "mouseMoved",
+                    "x": css_x,
+                    "y": css_y,
+                    "button": "none",
+                    "buttons": cdp_buttons_mask(),
+                    "modifiers": cdp_modifiers(),
+                }),
+            );
+        });
+    }
+
+    fn dispatch_mouse_leave_clear(app: &AppHandle) {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            call_cdp(
+                &app_clone,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": "mouseMoved",
+                    "x": -10.0,
+                    "y": -10.0,
+                    "button": "none",
+                    "buttons": cdp_buttons_mask(),
+                    "modifiers": cdp_modifiers(),
+                }),
+            );
+        });
+    }
+
+    fn dispatch_mouse_button(
+        app: &AppHandle,
+        main_raw: isize,
+        is_press: bool,
+        btn_name: &'static str,
+        click_count: i32,
+        screen_x: i32,
+        screen_y: i32,
+    ) {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+            if main_hwnd.is_invalid() {
+                return;
+            }
+            if is_press {
+                focus_wallpaper_for_input(&app_clone, main_hwnd);
+            }
+            let (css_x, css_y) = screen_to_css_coords(&app_clone, main_hwnd, screen_x, screen_y);
+            let ev_type = if is_press {
+                "mousePressed"
+            } else {
+                "mouseReleased"
+            };
+            call_cdp(
+                &app_clone,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": ev_type,
+                    "x": css_x,
+                    "y": css_y,
+                    "button": btn_name,
+                    "buttons": cdp_buttons_mask(),
+                    "clickCount": click_count,
+                    "modifiers": cdp_modifiers(),
+                }),
+            );
+        });
+    }
+
+    fn dispatch_mouse_wheel(
+        app: &AppHandle,
+        main_raw: isize,
+        screen_x: i32,
+        screen_y: i32,
+        delta_x: f64,
+        delta_y: f64,
+    ) {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+            if main_hwnd.is_invalid() {
+                return;
+            }
+            let (css_x, css_y) = screen_to_css_coords(&app_clone, main_hwnd, screen_x, screen_y);
+            call_cdp(
+                &app_clone,
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": "mouseWheel",
+                    "x": css_x,
+                    "y": css_y,
+                    "deltaX": delta_x,
+                    "deltaY": delta_y,
+                    "modifiers": cdp_modifiers(),
+                }),
+            );
+        });
+    }
+
+    unsafe extern "system" fn mouse_ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code < 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let Some(app) = HOOK_APP_HANDLE.get() else {
+            return CallNextHookEx(None, code, wparam, lparam);
+        };
+        let state = app.state::<WallpaperModeState>();
+        if !state.attached.load(Ordering::Relaxed) || !state.interactive.load(Ordering::Relaxed) {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+        if main_raw == 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+        if !IsWindow(Some(main_hwnd)).as_bool() {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+        let msg = wparam.0 as u32;
+        let hovered = WindowFromPoint(ms.pt);
+
+        let mut main_rect = RECT::default();
+        let inside_rect = GetWindowRect(main_hwnd, &mut main_rect).is_ok()
+            && ms.pt.x >= main_rect.left
+            && ms.pt.x < main_rect.right
+            && ms.pt.y >= main_rect.top
+            && ms.pt.y < main_rect.bottom;
+
+        let over_desktop = !is_alt_pressed()
+            && inside_rect
+            && is_desktop_shell_window(hovered)
+            && hovered != main_hwnd
+            && !IsChild(main_hwnd, hovered).as_bool();
+
+        let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
+            && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
+
+        // Never intercept desktop right-clicks: let Windows Explorer open the native desktop context menu
+        if matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP) {
+            if msg == WM_RBUTTONDOWN {
+                DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        if !over_desktop {
+            if matches!(msg, WM_LBUTTONDOWN | WM_MBUTTONDOWN) {
+                DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            }
+            if !dragging_from_desktop {
+                if WAS_OVER_DESKTOP.swap(false, Ordering::Relaxed) && msg == WM_MOUSEMOVE {
+                    dispatch_mouse_leave_clear(app);
+                }
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+        } else {
+            WAS_OVER_DESKTOP.store(true, Ordering::Relaxed);
+        }
+
+        match msg {
+            WM_MOUSEMOVE => {
+                dispatch_mouse_move_coalesced(app, ms.pt.x, ms.pt.y);
+                CallNextHookEx(None, code, wparam, lparam)
+            }
+            WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+                let (btn_id, btn_name) = if msg == WM_LBUTTONDOWN {
+                    LBUTTON_DOWN.store(true, Ordering::SeqCst);
+                    (1u8, "left")
+                } else {
+                    MBUTTON_DOWN.store(true, Ordering::SeqCst);
+                    (3u8, "middle")
+                };
+                PRESSED_ON_DESKTOP.store(true, Ordering::SeqCst);
+
+                let t = now_ms();
+                let prev_t = LAST_CLICK_MS.swap(t, Ordering::Relaxed);
+                let prev_x = LAST_CLICK_X.swap(ms.pt.x, Ordering::Relaxed);
+                let prev_y = LAST_CLICK_Y.swap(ms.pt.y, Ordering::Relaxed);
+                let prev_b = LAST_CLICK_BTN.swap(btn_id, Ordering::Relaxed);
+                let dbl_ms = GetDoubleClickTime() as i64;
+                let within_dist =
+                    (ms.pt.x - prev_x).abs() <= 6 && (ms.pt.y - prev_y).abs() <= 6;
+                let count = if prev_b == btn_id && (t - prev_t) <= dbl_ms && within_dist {
+                    (LAST_CLICK_COUNT.load(Ordering::Relaxed) % 3) + 1
+                } else {
+                    1
+                };
+                LAST_CLICK_COUNT.store(count, Ordering::Relaxed);
+
+                dispatch_mouse_button(
+                    app,
+                    main_raw,
+                    true,
+                    btn_name,
+                    count,
+                    ms.pt.x,
+                    ms.pt.y,
+                );
+                LRESULT(1)
+            }
+            WM_LBUTTONUP | WM_MBUTTONUP => {
+                let btn_name = if msg == WM_LBUTTONUP {
+                    LBUTTON_DOWN.store(false, Ordering::SeqCst);
+                    "left"
+                } else {
+                    MBUTTON_DOWN.store(false, Ordering::SeqCst);
+                    "middle"
+                };
+                if !LBUTTON_DOWN.load(Ordering::Relaxed) && !MBUTTON_DOWN.load(Ordering::Relaxed) {
+                    PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
+                }
+
+                let count = LAST_CLICK_COUNT.load(Ordering::Relaxed).max(1);
+                dispatch_mouse_button(
+                    app,
+                    main_raw,
+                    false,
+                    btn_name,
+                    count,
+                    ms.pt.x,
+                    ms.pt.y,
+                );
+                if over_desktop {
+                    LRESULT(1)
+                } else {
+                    CallNextHookEx(None, code, wparam, lparam)
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let raw_delta = ((ms.mouseData >> 16) as u16) as i16;
+                let delta_y = -(raw_delta as f64) / 120.0 * 100.0;
+                dispatch_mouse_wheel(app, main_raw, ms.pt.x, ms.pt.y, 0.0, delta_y);
+                LRESULT(1)
+            }
+            WM_MOUSEHWHEEL => {
+                let raw_delta = ((ms.mouseData >> 16) as u16) as i16;
+                let delta_x = (raw_delta as f64) / 120.0 * 100.0;
+                dispatch_mouse_wheel(app, main_raw, ms.pt.x, ms.pt.y, delta_x, 0.0);
+                LRESULT(1)
+            }
+            _ => CallNextHookEx(None, code, wparam, lparam),
+        }
+    }
+
+    fn is_modifier_vk(vk: u32) -> bool {
+        matches!(
+            vk as u16,
+            x if x == VK_SHIFT.0
+                || x == VK_LSHIFT.0
+                || x == VK_RSHIFT.0
+                || x == VK_CONTROL.0
+                || x == VK_LCONTROL.0
+                || x == VK_RCONTROL.0
+                || x == VK_MENU.0
+                || x == VK_LMENU.0
+                || x == VK_RMENU.0
+                || x == VK_CAPITAL.0
+        )
+    }
+
+    fn vk_to_dom_code(vk: u32, extended: bool) -> &'static str {
+        match vk {
+            0x08 => "Backspace",
+            0x09 => "Tab",
+            0x0D => if extended { "NumpadEnter" } else { "Enter" },
+            0x1B => "Escape",
+            0x20 => "Space",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "ArrowLeft",
+            0x26 => "ArrowUp",
+            0x27 => "ArrowRight",
+            0x28 => "ArrowDown",
+            0x2D => "Insert",
+            0x2E => "Delete",
+            0x30 => "Digit0",
+            0x31 => "Digit1",
+            0x32 => "Digit2",
+            0x33 => "Digit3",
+            0x34 => "Digit4",
+            0x35 => "Digit5",
+            0x36 => "Digit6",
+            0x37 => "Digit7",
+            0x38 => "Digit8",
+            0x39 => "Digit9",
+            0x41 => "KeyA",
+            0x42 => "KeyB",
+            0x43 => "KeyC",
+            0x44 => "KeyD",
+            0x45 => "KeyE",
+            0x46 => "KeyF",
+            0x47 => "KeyG",
+            0x48 => "KeyH",
+            0x49 => "KeyI",
+            0x4A => "KeyJ",
+            0x4B => "KeyK",
+            0x4C => "KeyL",
+            0x4D => "KeyM",
+            0x4E => "KeyN",
+            0x4F => "KeyO",
+            0x50 => "KeyP",
+            0x51 => "KeyQ",
+            0x52 => "KeyR",
+            0x53 => "KeyS",
+            0x54 => "KeyT",
+            0x55 => "KeyU",
+            0x56 => "KeyV",
+            0x57 => "KeyW",
+            0x58 => "KeyX",
+            0x59 => "KeyY",
+            0x5A => "KeyZ",
+            0x60 => "Numpad0",
+            0x61 => "Numpad1",
+            0x62 => "Numpad2",
+            0x63 => "Numpad3",
+            0x64 => "Numpad4",
+            0x65 => "Numpad5",
+            0x66 => "Numpad6",
+            0x67 => "Numpad7",
+            0x68 => "Numpad8",
+            0x69 => "Numpad9",
+            0x6A => "NumpadMultiply",
+            0x6B => "NumpadAdd",
+            0x6D => "NumpadSubtract",
+            0x6E => "NumpadDecimal",
+            0x6F => "NumpadDivide",
+            0x70 => "F1",
+            0x71 => "F2",
+            0x72 => "F3",
+            0x73 => "F4",
+            0x74 => "F5",
+            0x75 => "F6",
+            0x76 => "F7",
+            0x77 => "F8",
+            0x78 => "F9",
+            0x79 => "F10",
+            0x7A => "F11",
+            0x7B => "F12",
+            0xBA => "Semicolon",
+            0xBB => "Equal",
+            0xBC => "Comma",
+            0xBD => "Minus",
+            0xBE => "Period",
+            0xBF => "Slash",
+            0xC0 => "Backquote",
+            0xDB => "BracketLeft",
+            0xDC => "Backslash",
+            0xDD => "BracketRight",
+            0xDE => "Quote",
+            _ => "Unidentified",
+        }
+    }
+
+    fn vk_to_nonprintable_dom_key(vk: u32) -> Option<&'static str> {
+        match vk as u16 {
+            x if x == VK_BACK.0 => Some("Backspace"),
+            x if x == VK_TAB.0 => Some("Tab"),
+            x if x == VK_RETURN.0 => Some("Enter"),
+            x if x == VK_ESCAPE.0 => Some("Escape"),
+            x if x == VK_PRIOR.0 => Some("PageUp"),
+            x if x == VK_NEXT.0 => Some("PageDown"),
+            x if x == VK_END.0 => Some("End"),
+            x if x == VK_HOME.0 => Some("Home"),
+            x if x == VK_LEFT.0 => Some("ArrowLeft"),
+            x if x == VK_UP.0 => Some("ArrowUp"),
+            x if x == VK_RIGHT.0 => Some("ArrowRight"),
+            x if x == VK_DOWN.0 => Some("ArrowDown"),
+            x if x == VK_INSERT.0 => Some("Insert"),
+            x if x == VK_DELETE.0 => Some("Delete"),
+            x if x >= VK_F1.0 && x <= VK_F12.0 => match x - VK_F1.0 {
+                0 => Some("F1"),
+                1 => Some("F2"),
+                2 => Some("F3"),
+                3 => Some("F4"),
+                4 => Some("F5"),
+                5 => Some("F6"),
+                6 => Some("F7"),
+                7 => Some("F8"),
+                8 => Some("F9"),
+                9 => Some("F10"),
+                10 => Some("F11"),
+                _ => Some("F12"),
+            },
+            _ => None,
+        }
+    }
+
+    fn translate_vk_to_unicode(
+        vk: u32,
+        scan_code: u32,
+        shift: bool,
+        caps: bool,
+    ) -> Option<String> {
+        unsafe {
+            let mut ks = [0u8; 256];
+            if shift {
+                ks[VK_SHIFT.0 as usize] = 0x80;
+            }
+            if caps {
+                ks[VK_CAPITAL.0 as usize] = 0x01;
+            }
+            let mut buf = [0u16; 8];
+            let layout = GetKeyboardLayout(0);
+            let res = ToUnicodeEx(vk, scan_code, &ks, &mut buf, 0x04, Some(layout));
+            if res > 0 {
+                let s = String::from_utf16_lossy(&buf[..res as usize]);
+                if !s.is_empty() && !s.chars().all(|c| c.is_control()) {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+
+    fn dispatch_key_cdp(
+        app: &AppHandle,
+        vk: u32,
+        scan_code: u32,
+        extended: bool,
+        is_up: bool,
+        mods: i32,
+    ) {
+        let app_clone = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let ctrl = (mods & 2) != 0;
+            let alt = (mods & 1) != 0;
+            let shift = (mods & 8) != 0;
+            let caps = unsafe { (GetKeyState(VK_CAPITAL.0 as i32) & 0x0001) != 0 };
+            let dom_code = vk_to_dom_code(vk, extended);
+
+            let special_key = vk_to_nonprintable_dom_key(vk);
+            let char_text = if vk as u16 == VK_SPACE.0 {
+                Some(" ".to_string())
+            } else if vk as u16 == VK_RETURN.0 {
+                Some("\r".to_string())
+            } else if !ctrl && !alt && special_key.is_none() {
+                translate_vk_to_unicode(vk, scan_code, shift, caps)
+            } else {
+                None
+            };
+
+            let dom_key = if let Some(sk) = special_key {
+                sk.to_string()
+            } else if let Some(ref ch) = char_text {
+                ch.clone()
+            } else if let Some(raw_ch) = translate_vk_to_unicode(vk, scan_code, shift, caps) {
+                raw_ch
+            } else if (0x41..=0x5A).contains(&vk) {
+                let base = (vk as u8) as char;
+                if shift ^ caps {
+                    base.to_string()
+                } else {
+                    base.to_ascii_lowercase().to_string()
+                }
+            } else if (0x30..=0x39).contains(&vk) {
+                ((vk as u8) as char).to_string()
+            } else {
+                dom_code.to_string()
+            };
+
+            if is_up {
+                call_cdp(
+                    &app_clone,
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": "keyUp",
+                        "windowsVirtualKeyCode": vk,
+                        "nativeVirtualKeyCode": vk,
+                        "code": dom_code,
+                        "key": dom_key,
+                        "modifiers": mods,
+                    }),
+                );
+                return;
+            }
+
+            if vk as u16 == VK_RETURN.0 && !ctrl && !alt {
+                call_cdp(
+                    &app_clone,
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": "keyDown",
+                        "windowsVirtualKeyCode": vk,
+                        "nativeVirtualKeyCode": vk,
+                        "code": dom_code,
+                        "key": "Enter",
+                        "text": "\r",
+                        "unmodifiedText": "\r",
+                        "modifiers": mods,
+                    }),
+                );
+                return;
+            }
+
+            if let Some(txt) = char_text {
+                let unmod = translate_vk_to_unicode(vk, scan_code, false, false)
+                    .unwrap_or_else(|| txt.clone());
+                call_cdp(
+                    &app_clone,
+                    "Input.dispatchKeyEvent",
+                    json!({
+                        "type": "keyDown",
+                        "windowsVirtualKeyCode": vk,
+                        "nativeVirtualKeyCode": vk,
+                        "code": dom_code,
+                        "key": dom_key,
+                        "text": txt,
+                        "unmodifiedText": unmod,
+                        "modifiers": mods,
+                    }),
+                );
+            } else {
+                let mut payload = json!({
+                    "type": "rawKeyDown",
+                    "windowsVirtualKeyCode": vk,
+                    "nativeVirtualKeyCode": vk,
+                    "code": dom_code,
+                    "key": dom_key,
+                    "modifiers": mods,
+                });
+
+                if ctrl && !alt {
+                    let cmd = match vk {
+                        0x41 => Some("selectAll"),
+                        0x43 => Some("copy"),
+                        0x56 => Some("paste"),
+                        0x58 => Some("cut"),
+                        0x59 => Some("redo"),
+                        0x5A => Some(if shift { "redo" } else { "undo" }),
+                        _ => None,
+                    };
+                    if let Some(c) = cmd {
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.insert("commands".to_string(), json!([c]));
+                        }
+                    }
+                }
+
+                call_cdp(&app_clone, "Input.dispatchKeyEvent", payload);
+            }
+        });
+    }
+
+    unsafe extern "system" fn keyboard_ll_proc(
+        code: i32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if code < 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let Some(app) = HOOK_APP_HANDLE.get() else {
+            return CallNextHookEx(None, code, wparam, lparam);
+        };
+        let state = app.state::<WallpaperModeState>();
+        if !state.attached.load(Ordering::Relaxed)
+            || !state.interactive.load(Ordering::Relaxed)
+            || !DESKTOP_FOCUSED.load(Ordering::Relaxed)
+        {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+        if main_raw == 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+        let fg = GetForegroundWindow();
+        if !is_desktop_or_wallpaper_fg(fg, main_hwnd) {
+            DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode;
+
+        // Always pass Win-key, PrintScreen, Alt+Tab/Esc/F4, and bare modifier keys to Windows
+        if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
+            DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if is_key_down(VK_LWIN.0) || is_key_down(VK_RWIN.0) || vk == VK_SNAPSHOT.0 as u32 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        let alt_down = (kb.flags.0 & LLKHF_ALTDOWN.0) != 0 || is_alt_pressed();
+        if alt_down && matches!(vk as u16, x if x == VK_TAB.0 || x == VK_ESCAPE.0 || x == 0x73) {
+            DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if is_modifier_vk(vk) {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        let is_up = (kb.flags.0 & LLKHF_UP.0) != 0;
+        let extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
+        let mods = cdp_modifiers();
+        dispatch_key_cdp(app, vk, kb.scanCode, extended, is_up, mods);
+
+        LRESULT(1)
+    }
+
+    pub fn configure_webview_defaults(window: &WebviewWindow) {
+        let _ = window.with_webview(|webview| unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2() {
+                if let Ok(settings) = core.Settings() {
+                    let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                }
+            }
+        });
+    }
+
+    pub fn install_desktop_input_hook(app: &AppHandle) {
+        if HOOK_APP_HANDLE.set(app.clone()).is_err() {
+            return;
+        }
+        std::thread::spawn(|| unsafe {
+            let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), None, 0);
+            let kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_ll_proc), None, 0);
+            if mouse_hook.is_err() {
+                eprintln!("Failed to install WH_MOUSE_LL desktop input forwarder");
+            }
+            if kbd_hook.is_err() {
+                eprintln!("Failed to install WH_KEYBOARD_LL desktop input forwarder");
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if let Ok(mh) = mouse_hook {
+                let _ = UnhookWindowsHookEx(mh);
+            }
+            if let Ok(kh) = kbd_hook {
+                let _ = UnhookWindowsHookEx(kh);
+            }
+        });
+    }
+
+    unsafe extern "system" fn find_workerw_proc(top_hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if let Ok(shell_view) = FindWindowExW(
+            Some(top_hwnd),
+            None,
+            w!("SHELLDLL_DefView"),
+            PCWSTR::null(),
+        ) {
+            if !shell_view.is_invalid() {
+                if let Ok(sibling_workerw) = FindWindowExW(
+                    None,
+                    Some(top_hwnd),
+                    w!("WorkerW"),
+                    PCWSTR::null(),
+                ) {
+                    if !sibling_workerw.is_invalid() {
+                        let has_defview = FindWindowExW(
+                            Some(sibling_workerw),
+                            None,
+                            w!("SHELLDLL_DefView"),
+                            PCWSTR::null(),
+                        )
+                        .map(|h| !h.is_invalid())
+                        .unwrap_or(false);
+
+                        if !has_defview {
+                            let target = lparam.0 as *mut HWND;
+                            if !target.is_null() {
+                                *target = sibling_workerw;
+                                return BOOL(0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        BOOL(1)
+    }
+
+    fn spawn_and_find_workerw() -> Option<(HWND, HWND)> {
+        unsafe {
+            let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok()?;
+            if progman.is_invalid() {
+                return None;
+            }
+            PROGMAN_HWND_RAW.store(progman.0 as isize, Ordering::SeqCst);
+
+            let mut result: usize = 0;
+            let _ = SendMessageTimeoutW(
+                progman,
+                0x052C,
+                WPARAM(0x000D),
+                LPARAM(0x0001),
+                SMTO_NORMAL,
+                1000,
+                Some(&mut result),
+            );
+
+            let mut workerw = HWND::default();
+            let _ = EnumWindows(
+                Some(find_workerw_proc),
+                LPARAM(&mut workerw as *mut HWND as isize),
+            );
+            if !workerw.is_invalid() {
+                return Some((progman, workerw));
+            }
+
+            let _ = SendMessageTimeoutW(
+                progman,
+                0x052C,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_NORMAL,
+                1000,
+                Some(&mut result),
+            );
+            let _ = EnumWindows(
+                Some(find_workerw_proc),
+                LPARAM(&mut workerw as *mut HWND as isize),
+            );
+            if !workerw.is_invalid() {
+                return Some((progman, workerw));
+            }
+
+            // Windows 11 24H2/25H2: WorkerW is created as a child directly inside Progman
+            let mut child_after: Option<HWND> = None;
+            while let Ok(candidate) = FindWindowExW(
+                Some(progman),
+                child_after,
+                w!("WorkerW"),
+                PCWSTR::null(),
+            ) {
+                if candidate.is_invalid() {
+                    break;
+                }
+                let has_defview = FindWindowExW(
+                    Some(candidate),
+                    None,
+                    w!("SHELLDLL_DefView"),
+                    PCWSTR::null(),
+                )
+                .map(|h| !h.is_invalid())
+                .unwrap_or(false);
+
+                if !has_defview {
+                    return Some((progman, candidate));
+                }
+                child_after = Some(candidate);
+            }
+
+            None
+        }
+    }
+
+    pub fn attach_window_to_workerw(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+        let raw_hwnd = window
+            .hwnd()
+            .map_err(|e| format!("Failed to read WebView2 HWND: {e}"))?;
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        MAIN_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
+        RENDER_HWND_RAW.store(0, Ordering::SeqCst);
+
+        let _ = window.set_resizable(false);
+        let _ = window.set_shadow(false);
+        let _ = window.set_decorations(false);
+        let _ = window.set_skip_taskbar(true);
+
+        let (_progman, workerw) = spawn_and_find_workerw()
+            .ok_or_else(|| "Could not locate behind-icons WorkerW layer".to_string())?;
+
+        // Full monitor resolution (edge-to-edge including behind taskbar)
+        let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(app);
+
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let strip_style = (WS_POPUP.0
+                | WS_CAPTION.0
+                | WS_THICKFRAME.0
+                | WS_BORDER.0
+                | WS_DLGFRAME.0
+                | WS_SYSMENU.0
+                | WS_MINIMIZEBOX.0
+                | WS_MAXIMIZEBOX.0) as isize;
+            let child_style = (style & !strip_style)
+                | (WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0) as isize;
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, child_style);
+
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let strip_ex = (WS_EX_TRANSPARENT.0
+                | WS_EX_WINDOWEDGE.0
+                | WS_EX_CLIENTEDGE.0
+                | WS_EX_DLGMODALFRAME.0) as isize;
+            let cleaned_ex = (ex_style & !strip_ex) | (WS_EX_TOOLWINDOW.0 as isize);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, cleaned_ex);
+
+            SetParent(hwnd, Some(workerw))
+                .map_err(|e| format!("SetParent to WorkerW failed: {e}"))?;
+
+            let mut worker_rect = RECT::default();
+            let (local_x, local_y, target_w, target_h) =
+                if GetWindowRect(workerw, &mut worker_rect).is_ok() {
+                    let w = (worker_rect.right - worker_rect.left).max(mon_w);
+                    let h = (worker_rect.bottom - worker_rect.top).max(mon_h);
+                    (mon_x - worker_rect.left, mon_y - worker_rect.top, w, h)
+                } else {
+                    (mon_x, mon_y, mon_w, mon_h)
+                };
+
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                local_x,
+                local_y,
+                target_w,
+                target_h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            )
+            .map_err(|e| format!("SetWindowPos on WorkerW failed: {e}"))?;
+        }
+
+        let _ = window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
+
+        Ok(())
+    }
+
+    pub fn detach_window_from_workerw(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+        let raw_hwnd = window
+            .hwnd()
+            .map_err(|e| format!("Failed to read WebView2 HWND: {e}"))?;
+        let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        RENDER_HWND_RAW.store(0, Ordering::SeqCst);
+        DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+
+        let (work_x, work_y, work_w, work_h) = get_primary_work_area(app);
+        let float_w = ((work_w as f64) * 0.88).round() as i32;
+        let float_h = ((work_h as f64) * 0.88).round() as i32;
+        let float_x = work_x + (work_w - float_w) / 2;
+        let float_y = work_y + (work_h - float_h) / 2;
+
+        unsafe {
+            SetParent(hwnd, None).map_err(|e| format!("Detaching from WorkerW failed: {e}"))?;
+
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let float_style =
+                (style & !(WS_CHILD.0 as isize)) | (WS_OVERLAPPEDWINDOW.0 | WS_VISIBLE.0) as isize;
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, float_style);
+
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let restored_ex =
+                ex_style & !(WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_TRANSPARENT.0 as isize);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, restored_ex);
+
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                float_x,
+                float_y,
+                float_w,
+                float_h,
+                SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            )
+            .map_err(|e| format!("SetWindowPos on detach failed: {e}"))?;
+        }
+
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.set_resizable(true);
+        let _ = window.set_decorations(true);
+        let _ = window.set_focus();
+
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_wallpaper {
+    use super::*;
+
+    pub fn install_desktop_input_hook(_app: &AppHandle) {}
+
+    pub fn configure_webview_defaults(_window: &WebviewWindow) {}
+
+    pub fn attach_window_to_workerw(
+        _app: &AppHandle,
+        _window: &WebviewWindow,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn detach_window_from_workerw(
+        _app: &AppHandle,
+        _window: &WebviewWindow,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn apply_wallpaper_mode(app: &AppHandle, enable: bool) -> Result<bool, String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main window not found".to_string())?;
+
+    if enable {
+        win_wallpaper::attach_window_to_workerw(app, &window)?;
+    } else {
+        win_wallpaper::detach_window_from_workerw(app, &window)?;
+    }
+
+    app.state::<WallpaperModeState>()
+        .attached
+        .store(enable, Ordering::SeqCst);
+    Ok(enable)
+}
+
+#[tauri::command]
+fn toggle_wallpaper_mode(app: AppHandle) -> Result<bool, String> {
+    let currently_attached = app
+        .state::<WallpaperModeState>()
+        .attached
+        .load(Ordering::SeqCst);
+    apply_wallpaper_mode(&app, !currently_attached)
+}
+
+#[tauri::command]
+fn enable_scroll_helper(app: AppHandle) -> Result<(), String> {
+    start_scroll_helper(&app)
+}
+
+#[tauri::command]
+fn disable_scroll_helper(app: AppHandle) {
+    stop_scroll_helper(&app);
+}
+
+#[tauri::command]
+fn is_scroll_helper_running(app: AppHandle) -> bool {
+    is_scroll_helper_active(&app)
+}
+
+#[tauri::command]
+fn reload_grindboard(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main window not found".to_string())?;
+    window.reload().map_err(|e| format!("Reload failed: {e}"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .manage(ScrollHelperState(Mutex::new(None)))
+        .manage(WallpaperModeState {
+            attached: AtomicBool::new(true),
+            interactive: AtomicBool::new(true),
+        })
+        .invoke_handler(tauri::generate_handler![
+            toggle_wallpaper_mode,
+            enable_scroll_helper,
+            disable_scroll_helper,
+            is_scroll_helper_running,
+            reload_grindboard,
+        ])
+        .setup(|app| {
+            let app_handle = app.handle();
+            let target_url = resolve_target_url(app);
+            let data_dir = resolve_webview_data_dir(app);
+            let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(app_handle);
+
+            let main_window = WebviewWindowBuilder::new(
+                app,
+                "main",
+                WebviewUrl::External(target_url),
+            )
+            .title("GrindBoard Wallpaper")
+            .decorations(false)
+            .resizable(false)
+            .shadow(false)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(true)
+            .data_directory(data_dir.clone())
+            .additional_browser_args(
+                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+            )
+            .initialization_script(
+                "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);",
+            )
+            .build()?;
+
+            win_wallpaper::configure_webview_defaults(&main_window);
+
+            let _ = main_window.set_position(PhysicalPosition::new(mon_x, mon_y));
+            let _ = main_window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
+
+            let wallpaper_attached =
+                match win_wallpaper::attach_window_to_workerw(app_handle, &main_window) {
+                    Ok(()) => true,
+                    Err(err) => {
+                        eprintln!("WorkerW attach skipped/fallback: {err}");
+                        false
+                    }
+                };
+            app.state::<WallpaperModeState>()
+                .attached
+                .store(wallpaper_attached, Ordering::SeqCst);
+
+            // Keep Legacy Scroll Helper OFF by default since native desktop wheel scrolling works directly
+            let scroll_helper_enabled = false;
+
+            win_wallpaper::install_desktop_input_hook(app_handle);
+
+            // Enable Start with Windows by default on first run (separate marker for release vs dev so
+            // testing dev does not prevent release installer from registering the installed exe path).
+            let autostart_marker_name = if cfg!(debug_assertions) {
+                ".autostart_v1_dev_initialized"
+            } else {
+                ".autostart_v1_release_initialized"
+            };
+            let autostart_marker = data_dir.join(autostart_marker_name);
+            if !autostart_marker.exists() {
+                if app.autolaunch().enable().is_ok() {
+                    let _ = std::fs::write(&autostart_marker, b"1");
+                }
+            }
+            let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+
+            let toggle_wallpaper_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_wallpaper_mode",
+                "Toggle Wallpaper Mode",
+            )
+            .checked(wallpaper_attached)
+            .build(app)?;
+
+            let interactive_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_interactive",
+                "Interactive Desktop Input (Alt = Desktop)",
+            )
+            .checked(true)
+            .build(app)?;
+
+            let scroll_helper_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_scroll_helper",
+                "Enable Legacy Scroll Helper",
+            )
+            .checked(scroll_helper_enabled)
+            .build(app)?;
+
+            let autostart_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_autostart",
+                "Start with Windows",
+            )
+            .checked(autostart_enabled)
+            .build(app)?;
+
+            let reload_item = MenuItemBuilder::with_id("reload", "Reload GrindBoard").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+
+            let tray_menu = MenuBuilder::new(app)
+                .item(&toggle_wallpaper_item)
+                .item(&interactive_item)
+                .item(&scroll_helper_item)
+                .item(&autostart_item)
+                .separator()
+                .item(&reload_item)
+                .separator()
+                .item(&quit_item)
+                .build()?;
+
+            let tray_icon = Image::from_bytes(include_bytes!("../icons/icon.png"))
+                .or_else(|_| {
+                    app.default_window_icon()
+                        .cloned()
+                        .ok_or_else(|| tauri::Error::AssetNotFound("icons/icon.png".into()))
+                })?;
+
+            let wallpaper_item_handle = toggle_wallpaper_item.clone();
+            let interactive_item_handle = interactive_item.clone();
+            let helper_item_handle = scroll_helper_item.clone();
+            let autostart_item_handle = autostart_item.clone();
+
+            let _tray = TrayIconBuilder::with_id("grindboard-tray")
+                .icon(tray_icon)
+                .tooltip("GrindBoard Wallpaper")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id().as_ref() {
+                    "toggle_wallpaper_mode" => {
+                        let currently_attached = app
+                            .state::<WallpaperModeState>()
+                            .attached
+                            .load(Ordering::SeqCst);
+                        let next_state = !currently_attached;
+                        if apply_wallpaper_mode(app, next_state).is_ok() {
+                            let _ = wallpaper_item_handle.set_checked(next_state);
+                        } else {
+                            let _ = wallpaper_item_handle.set_checked(currently_attached);
+                        }
+                    }
+                    "toggle_interactive" => {
+                        let wm_state = app.state::<WallpaperModeState>();
+                        let next = !wm_state.interactive.load(Ordering::SeqCst);
+                        wm_state.interactive.store(next, Ordering::SeqCst);
+                        let _ = interactive_item_handle.set_checked(next);
+                    }
+                    "toggle_scroll_helper" => {
+                        if is_scroll_helper_active(app) {
+                            stop_scroll_helper(app);
+                            let _ = helper_item_handle.set_checked(false);
+                        } else if start_scroll_helper(app).is_ok() {
+                            let _ = helper_item_handle.set_checked(true);
+                        } else {
+                            let _ = helper_item_handle.set_checked(false);
+                        }
+                    }
+                    "toggle_autostart" => {
+                        let autolaunch = app.autolaunch();
+                        let is_enabled = autolaunch.is_enabled().unwrap_or(false);
+                        let res = if is_enabled {
+                            autolaunch.disable()
+                        } else {
+                            autolaunch.enable()
+                        };
+                        if res.is_ok() {
+                            let _ = autostart_item_handle.set_checked(!is_enabled);
+                        } else {
+                            let _ = autostart_item_handle.set_checked(is_enabled);
+                        }
+                    }
+                    "reload" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.reload();
+                        }
+                    }
+                    "quit" => {
+                        stop_scroll_helper(app);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building GrindBoard Wallpaper application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            stop_scroll_helper(app_handle);
+        }
+    });
+}

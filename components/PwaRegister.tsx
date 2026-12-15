@@ -42,6 +42,24 @@ export default function PwaRegister() {
                 { once: true }
               );
             }
+
+            // Periodically check for Next.js SW/media updates so long-running desktop wallpaper sessions
+            // pull new releases automatically without reinstalling or recompiling the desktop shell.
+            let lastUpdateCheck = Date.now();
+            const checkForSwUpdate = () => {
+              if (!navigator.onLine) return;
+              const now = Date.now();
+              if (now - lastUpdateCheck < 5 * 60 * 1000) return;
+              lastUpdateCheck = now;
+              registration.update().catch(() => {});
+            };
+
+            const updateInterval = window.setInterval(checkForSwUpdate, 30 * 60 * 1000);
+            window.addEventListener('online', checkForSwUpdate);
+            window.addEventListener('focus', checkForSwUpdate);
+
+            // Cleanup listeners if component ever unmounts
+            void updateInterval;
           })
           .catch((error) => {
             console.error('PWA Service Worker registration failed:', error);
