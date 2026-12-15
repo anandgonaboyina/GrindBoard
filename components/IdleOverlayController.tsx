@@ -9,6 +9,7 @@ import {
   type OverlayCommand,
 } from '@/lib/desktopOverlay';
 import {
+  dismissIdleAlertUntilNextInterval,
   enterIdleAlertState,
   markIdleActivity,
   readIdleState,
@@ -25,6 +26,7 @@ export default function IdleOverlayController() {
   const idleOverlayEnabled = useDashboardStore((s) => s.idleOverlayEnabled);
   const idleThresholdMins = useDashboardStore((s) => s.idleThresholdMins);
   const idleCooldownMins = useDashboardStore((s) => s.idleCooldownMins);
+  const quoteDisplayDurationSecs = useDashboardStore((s) => s.quoteDisplayDurationSecs);
   const idleQuoteSource = useDashboardStore((s) => s.idleQuoteSource);
   const useDefaultQuotes = useDashboardStore((s) => s.useDefaultQuotes);
   const customQuotes = useDashboardStore((s) => s.customQuotes);
@@ -36,14 +38,18 @@ export default function IdleOverlayController() {
   const prevFocusActiveRef = useRef<boolean>(false);
   const prevEnabledRef = useRef<boolean | null>(null);
 
-  const getConfig = (): IdleConfigSnapshot => ({
-    enabled: Boolean(idleOverlayEnabled),
-    thresholdMins: Math.max(1, Math.min(180, Number(idleThresholdMins) || 15)),
-    cooldownMins: Math.max(1, Math.min(120, Number(idleCooldownMins) || 5)),
-    quoteSource: idleQuoteSource || 'both',
-    useDefaultQuotes: useDefaultQuotes ?? true,
-    customQuotes: customQuotes || [],
-  });
+  const getConfig = (): IdleConfigSnapshot => {
+    const rawDisplay = Math.round(Number(quoteDisplayDurationSecs) || 0);
+    return {
+      enabled: Boolean(idleOverlayEnabled),
+      thresholdMins: Math.max(1, Math.min(180, Number(idleThresholdMins) || 15)),
+      cooldownMins: Math.max(1, Math.min(120, Number(idleCooldownMins) || 5)),
+      displayDurationSecs: rawDisplay <= 0 ? 0 : Math.min(600, Math.max(5, rawDisplay)),
+      quoteSource: idleQuoteSource || 'both',
+      useDefaultQuotes: useDefaultQuotes ?? true,
+      customQuotes: customQuotes || [],
+    };
+  };
 
   // Persist current idle configuration so /overlay and /idle-overlay always read latest values
   useEffect(() => {
@@ -61,9 +67,17 @@ export default function IdleOverlayController() {
       }
     }
     prevEnabledRef.current = cfg.enabled;
-  }, [idleOverlayEnabled, idleThresholdMins, idleCooldownMins, idleQuoteSource, useDefaultQuotes, customQuotes]);
+  }, [
+    idleOverlayEnabled,
+    idleThresholdMins,
+    idleCooldownMins,
+    quoteDisplayDurationSecs,
+    idleQuoteSource,
+    useDefaultQuotes,
+    customQuotes,
+  ]);
 
-  // Reset idle state whenever focus timer or stopwatch runs or stops
+  // Reset awayFromFocusStartedAt only when focus actively starts/runs or stops
   useEffect(() => {
     const focusRunning = Boolean(timerEndAt || stopwatchStartTime);
     if (focusRunning) {
@@ -113,7 +127,7 @@ export default function IdleOverlayController() {
 
       if (focusRunning) {
         const current = readIdleState();
-        if (current.phase !== 'active' || Date.now() - current.lastActiveAt > 1500) {
+        if (current.phase !== 'active' || Date.now() - current.awayFromFocusStartedAt > 1500) {
           markIdleActivity();
         }
         return;
@@ -122,18 +136,26 @@ export default function IdleOverlayController() {
       const current = readIdleState();
       const now = Date.now();
       const thresholdMs = cfg.thresholdMins * 60 * 1000;
+      const awayTs = current.awayFromFocusStartedAt || current.lastActiveAt || now;
 
       if (current.phase === 'active') {
-        if (now - current.lastActiveAt >= thresholdMs) {
+        const triggerAt = current.nextIntervalAt ?? awayTs + thresholdMs;
+        if (now >= triggerAt) {
           enterIdleAlertState(cfg);
         }
       } else if (current.phase === 'snoozed_cooldown') {
         if (current.cooldownUntil && now >= current.cooldownUntil) {
-          // Cooldown finished and still idle -> re-trigger idle_alert with new quote & total idle duration
+          // Cooldown finished and still idle -> re-trigger with updated cumulative awayFromFocusStartedAt + new quote
           enterIdleAlertState(cfg);
         }
       } else if (current.phase === 'idle_alert') {
-        if (!current.quote) {
+        if (
+          cfg.displayDurationSecs > 0 &&
+          current.alertStartedAt &&
+          now >= current.alertStartedAt + cfg.displayDurationSecs * 1000
+        ) {
+          dismissIdleAlertUntilNextInterval(cfg.thresholdMins);
+        } else if (!current.quote) {
           writeIdleState({ ...current, updatedAt: now }, { syncNative: true });
         }
       }
@@ -142,7 +164,15 @@ export default function IdleOverlayController() {
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [idleOverlayEnabled, idleThresholdMins, idleCooldownMins, idleQuoteSource, useDefaultQuotes, customQuotes]);
+  }, [
+    idleOverlayEnabled,
+    idleThresholdMins,
+    idleCooldownMins,
+    quoteDisplayDurationSecs,
+    idleQuoteSource,
+    useDefaultQuotes,
+    customQuotes,
+  ]);
 
   // Web browser fallback portal when NOT running inside Tauri desktop shell
   if (typeof document === 'undefined' || isTauriDesktop()) {

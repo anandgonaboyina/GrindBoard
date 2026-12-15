@@ -133,6 +133,8 @@ export interface DashboardState {
   setIdleThresholdMins: (mins: number) => void;
   idleCooldownMins: number;
   setIdleCooldownMins: (mins: number) => void;
+  quoteDisplayDurationSecs: number;
+  setQuoteDisplayDurationSecs: (secs: number) => void;
   idleQuoteSource: 'custom' | 'default' | 'both';
   setIdleQuoteSource: (source: 'custom' | 'default' | 'both') => void;
   useDefaultQuotes: boolean;

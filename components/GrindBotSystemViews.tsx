@@ -26,7 +26,6 @@ import {
   addDaysToDateKey,
 } from '@/lib/grindBotEngine';
 import GrindBotAvatar from './GrindBotAvatar';
-import IdleSettingsSection from './settings/IdleSettingsSection';
 import {
   AVAILABLE_GRINDBOT_CHARACTERS,
   PENDING_QUOTA_CHARACTERS,
@@ -2214,7 +2213,28 @@ export function GrindBotSettingsModal({
               </div>
             </section>
 
-            <IdleSettingsSection />
+            <section className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="text-xs font-bold text-slate-200">Quote &amp; Idle Overlay</span>
+                <span className="text-xs text-slate-400">
+                  Manage intervals, quote showing duration, squeeze cooldowns &amp; custom quotes in Quote Settings.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  useDashboardStore.setState({
+                    isSettingsOpen: true,
+                    settingsActiveTab: 'quotes',
+                    connectInitialTab: undefined,
+                  });
+                }}
+                className={`${BTN_GHOST} shrink-0`}
+              >
+                Quote Settings &rarr;
+              </button>
+            </section>
           </div>
         </div>
 

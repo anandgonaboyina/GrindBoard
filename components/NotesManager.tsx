@@ -29,6 +29,14 @@ import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import {
+  clampNotesRect,
+  openStandaloneNotesWindow,
+  readSavedNotesRect,
+  saveNotesRect,
+  type NotesWindowRect,
+} from '@/lib/notesWindow';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -509,7 +517,7 @@ function DayEditorBlock({
  * Main Export & Calendar
  * ========================================================================== */
 
-export default function NotesManager() {
+export default function NotesManager({ isStandaloneWindow = false }: { isStandaloneWindow?: boolean } = {}) {
   const { notesThemeOverride, setNotesThemeOverride, isNotesOpen, toggleNotes } = useDashboardStore();
   const { notes, setNotes, activeNoteId, addNote, updateNoteTitle, updateNoteEntry, deleteNote, setActiveNote, reorderNotes, fetchNotes } = useNoteStore();
 
@@ -521,15 +529,22 @@ export default function NotesManager() {
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (isNotesOpen) {
+    if (!isStandaloneWindow && isNotesOpen && isTauriDesktop()) {
+      openStandaloneNotesWindow();
+      useDashboardStore.setState({ isNotesOpen: false });
+      return;
+    }
+    if (isStandaloneWindow || isNotesOpen) {
       fetchNotes();
     }
-  }, [isNotesOpen, fetchNotes]);
+  }, [isStandaloneWindow, isNotesOpen, fetchNotes]);
 
-  if (!mounted || !isNotesOpen) return null;
+  if (!mounted || (!isStandaloneWindow && !isNotesOpen)) return null;
+  if (!isStandaloneWindow && isTauriDesktop()) return null;
 
   return (
     <NotepadModal
+      isStandaloneWindow={isStandaloneWindow}
       isLight={isLight}
       setNotesThemeOverride={setNotesThemeOverride}
       toggleNotes={toggleNotes}
@@ -621,6 +636,7 @@ function NoteCalendar({ existingDates, onSelectDate, isLight }: { existingDates:
  * ========================================================================== */
 
 function NotepadModal({
+  isStandaloneWindow = false,
   isLight,
   setNotesThemeOverride,
   toggleNotes,
@@ -658,6 +674,116 @@ function NotepadModal({
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
   const [showLatexPanel, setShowLatexPanel] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [windowRect, setWindowRect] = useState<NotesWindowRect>(() =>
+    readSavedNotesRect(
+      isStandaloneWindow && typeof window !== 'undefined'
+        ? window.screen?.availWidth || window.innerWidth
+        : undefined,
+      isStandaloneWindow && typeof window !== 'undefined'
+        ? window.screen?.availHeight || window.innerHeight
+        : undefined,
+    ),
+  );
+  const windowRectRef = useRef<NotesWindowRect>(windowRect);
+  windowRectRef.current = windowRect;
+  const interactionRef = useRef<{
+    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br';
+    startScreenX: number;
+    startScreenY: number;
+    startClientX: number;
+    startClientY: number;
+    startRect: NotesWindowRect;
+  } | null>(null);
+
+  const getBoundsContainer = () => {
+    if (typeof window === 'undefined') return { w: 1280, h: 800 };
+    if (isStandaloneWindow) {
+      return {
+        w: window.screen?.availWidth || 1440,
+        h: window.screen?.availHeight || 900,
+      };
+    }
+    return { w: window.innerWidth, h: window.innerHeight };
+  };
+
+  const applyFloatingRect = (next: NotesWindowRect, persist = true) => {
+    const { w, h } = getBoundsContainer();
+    const clamped = clampNotesRect(next, w, h);
+    setWindowRect(clamped);
+    if (persist) saveNotesRect(clamped);
+    if (isStandaloneWindow && isTauriDesktop()) {
+      void tauriInvoke('set_notes_window_bounds', {
+        x: clamped.x,
+        y: clamped.y,
+        width: clamped.width,
+        height: clamped.height,
+      });
+    }
+  };
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const act = interactionRef.current;
+      if (!act) return;
+      const dx = isStandaloneWindow ? e.screenX - act.startScreenX : e.clientX - act.startClientX;
+      const dy = isStandaloneWindow ? e.screenY - act.startScreenY : e.clientY - act.startClientY;
+      const s = act.startRect;
+      if (act.mode === 'drag') {
+        applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false);
+      } else {
+        const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
+        const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;
+        applyFloatingRect({ ...s, width: nextW, height: nextH }, false);
+      }
+    };
+    const onPointerUp = () => {
+      if (!interactionRef.current) return;
+      interactionRef.current = null;
+      saveNotesRect(windowRectRef.current);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [isStandaloneWindow]);
+
+  const startWindowInteraction = (
+    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
+    e: React.PointerEvent,
+  ) => {
+    if (isFullscreen) return;
+    if (mode === 'drag') {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, input, textarea, select, [data-no-drag="true"]')) {
+        return;
+      }
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    interactionRef.current = {
+      mode,
+      startScreenX: e.screenX,
+      startScreenY: e.screenY,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startRect: windowRectRef.current,
+    };
+  };
+
+  const applyQuickSize = (preset: 'S' | 'M' | 'L') => {
+    setIsFullscreen(false);
+    const dims =
+      preset === 'S'
+        ? { width: 540, height: 460 }
+        : preset === 'M'
+          ? { width: 840, height: 600 }
+          : { width: 1080, height: 740 };
+    applyFloatingRect({ ...windowRectRef.current, ...dims }, true);
+  };
   const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
@@ -1239,13 +1365,42 @@ function NotepadModal({
             <span className="text-[11px] font-bold tracking-wide">New</span>
           </button>
         </div>
+
+        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner) */}
+        {!isFullscreen && (
+          <>
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
+              title="Drag to resize width"
+              className="hidden sm:block absolute top-12 bottom-4 right-0 w-1.5 cursor-ew-resize z-30 hover:bg-blue-400/30 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
+              title="Drag to resize height"
+              className="hidden sm:block absolute left-4 right-4 bottom-0 h-1.5 cursor-ns-resize z-30 hover:bg-blue-400/30 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
+              title="Drag corner to resize Notes window"
+              className="hidden sm:flex items-end justify-end p-1 absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize z-40 group"
+            >
+              <span className={`w-2.5 h-2.5 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
+            </div>
+          </>
+        )}
       </div>
     </>
   );
 
   return (
-    /* Transparent pointer-events-none outer wrapper so background buttons remain clickable, no backdrop blur */
-    <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${isFullscreen ? 'p-0' : 'p-2 sm:p-4'} pointer-events-none animate-in fade-in duration-200`}>
+    /* Transparent pointer-events-none outer wrapper so background elements remain clickable with zero backdrop blur */
+    <div
+      className={
+        isStandaloneWindow
+          ? 'w-screen h-screen bg-transparent overflow-hidden'
+          : 'fixed inset-0 z-[9999] pointer-events-none'
+      }
+    >
       <style>{`
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -1257,13 +1412,27 @@ function NotepadModal({
 
       <div
         ref={modalCardRef}
-        className={`pointer-events-auto relative flex flex-col md:flex-row ${
-          isFullscreen
-            ? 'w-screen h-screen max-w-none md:h-screen rounded-none md:rounded-none border-0'
-            : 'w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl border'
+        style={
+          isStandaloneWindow
+            ? undefined
+            : isFullscreen
+              ? { left: 0, top: 0, width: '100vw', height: '100vh' }
+              : {
+                  left: windowRect.x,
+                  top: windowRect.y,
+                  width: windowRect.width,
+                  height: windowRect.height,
+                }
+        }
+        className={`pointer-events-auto ${
+          isStandaloneWindow ? 'relative w-full h-full' : 'fixed'
+        } flex flex-col md:flex-row ${
+          isFullscreen || isStandaloneWindow
+            ? 'rounded-2xl border'
+            : 'rounded-2xl border'
         } ${
-          isLight ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-700/90'
-        } shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden animate-in zoom-in-95 fade-in duration-200`}
+          isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
+        } shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
       >
         {/* Desktop Left Sidebar (Collapsible chatbot-style side panel) */}
         <div
@@ -1297,10 +1466,13 @@ function NotepadModal({
 
         {/* Right / Main Pane: Header, Sub-Header, Day-by-Day Editor / Reader */}
         <div className={`flex-1 flex flex-col relative min-h-0 w-full ${isLight ? 'bg-white' : 'bg-[#0f172a]'}`}>
-          {/* TOP HEADER */}
+          {/* TOP HEADER (Draggable) */}
           {activeNote && (
             <div
-              className={`px-3 sm:px-5 py-2 sm:py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+              onPointerDown={(e) => startWindowInteraction('drag', e)}
+              className={`px-3 sm:px-5 py-2 sm:py-2.5 border-b flex items-center justify-between gap-2 shrink-0 select-none ${
+                isFullscreen ? '' : 'cursor-grab active:cursor-grabbing'
+              } ${
                 isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#0f172a]'
               }`}
             >
@@ -1420,9 +1592,40 @@ function NotepadModal({
                   {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </button>
 
+                <div className={`hidden sm:flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
+                  {(['S', 'M', 'L'] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => applyQuickSize(sz)}
+                      title={sz === 'S' ? 'Compact (540×460)' : sz === 'M' ? 'Medium (840×600)' : 'Large (1080×740)'}
+                      className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors cursor-pointer ${
+                        isLight
+                          ? 'text-slate-600 hover:bg-white hover:text-slate-900'
+                          : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setIsFullscreen(f => !f)}
+                  onClick={() => {
+                    if (isStandaloneWindow && isTauriDesktop()) {
+                      const { w, h } = getBoundsContainer();
+                      if (!isFullscreen) {
+                        setIsFullscreen(true);
+                        void tauriInvoke('set_notes_window_bounds', { x: 8, y: 8, width: w - 16, height: h - 16 });
+                      } else {
+                        setIsFullscreen(false);
+                        applyFloatingRect(windowRectRef.current, false);
+                      }
+                      return;
+                    }
+                    setIsFullscreen(f => !f);
+                  }}
                   title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
                   className={`p-1.5 rounded-lg transition-colors ${
                     isFullscreen
@@ -1439,7 +1642,12 @@ function NotepadModal({
                     if (typeof window !== 'undefined' && activeNote?.id) {
                       localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
                     }
+                    saveNotesRect(windowRectRef.current);
                     setIsMobileDrawerOpen(false);
+                    if (isStandaloneWindow && isTauriDesktop()) {
+                      void tauriInvoke('close_notes_window');
+                      return;
+                    }
                     toggleNotes();
                   }}
                   title="Close Notes"
@@ -1961,6 +2169,29 @@ function NotepadModal({
             </div>
           )}
         </div>
+
+        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner) */}
+        {!isFullscreen && (
+          <>
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
+              title="Drag to resize width"
+              className="hidden sm:block absolute top-12 bottom-4 right-0 w-1.5 cursor-ew-resize z-30 hover:bg-blue-400/30 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
+              title="Drag to resize height"
+              className="hidden sm:block absolute left-4 right-4 bottom-0 h-1.5 cursor-ns-resize z-30 hover:bg-blue-400/30 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
+              title="Drag corner to resize Notes window"
+              className="hidden sm:flex items-end justify-end p-1 absolute right-0 bottom-0 w-5 h-5 cursor-nwse-resize z-40 group"
+            >
+              <span className={`w-2.5 h-2.5 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
+            </div>
+          </>
+        )}
       </div>
 
       <ConfirmationModal

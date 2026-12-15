@@ -5,7 +5,6 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { CompanionPickerModal } from '@/components/GrindBotSystemViews';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
-import IdleSettingsSection from './IdleSettingsSection';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -274,7 +273,23 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
               </div>
             </div>
           )}
-          {showGrindBot && <IdleSettingsSection compact />}
+          {showGrindBot && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <div className="flex flex-col min-w-0">
+                <span className="text-[10px] text-white/80 font-bold">Quote &amp; Idle Time Overlay</span>
+                <span className="text-[8.5px] text-white/45">
+                  Configure intervals, display duration, cooldowns &amp; custom quotes inside Quote Settings.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => useDashboardStore.setState({ settingsActiveTab: 'quotes' })}
+                className="px-2.5 py-1 rounded-md text-[9.5px] font-bold bg-pink-500/15 hover:bg-pink-500/25 border border-pink-400/40 text-pink-200 shrink-0 cursor-pointer transition-colors"
+              >
+                Open Quote Settings
+              </button>
+            </div>
+          )}
           {showGrindBot && (
             <div className="hidden sm:flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="flex flex-col">

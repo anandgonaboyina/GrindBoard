@@ -5,9 +5,6 @@ import dynamic from 'next/dynamic';
 import { getLocalDateString } from '@/utils/date';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
-import { useNoteStore } from '@/store/noteStore';
-import { useTaskStore } from '@/store/taskStore';
-import { useTimetableStore } from '@/store/timetableStore';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -166,11 +163,11 @@ export default function OverlayPage() {
       } else if (e.key === 'dashboard-storage') {
         void rehydrateDashboardFromLocalOnly();
       } else if (e.key === 'notes-storage') {
-        void useNoteStore.persist.rehydrate();
+        void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
       } else if (e.key === 'tasks-storage') {
-        void useTaskStore.persist.rehydrate();
+        void import('@/store/taskStore').then((m) => m.useTaskStore.persist.rehydrate());
       } else if (e.key === 'timetable-storage') {
-        void useTimetableStore.persist.rehydrate();
+        void import('@/store/timetableStore').then((m) => m.useTimetableStore.persist.rehydrate());
       }
     };
     window.addEventListener('storage', onStorage);
@@ -188,11 +185,11 @@ export default function OverlayPage() {
           setConfig(normalizeOverlayWidgetsConfig(msg.config));
         } else if (msg?.type === 'STORE_REHYDRATE') {
           if (msg.target === 'notes') {
-            void useNoteStore.persist.rehydrate();
+            void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
           } else if (msg.target === 'tasks') {
-            void useTaskStore.persist.rehydrate();
+            void import('@/store/taskStore').then((m) => m.useTaskStore.persist.rehydrate());
           } else if (msg.target === 'timetable') {
-            void useTimetableStore.persist.rehydrate();
+            void import('@/store/timetableStore').then((m) => m.useTimetableStore.persist.rehydrate());
           } else {
             void rehydrateDashboardFromLocalOnly();
           }
@@ -232,26 +229,36 @@ export default function OverlayPage() {
     const pad = 10;
 
     if (isAnyFullModalOpen) {
-      setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+      const modalCssW = Math.min(1040, Math.round(workCssW * 0.92));
+      const modalCssH = Math.min(860, Math.round(workCssH * 0.88));
+      const modalCssX = Math.max(0, Math.round((workCssW - modalCssW) / 2));
+      const modalCssY = Math.max(0, Math.round((workCssH - modalCssH) / 2));
+      const modalPhysX = workAreaPhys.x + Math.round(modalCssX * dpr);
+      const modalPhysY = workAreaPhys.y + Math.round(modalCssY * dpr);
+      const modalPhysW = Math.max(320, Math.round(modalCssW * dpr));
+      const modalPhysH = Math.max(240, Math.round(modalCssH * dpr));
+      setWindowOriginCss((prev) =>
+        prev.x === modalCssX && prev.y === modalCssY ? prev : { x: modalCssX, y: modalCssY },
+      );
       void tauriInvoke('update_overlay_layout', {
-        x: workAreaPhys.x,
-        y: workAreaPhys.y,
-        width: workAreaPhys.w,
-        height: workAreaPhys.h,
+        x: modalPhysX,
+        y: modalPhysY,
+        width: modalPhysW,
+        height: modalPhysH,
         rects: [
           {
-            x: workAreaPhys.x,
-            y: workAreaPhys.y,
-            width: workAreaPhys.w,
-            height: workAreaPhys.h,
+            x: modalPhysX,
+            y: modalPhysY,
+            width: modalPhysW,
+            height: modalPhysH,
           },
         ],
       });
       return;
     }
 
-    const originOffsetX = 0;
-    const originOffsetY = 0;
+    const originOffsetX = windowOriginCss.x;
+    const originOffsetY = windowOriginCss.y;
 
     const interactiveEls = Array.from(
       document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
@@ -306,23 +313,27 @@ export default function OverlayPage() {
       return;
     }
 
-    // Keep overlay HWND origin anchored at (workAreaPhys.x, workAreaPhys.y) at all times so
-    // resizing/expanding the Top Pill never shifts existing Companion CSS coordinates or causes shake.
-    if (windowOriginCss.x !== 0 || windowOriginCss.y !== 0) {
-      setWindowOriginCss({ x: 0, y: 0 });
+    // When only Top Pill is enabled (no Companion), size overlay tightly around the pill so it never spans full screen
+    const useTightOrigin = config.topPill && !config.companion;
+    const nextOriginX = useTightOrigin ? minCssX : 0;
+    const nextOriginY = useTightOrigin ? minCssY : 0;
+    if (windowOriginCss.x !== nextOriginX || windowOriginCss.y !== nextOriginY) {
+      setWindowOriginCss({ x: nextOriginX, y: nextOriginY });
     }
 
-    const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round(maxCssX * dpr)));
-    const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round(maxCssY * dpr)));
+    const nextWinPhysX = workAreaPhys.x + Math.round(nextOriginX * dpr);
+    const nextWinPhysY = workAreaPhys.y + Math.round(nextOriginY * dpr);
+    const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round((maxCssX - nextOriginX) * dpr)));
+    const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxCssY - nextOriginY) * dpr)));
 
     void tauriInvoke('update_overlay_layout', {
-      x: workAreaPhys.x,
-      y: workAreaPhys.y,
+      x: nextWinPhysX,
+      y: nextWinPhysY,
       width: nextWinPhysW,
       height: nextWinPhysH,
       rects: interactiveRects,
     });
-  }, [isAnyDragging, isAnyFullModalOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
@@ -401,7 +412,7 @@ export default function OverlayPage() {
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-  const activeOrigin = { x: 0, y: 0 };
+  const activeOrigin = isAnyDragging ? { x: 0, y: 0 } : windowOriginCss;
 
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
@@ -423,7 +434,7 @@ export default function OverlayPage() {
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >
-      {config.topPill && (
+      {config.topPill && !isAnyFullModalOpen && (
         <div
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
@@ -476,15 +487,29 @@ export default function OverlayPage() {
               setTimeout(() => syncLayoutToTauri(), 540);
             }}
             onOpenNotes={() => {
-              void useNoteStore.persist.rehydrate();
+              if (isTauriDesktop()) {
+                let saved: Record<string, number> = {};
+                try {
+                  const raw = localStorage.getItem('grindboard_notes_window_rect');
+                  if (raw) saved = JSON.parse(raw);
+                } catch {}
+                void tauriInvoke('open_notes_window', {
+                  x: typeof saved.x === 'number' ? Math.round(saved.x) : undefined,
+                  y: typeof saved.y === 'number' ? Math.round(saved.y) : undefined,
+                  width: typeof saved.width === 'number' ? Math.round(saved.width) : undefined,
+                  height: typeof saved.height === 'number' ? Math.round(saved.height) : undefined,
+                });
+                return;
+              }
+              void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
               useDashboardStore.setState({ isNotesOpen: true });
             }}
             onOpenTasks={() => {
-              void useTaskStore.persist.rehydrate();
+              void import('@/store/taskStore').then((m) => m.useTaskStore.persist.rehydrate());
               setIsTasksModalOpen(true);
             }}
             onOpenTimetable={() => {
-              void useTimetableStore.persist.rehydrate();
+              void import('@/store/timetableStore').then((m) => m.useTimetableStore.persist.rehydrate());
               setIsTimetableModalOpen(true);
             }}
             onOpenStats={() => {

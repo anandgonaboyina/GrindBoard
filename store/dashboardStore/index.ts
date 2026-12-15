@@ -65,7 +65,7 @@ const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
   'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
-  'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
+  'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
@@ -282,6 +282,13 @@ export const useDashboardStore = create<DashboardState>()(
         const safe = Math.max(1, Math.min(120, Math.round(Number(mins) || 5)));
         queueSetting('idleCooldownMins', safe);
         return { idleCooldownMins: safe };
+      }),
+      quoteDisplayDurationSecs: 0,
+      setQuoteDisplayDurationSecs: (secs) => set(() => {
+        const parsed = Math.round(Number(secs) || 0);
+        const safe = parsed <= 0 ? 0 : Math.min(600, Math.max(5, parsed));
+        queueSetting('quoteDisplayDurationSecs', safe);
+        return { quoteDisplayDurationSecs: safe };
       }),
       idleQuoteSource: 'both',
       setIdleQuoteSource: (source) => set(() => {
@@ -657,7 +664,18 @@ export const useDashboardStore = create<DashboardState>()(
       setUseCustomQuotes: (useCustom) => set((state) => { queueSetting('useCustomQuotes', useCustom); return { useCustomQuotes: useCustom }; }),
 
       isNotesOpen: false,
-      toggleNotes: () => set((state) => ({ isNotesOpen: !state.isNotesOpen })),
+      toggleNotes: () => {
+        if (
+          typeof window !== 'undefined' &&
+          Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) &&
+          !window.location.pathname.startsWith('/notes')
+        ) {
+          void import('@/lib/notesWindow').then((m) => m.openStandaloneNotesWindow());
+          set({ isNotesOpen: false });
+          return;
+        }
+        set((state) => ({ isNotesOpen: !state.isNotesOpen }));
+      },
 
       isTimetableOpen: false,
       setIsTimetableOpen: (isOpen) => set({ isTimetableOpen: isOpen }),
@@ -835,6 +853,7 @@ export const useDashboardStore = create<DashboardState>()(
         }
         persistedState.grindBotIdleNudgeMins = persistedState.idleThresholdMins;
         if (persistedState.idleCooldownMins === undefined) persistedState.idleCooldownMins = 5;
+        if (persistedState.quoteDisplayDurationSecs === undefined) persistedState.quoteDisplayDurationSecs = 0;
         if (persistedState.idleQuoteSource === undefined) persistedState.idleQuoteSource = 'both';
         if (persistedState.useDefaultQuotes === undefined) persistedState.useDefaultQuotes = true;
         if (persistedState.hideConfig && currentState.hideConfig) persistedState.hideConfig = { ...currentState.hideConfig, ...persistedState.hideConfig };

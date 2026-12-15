@@ -14,7 +14,12 @@ export type IdlePhase = 'active' | 'idle_alert' | 'snoozed_cooldown';
 
 export interface IdleStateSnapshot {
   phase: IdlePhase;
+  /** Wall-clock timestamp when focus stopped / user became away from focus. Preserved across squeezes. */
+  awayFromFocusStartedAt: number;
+  /** Alias kept in sync with `awayFromFocusStartedAt`. */
   lastActiveAt: number;
+  /** Optional wall-clock timestamp for the next interval popup when auto-hidden after display duration. */
+  nextIntervalAt: number | null;
   alertStartedAt: number | null;
   cooldownUntil: number | null;
   quote: Quote | null;
@@ -25,6 +30,7 @@ export interface IdleConfigSnapshot {
   enabled: boolean;
   thresholdMins: number;
   cooldownMins: number;
+  displayDurationSecs: number;
   quoteSource: IdleQuoteSource;
   useDefaultQuotes: boolean;
   customQuotes: Quote[];
@@ -39,7 +45,9 @@ function getDefaultIdleState(): IdleStateSnapshot {
   const now = Date.now();
   return {
     phase: 'active',
+    awayFromFocusStartedAt: now,
     lastActiveAt: now,
+    nextIntervalAt: null,
     alertStartedAt: null,
     cooldownUntil: null,
     quote: null,
@@ -53,6 +61,7 @@ export function readIdleConfigSnapshot(): IdleConfigSnapshot {
       enabled: false,
       thresholdMins: 15,
       cooldownMins: 5,
+      displayDurationSecs: 0,
       quoteSource: 'both',
       useDefaultQuotes: true,
       customQuotes: [],
@@ -62,10 +71,12 @@ export function readIdleConfigSnapshot(): IdleConfigSnapshot {
     const raw = localStorage.getItem(IDLE_CONFIG_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<IdleConfigSnapshot>;
+      const rawDisplay = Math.round(Number(parsed.displayDurationSecs) || 0);
       return {
         enabled: Boolean(parsed.enabled),
         thresholdMins: Math.max(1, Math.min(180, Number(parsed.thresholdMins) || 15)),
         cooldownMins: Math.max(1, Math.min(120, Number(parsed.cooldownMins) || 5)),
+        displayDurationSecs: rawDisplay <= 0 ? 0 : Math.min(600, Math.max(5, rawDisplay)),
         quoteSource:
           parsed.quoteSource === 'custom' || parsed.quoteSource === 'default' || parsed.quoteSource === 'both'
             ? parsed.quoteSource
@@ -79,6 +90,7 @@ export function readIdleConfigSnapshot(): IdleConfigSnapshot {
     enabled: false,
     thresholdMins: 15,
     cooldownMins: 5,
+    displayDurationSecs: 0,
     quoteSource: 'both',
     useDefaultQuotes: true,
     customQuotes: [],
@@ -103,12 +115,21 @@ export function readIdleState(): IdleStateSnapshot {
           ? parsed.phase
           : 'active';
       const now = Date.now();
+      const awayTs =
+        typeof parsed.awayFromFocusStartedAt === 'number' &&
+        Number.isFinite(parsed.awayFromFocusStartedAt) &&
+        parsed.awayFromFocusStartedAt > 0
+          ? parsed.awayFromFocusStartedAt
+          : typeof parsed.lastActiveAt === 'number' &&
+              Number.isFinite(parsed.lastActiveAt) &&
+              parsed.lastActiveAt > 0
+            ? parsed.lastActiveAt
+            : now;
       return {
         phase,
-        lastActiveAt:
-          typeof parsed.lastActiveAt === 'number' && Number.isFinite(parsed.lastActiveAt) && parsed.lastActiveAt > 0
-            ? parsed.lastActiveAt
-            : now,
+        awayFromFocusStartedAt: awayTs,
+        lastActiveAt: awayTs,
+        nextIntervalAt: typeof parsed.nextIntervalAt === 'number' ? parsed.nextIntervalAt : null,
         alertStartedAt: typeof parsed.alertStartedAt === 'number' ? parsed.alertStartedAt : null,
         cooldownUntil: typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : null,
         quote:
@@ -120,9 +141,12 @@ export function readIdleState(): IdleStateSnapshot {
     }
     const legacyLastFocus = Number(localStorage.getItem(IDLE_LAST_FOCUS_AT_KEY) || '0');
     const now = Date.now();
+    const awayTs = Number.isFinite(legacyLastFocus) && legacyLastFocus > 0 ? legacyLastFocus : now;
     const initial: IdleStateSnapshot = {
       phase: 'active',
-      lastActiveAt: Number.isFinite(legacyLastFocus) && legacyLastFocus > 0 ? legacyLastFocus : now,
+      awayFromFocusStartedAt: awayTs,
+      lastActiveAt: awayTs,
+      nextIntervalAt: null,
       alertStartedAt: null,
       cooldownUntil: null,
       quote: null,
@@ -138,7 +162,7 @@ export function readIdleState(): IdleStateSnapshot {
 function isPrimaryDashboardWindow(): boolean {
   if (typeof window === 'undefined') return false;
   const p = window.location.pathname;
-  return !p.startsWith('/overlay') && !p.startsWith('/idle-overlay');
+  return !p.startsWith('/overlay') && !p.startsWith('/idle-overlay') && !p.startsWith('/notes');
 }
 
 export function syncNativeIdleOverlayWindow(shouldShow: boolean): void {
@@ -158,7 +182,7 @@ export function writeIdleState(
   const { broadcast = true, syncNative = isPrimaryDashboardWindow() } = opts;
   try {
     localStorage.setItem(IDLE_STATE_STORAGE_KEY, JSON.stringify(next));
-    localStorage.setItem(IDLE_LAST_FOCUS_AT_KEY, String(next.lastActiveAt));
+    localStorage.setItem(IDLE_LAST_FOCUS_AT_KEY, String(next.awayFromFocusStartedAt));
   } catch {}
   window.dispatchEvent(new CustomEvent<IdleStateSnapshot>('grindboard-idle-state', { detail: next }));
   if (broadcast) {
@@ -170,12 +194,14 @@ export function writeIdleState(
   }
 }
 
-/** Resets idle state back to `active` (called on focus start, focus log, quest/task completion, or enabling). */
+/** Resets `awayFromFocusStartedAt` ONLY when user starts focus, logs a session, or completes a quest/task. */
 export function markIdleActivity(): IdleStateSnapshot {
   const now = Date.now();
   const next: IdleStateSnapshot = {
     phase: 'active',
+    awayFromFocusStartedAt: now,
     lastActiveAt: now,
+    nextIntervalAt: null,
     alertStartedAt: null,
     cooldownUntil: null,
     quote: null,
@@ -185,11 +211,12 @@ export function markIdleActivity(): IdleStateSnapshot {
   return next;
 }
 
-/** Transitions into `idle_alert` while preserving `lastActiveAt` so total idle span ticks accurately. */
+/** Transitions into `idle_alert` while preserving `awayFromFocusStartedAt` for cumulative elapsed time. */
 export function enterIdleAlertState(cfg?: IdleConfigSnapshot): IdleStateSnapshot {
   const current = readIdleState();
   const effectiveCfg = cfg ?? readIdleConfigSnapshot();
   const now = Date.now();
+  const awayTs = current.awayFromFocusStartedAt || current.lastActiveAt || now;
   const quote = pickIdleOverlayQuote({
     source: effectiveCfg.quoteSource,
     customQuotes: effectiveCfg.customQuotes,
@@ -197,10 +224,33 @@ export function enterIdleAlertState(cfg?: IdleConfigSnapshot): IdleStateSnapshot
   });
   const next: IdleStateSnapshot = {
     phase: 'idle_alert',
-    lastActiveAt: current.lastActiveAt || now,
+    awayFromFocusStartedAt: awayTs,
+    lastActiveAt: awayTs,
+    nextIntervalAt: null,
     alertStartedAt: now,
     cooldownUntil: null,
     quote,
+    updatedAt: now,
+  };
+  writeIdleState(next, { syncNative: true });
+  return next;
+}
+
+/** Auto-hides the quote overlay after `displayDurationSecs` without resetting `awayFromFocusStartedAt`. */
+export function dismissIdleAlertUntilNextInterval(thresholdMinsOverride?: number): IdleStateSnapshot {
+  const current = readIdleState();
+  const cfg = readIdleConfigSnapshot();
+  const safeMins = Math.max(1, Math.min(180, Number(thresholdMinsOverride ?? cfg.thresholdMins) || 15));
+  const now = Date.now();
+  const awayTs = current.awayFromFocusStartedAt || current.lastActiveAt || now;
+  const next: IdleStateSnapshot = {
+    phase: 'active',
+    awayFromFocusStartedAt: awayTs,
+    lastActiveAt: awayTs,
+    nextIntervalAt: now + safeMins * 60 * 1000,
+    alertStartedAt: null,
+    cooldownUntil: null,
+    quote: null,
     updatedAt: now,
   };
   writeIdleState(next, { syncNative: true });
@@ -217,15 +267,18 @@ export function emitCompanionSqueezeAnimation(): void {
   broadcastOverlayMessage({ type: 'IDLE_SQUEEZE_ANIM', ts });
 }
 
-/** Snoozes the idle overlay for `cooldownMins` and animates Companion squeeze. */
+/** Snoozes the idle overlay for `cooldownMins` while strictly preserving `awayFromFocusStartedAt`. */
 export function squeezeIdleOverlay(cooldownMinsOverride?: number): IdleStateSnapshot {
   const current = readIdleState();
   const cfg = readIdleConfigSnapshot();
   const safeCooldownMins = Math.max(1, Math.min(120, Number(cooldownMinsOverride ?? cfg.cooldownMins) || 5));
   const now = Date.now();
+  const awayTs = current.awayFromFocusStartedAt || current.lastActiveAt || now;
   const next: IdleStateSnapshot = {
     phase: 'snoozed_cooldown',
-    lastActiveAt: current.lastActiveAt || now,
+    awayFromFocusStartedAt: awayTs,
+    lastActiveAt: awayTs,
+    nextIntervalAt: null,
     alertStartedAt: null,
     cooldownUntil: now + safeCooldownMins * 60 * 1000,
     quote: current.quote,

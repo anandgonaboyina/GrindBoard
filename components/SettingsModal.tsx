@@ -27,7 +27,7 @@ import AboutTab from './settings/AboutTab';
 const TAB_LABELS: Record<string, string> = {
   preferences: 'Preferences',
   wallpaper: 'Wallpapers',
-  quotes: 'Quotes Settings',
+  quotes: 'Quote Settings',
   sound: 'Sound Settings',
   focus: 'Focus / Peek',
   data: 'Data & Backup',

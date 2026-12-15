@@ -27,7 +27,10 @@ export default function IdleOverlayModal({
     return () => clearInterval(id);
   }, []);
 
-  const elapsedMs = Math.max(0, now - (idleState.lastActiveAt || now));
+  const elapsedMs = Math.max(
+    0,
+    now - (idleState.awayFromFocusStartedAt || idleState.lastActiveAt || now),
+  );
   const formattedIdle = formatIdleDuration(elapsedMs);
   const quote = idleState.quote || {
     text: 'The secret of getting ahead is getting started.',

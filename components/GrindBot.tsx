@@ -978,7 +978,7 @@ export default function GrindBot({
           onOpenNotes={
             isOverlayMode
               ? onOpenNotes
-              : () => useDashboardStore.setState({ isNotesOpen: true })
+              : () => useDashboardStore.getState().toggleNotes()
           }
           onOpenTasks={
             isOverlayMode ? onOpenTasks : () => setDesktopTasksOpen(true)
@@ -1029,7 +1029,9 @@ export default function GrindBot({
       {isModalMounted && (
         <div
           data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-          className={`fixed inset-0 z-[9990] pointer-events-auto flex flex-col items-center justify-center gap-2 sm:gap-2.5 p-2 sm:p-4 bg-black/70 backdrop-blur-sm transition-opacity duration-250 ${
+          className={`fixed inset-0 z-[9990] pointer-events-auto flex flex-col items-center justify-center gap-2 ${
+            isOverlayMode ? 'p-1.5 sm:p-2.5 bg-transparent' : 'sm:gap-2.5 p-2 sm:p-4 bg-black/70 backdrop-blur-sm'
+          } transition-opacity duration-250 ${
             isModalVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           onClick={() => setEffectiveGrindBotOpen(false)}
@@ -1037,7 +1039,7 @@ export default function GrindBot({
           {/* OUTSIDE TOP SYSTEM NOTIFICATION QUOTE BANNER */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-6xl rounded-xl border border-sky-400/55 bg-[#051026]/95 px-3 py-1.5 sm:px-4 sm:py-2 shadow-[0_0_28px_rgba(56,189,248,0.28)] flex items-center justify-center gap-2 text-center shrink-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`w-full ${isOverlayMode ? '' : 'max-w-6xl'} rounded-xl border border-sky-400/55 bg-[#051026]/95 px-3 py-1.5 sm:px-4 sm:py-2 shadow-[0_0_28px_rgba(56,189,248,0.28)] flex items-center justify-center gap-2 text-center shrink-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isModalVisible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 -translate-y-4 scale-95'
             }`}
           >
@@ -1051,7 +1053,9 @@ export default function GrindBot({
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ transformOrigin: isMobile ? 'left center' : 'top right' }}
-            className={`relative w-full max-w-6xl h-[86dvh] lg:h-[82dvh] rounded-2xl border border-sky-400/55 bg-[#040b1a]/95 text-white shadow-[0_0_60px_rgba(14,165,233,0.28)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`relative w-full ${
+              isOverlayMode ? 'flex-1 min-h-0' : 'max-w-6xl h-[86dvh] lg:h-[82dvh]'
+            } rounded-2xl border border-sky-400/55 bg-[#040b1a]/95 text-white shadow-[0_0_60px_rgba(14,165,233,0.28)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isModalVisible
                 ? 'opacity-100 scale-100 translate-x-0 translate-y-0'
                 : isMobile

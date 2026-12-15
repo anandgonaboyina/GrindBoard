@@ -27,7 +27,10 @@ let inFlightStoreFetch: Promise<{
 } | null> | null = null;
 
 export const isOverlaySyncDisabled = (): boolean =>
-  typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
+  typeof window !== 'undefined' &&
+  (window.location.pathname.startsWith('/overlay') ||
+    window.location.pathname.startsWith('/idle-overlay') ||
+    window.location.pathname.startsWith('/notes'));
 
 export const setSyncingFromCloud = (val: boolean) => {
   isSyncingFromCloud = val;

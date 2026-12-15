@@ -4,8 +4,8 @@ import React, { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { X, CalendarDays } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import OverlayLeaderboardModal from './OverlayLeaderboardModal';
 
+const DynamicOverlayLeaderboardModal = dynamic(() => import('./OverlayLeaderboardModal'), { ssr: false });
 const DynamicNotesManager = dynamic(() => import('@/components/NotesManager'), { ssr: false });
 const DynamicTaskManager = dynamic(() => import('@/components/TaskManager'), { ssr: false });
 const DynamicTimetable = dynamic(() => import('@/components/Timetable'), { ssr: false });
@@ -51,8 +51,6 @@ export default function OverlayFullModals({
         onCloseTimetable();
       } else if (isStatsOpen) {
         useDashboardStore.setState({ isStatsOpen: false, viewingFriend: null });
-      } else if (isNotesOpen) {
-        useDashboardStore.setState({ isNotesOpen: false });
       } else if (isSettingsOpen) {
         useDashboardStore.setState({ isSettingsOpen: false });
       }
@@ -77,17 +75,17 @@ export default function OverlayFullModals({
 
       {!suppressGlobalModals && isSettingsOpen && <DynamicSettingsModal />}
 
-      <OverlayLeaderboardModal isOpen={isLeaderboardOpen} onClose={onCloseLeaderboard} />
+      <DynamicOverlayLeaderboardModal isOpen={isLeaderboardOpen} onClose={onCloseLeaderboard} />
 
       {isTasksOpen && (
         <div
           data-overlay-interactive="true"
           onClick={onCloseTasks}
-          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[9990] pointer-events-auto flex items-center justify-center p-1 sm:p-2 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl max-h-[84dvh] flex flex-col animate-in zoom-in-95 duration-200"
+            className="relative w-full h-full flex flex-col animate-in zoom-in-95 duration-200"
           >
             <DynamicTaskManager isOverlayModal={true} onClose={onCloseTasks} />
           </div>
