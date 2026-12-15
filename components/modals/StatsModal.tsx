@@ -475,12 +475,12 @@ export default function StatsModal() {
       role="dialog"
       aria-modal="true"
       aria-label={viewingFriend ? `${viewingFriend.username}'s Daily Rival` : 'Your Daily Rival'}
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[9999] pointer-events-auto flex items-center justify-center p-2 sm:p-4 bg-black/25 backdrop-blur-[2px] animate-in fade-in duration-200"
       onClick={handleClose}
     >
       <div
         ref={modalCardRef}
-        className={`relative w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col border transition-colors ${
+        className={`pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col border transition-colors ${
           isLight
             ? 'bg-slate-50 border-slate-200 text-slate-900'
             : 'bg-[#0f172a] border-slate-700/80 text-slate-100'

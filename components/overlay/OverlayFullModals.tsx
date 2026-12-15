@@ -42,7 +42,14 @@ export default function OverlayFullModals({
   } | null>(null);
 
   useEffect(() => {
-    if (!isTasksOpen && !isTimetableOpen && !isLeaderboardOpen) return;
+    const anyOpen =
+      isTasksOpen ||
+      isTimetableOpen ||
+      isLeaderboardOpen ||
+      isNotesOpen ||
+      isStatsOpen ||
+      isSettingsOpen;
+    if (!anyOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (selectedImageOverlay) {
@@ -53,6 +60,12 @@ export default function OverlayFullModals({
         onCloseTasks();
       } else if (isTimetableOpen) {
         onCloseTimetable();
+      } else if (isStatsOpen) {
+        useDashboardStore.setState({ isStatsOpen: false, viewingFriend: null });
+      } else if (isNotesOpen) {
+        useDashboardStore.setState({ isNotesOpen: false });
+      } else if (isSettingsOpen) {
+        useDashboardStore.setState({ isSettingsOpen: false });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -61,6 +74,9 @@ export default function OverlayFullModals({
     isTasksOpen,
     isTimetableOpen,
     isLeaderboardOpen,
+    isNotesOpen,
+    isStatsOpen,
+    isSettingsOpen,
     selectedImageOverlay,
     onCloseTasks,
     onCloseTimetable,
@@ -68,7 +84,7 @@ export default function OverlayFullModals({
   ]);
 
   return (
-    <>
+    <div data-overlay-interactive="true" className="fixed inset-0 z-[9990] pointer-events-auto">
       {isNotesOpen && <DynamicNotesManager />}
 
       {isStatsOpen && <DynamicStatsModal />}
@@ -79,22 +95,13 @@ export default function OverlayFullModals({
         <div
           data-overlay-interactive="true"
           onClick={onCloseTasks}
-          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-3xl h-[84dvh] flex flex-col animate-in zoom-in-95 duration-200"
+            className="relative w-full max-w-2xl max-h-[84dvh] flex flex-col animate-in zoom-in-95 duration-200"
           >
-            <button
-              type="button"
-              onClick={onCloseTasks}
-              aria-label="Close Task Manager"
-              className="absolute top-3 right-3 z-50 p-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 hover:text-white cursor-pointer transition-all active:scale-95"
-              title="Close (Esc)"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <DynamicTaskManager isOverlayModal={true} />
+            <DynamicTaskManager isOverlayModal={true} onClose={onCloseTasks} />
           </div>
         </div>
       )}
@@ -103,15 +110,15 @@ export default function OverlayFullModals({
         <div
           data-overlay-interactive="true"
           onClick={onCloseTimetable}
-          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#070b14]/90 border border-white/10 p-3 sm:p-4 shadow-[0_24px_64px_rgba(0,0,0,0.75)] animate-in zoom-in-95 duration-200 overflow-auto"
+            className="relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 p-3 sm:p-4 shadow-[0_0_60px_rgba(14,165,233,0.22)] animate-in zoom-in-95 duration-200 overflow-auto"
           >
             <div className="flex items-center justify-between px-1 shrink-0">
-              <div className="flex items-center gap-2 text-violet-300 text-xs font-black uppercase tracking-widest">
-                <CalendarDays className="w-4 h-4 text-violet-400" />
+              <div className="flex items-center gap-2 text-sky-300 text-xs font-black uppercase tracking-widest">
+                <CalendarDays className="w-4 h-4 text-sky-400" />
                 <span>Timetable</span>
               </div>
               <button
@@ -133,13 +140,13 @@ export default function OverlayFullModals({
         <div
           data-overlay-interactive="true"
           onClick={onCloseLeaderboard}
-          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/35 bg-[#050b18]/95 backdrop-blur-2xl text-white shadow-[0_0_60px_rgba(245,158,11,0.2)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+            className="relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/45 bg-[#040b1a]/95 backdrop-blur-2xl text-white shadow-[0_0_60px_rgba(245,158,11,0.22)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-black/40 shrink-0">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#051026]/80 shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="p-1.5 rounded-lg bg-amber-500/20 border border-amber-400/35 text-amber-300">
                   <Trophy className="w-4 h-4" />
@@ -177,7 +184,7 @@ export default function OverlayFullModals({
                 e.stopPropagation();
                 setSelectedImageOverlay(null);
               }}
-              className="fixed inset-0 z-[10000] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+              className="fixed inset-0 z-[10000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -205,6 +212,6 @@ export default function OverlayFullModals({
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

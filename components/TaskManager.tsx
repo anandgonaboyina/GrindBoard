@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, CheckCircle, RotateCcw, BellRing, Info, ArrowRight, ArrowLeft, ChevronDown } from 'lucide-react';
+import { Plus, CheckCircle, RotateCcw, BellRing, Info, ArrowRight, ArrowLeft, ChevronDown, X } from 'lucide-react';
 import { useTaskManagerLogic } from '@/hooks';
 import { useDashboardStore } from '@/store/dashboardStore';
 import ScrollableWithArrows from './ScrollableWithArrows';
@@ -8,7 +8,13 @@ import ConfirmationModal from './ConfirmationModal';
 import GroupTaskManager from './GroupTaskManager';
 import TaskItem from './TaskItem';
 
-export default function TaskManager({ isOverlayModal = false }: { isOverlayModal?: boolean } = {}) {
+export default function TaskManager({
+    isOverlayModal = false,
+    onClose,
+}: {
+    isOverlayModal?: boolean;
+    onClose?: () => void;
+} = {}) {
     const {
         newTaskTitle, setNewTaskTitle, newTaskDuration, setNewTaskDuration,
         activeTab, setActiveTab, activeGroupTab, setActiveGroupTab,
@@ -21,13 +27,27 @@ export default function TaskManager({ isOverlayModal = false }: { isOverlayModal
     } = useTaskManagerLogic();
 
     return (
-        <div className={`relative w-full h-full z-10 pointer-events-auto ${isOverlayModal ? 'mr-0' : 'mr-24'}`}>
-            <span className="absolute -top-2.5 left-4 px-2 bg-[#0f0f13] rounded-md text-[10px] sm:text-xs font-black tracking-widest text-blue-400 uppercase z-20 shadow-sm border border-white/10 backdrop-blur-md">
-                Plan your Day
-            </span>
+        <div className={`relative w-full z-10 pointer-events-auto ${isOverlayModal ? 'mr-0 h-auto' : 'h-full mr-24'}`}>
+            {!isOverlayModal && (
+                <span className="absolute -top-2.5 left-4 px-2 bg-[#0f0f13] rounded-md text-[10px] sm:text-xs font-black tracking-widest text-blue-400 uppercase z-20 shadow-sm border border-white/10 backdrop-blur-md">
+                    Plan your Day
+                </span>
+            )}
 
-            <div className="w-full h-full rounded-2xl bg-black/40 backdrop-blur-3xl border border-white/10 shadow-2xl flex flex-col overflow-hidden text-white transition-all duration-300">
-                <div className="border-b border-white/5 bg-black/20 flex flex-col pt-3 pb-1 px-3 gap-1">
+            <div className={`relative w-full flex flex-col overflow-hidden text-white transition-all duration-300 ${
+                isOverlayModal
+                    ? 'h-auto max-h-[82dvh] rounded-2xl border border-sky-400/55 bg-[#040b1a]/95 shadow-[0_0_60px_rgba(14,165,233,0.28)]'
+                    : 'h-full rounded-2xl bg-black/40 backdrop-blur-3xl border border-white/10 shadow-2xl'
+            }`}>
+                {isOverlayModal && (
+                    <>
+                        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.12),transparent_55%)] pointer-events-none" />
+                        <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400 to-transparent opacity-80 pointer-events-none" />
+                    </>
+                )}
+                <div className={`relative z-10 border-b flex flex-col pb-2 px-3 gap-1.5 ${
+                    isOverlayModal ? 'border-sky-400/20 bg-[#051026]/80 pt-3' : 'border-white/5 bg-black/20 pt-3 pb-1'
+                }`}>
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1">
                             <div className="relative group/groupselect mt-1">
@@ -93,9 +113,26 @@ export default function TaskManager({ isOverlayModal = false }: { isOverlayModal
                             )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[8px] font-bold tracking-widest text-white/60 uppercase">
-                            <button onClick={() => dashboardStore.toggleTaskManager()} className=" ml-0.5 p-1 text-white/90 hover:text-white/100 hover:bg-white/10 rounded-full transition-colors">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg>
-                            </button>
+                            {isOverlayModal && (
+                                <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-[9px] font-black tracking-widest text-sky-300">
+                                    Plan your Day
+                                </span>
+                            )}
+                            {isOverlayModal && onClose ? (
+                                <button
+                                    type="button"
+                                    onClick={onClose}
+                                    aria-label="Close Task Manager"
+                                    className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white cursor-pointer transition-all active:scale-95"
+                                    title="Close (Esc)"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            ) : (
+                                <button onClick={() => dashboardStore.toggleTaskManager()} className=" ml-0.5 p-1 text-white/90 hover:text-white/100 hover:bg-white/10 rounded-full transition-colors">
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg>
+                                </button>
+                            )}
                         </div>
                     </div>
 
@@ -177,7 +214,7 @@ export default function TaskManager({ isOverlayModal = false }: { isOverlayModal
                     <GroupTaskManager groupId={dashboardStore.selectedGroupId} />
                 ) : (
                     <>
-                        <ScrollableWithArrows className="px-1.5 max-h-[350px]">
+                        <ScrollableWithArrows className={`px-1.5 ${isOverlayModal ? 'max-h-[52dvh]' : 'max-h-[350px]'}`}>
                            {filteredTasks.length === 0 ? (
                                 <div className="text-center text-white/50 p-4 text-[11px] sm:text-xs flex flex-col gap-2.5 items-center justify-center">
                                     <p className="italic font-medium text-white/60">No {activeTab} tasks found.</p>

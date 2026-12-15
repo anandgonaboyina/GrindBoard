@@ -8,6 +8,8 @@ import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   broadcastOverlayMessage,
+  isTauriDesktop,
+  tauriInvoke,
   useCompanionOverlayLayout,
   useDesktopOverlayVisibility,
   useWallpaperOccluded,
@@ -398,6 +400,64 @@ export default function GrindBot({
   const activeHideConfig = isMobile ? mobileHideConfig : hideConfig;
   const hiddenInFocusMode = isHidden && (activeHideConfig?.grindBot ?? activeHideConfig?.manifestation ?? true);
   const hiddenByOverlay = !isOverlayMode && isOverlayActiveFor('companion');
+  const isDesktopCompanionVisible =
+    !isOverlayMode && showGrindBot && !isPanicHidden && !hiddenInFocusMode && !effectiveGrindBotOpen && !hiddenByOverlay;
+
+  // Report desktop companion bounds to Tauri so right-clicking the companion opens its wheel while empty desktop still shows Windows Explorer's menu
+  useEffect(() => {
+    if (isOverlayMode || !isTauriDesktop()) return;
+
+    const sendClear = () => {
+      void tauriInvoke('set_desktop_companion_rect', { x: 0, y: 0, width: 0, height: 0 });
+    };
+
+    if (!isDesktopCompanionVisible) {
+      sendClear();
+      return;
+    }
+
+    const syncRect = () => {
+      const el = companionRef.current;
+      if (!el) {
+        sendClear();
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      if (r.width <= 0 || r.height <= 0) {
+        sendClear();
+        return;
+      }
+      void tauriInvoke('set_desktop_companion_rect', {
+        x: Math.round(r.left * dpr),
+        y: Math.round(r.top * dpr),
+        width: Math.round(r.width * dpr),
+        height: Math.round(r.height * dpr),
+      });
+    };
+
+    const raf = requestAnimationFrame(syncRect);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncRect) : null;
+    if (ro && companionRef.current) ro.observe(companionRef.current);
+    window.addEventListener('resize', syncRect);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', syncRect);
+      sendClear();
+    };
+  }, [
+    isOverlayMode,
+    isDesktopCompanionVisible,
+    grindBotDesktopPos,
+    dragPreviewPos,
+    grindBotDesktopSize,
+    grindBotMobileSize,
+    radialMenuState,
+    pointDelta,
+  ]);
+
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
   const effectiveLocked = isOverlayMode ? companionOverlayLayout.locked : grindBotLocked;

@@ -285,10 +285,13 @@ mod win_wallpaper {
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_INTERACTIVE_RECTS: OnceLock<Mutex<Vec<OverlayInteractiveRect>>> =
         OnceLock::new();
+    static DESKTOP_COMPANION_RECT: OnceLock<Mutex<Option<OverlayInteractiveRect>>> =
+        OnceLock::new();
 
     // Track real pointer/drag/focus state explicitly because LL hooks consume clicks
     static LBUTTON_DOWN: AtomicBool = AtomicBool::new(false);
     static MBUTTON_DOWN: AtomicBool = AtomicBool::new(false);
+    static RBUTTON_ON_COMPANION: AtomicBool = AtomicBool::new(false);
     static PRESSED_ON_DESKTOP: AtomicBool = AtomicBool::new(false);
     static DESKTOP_FOCUSED: AtomicBool = AtomicBool::new(false);
     static WAS_OVER_DESKTOP: AtomicBool = AtomicBool::new(false);
@@ -413,6 +416,52 @@ mod win_wallpaper {
         OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = overlay_rects_store().lock() {
             guard.clear();
+        }
+    }
+
+    fn desktop_companion_rect_store() -> &'static Mutex<Option<OverlayInteractiveRect>> {
+        DESKTOP_COMPANION_RECT.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn set_desktop_companion_rect_win32(x: i32, y: i32, width: i32, height: i32) {
+        if let Ok(mut guard) = desktop_companion_rect_store().lock() {
+            if width <= 0 || height <= 0 {
+                *guard = None;
+            } else {
+                let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                let mut offset_x = 0;
+                let mut offset_y = 0;
+                if main_raw != 0 {
+                    let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+                    let mut rect = RECT::default();
+                    if unsafe { GetWindowRect(main_hwnd, &mut rect) }.is_ok() {
+                        offset_x = rect.left;
+                        offset_y = rect.top;
+                    }
+                }
+                *guard = Some(OverlayInteractiveRect {
+                    x: offset_x + x,
+                    y: offset_y + y,
+                    width,
+                    height,
+                });
+            }
+        }
+    }
+
+    fn point_in_desktop_companion_rect(pt: POINT) -> bool {
+        let Ok(guard) = desktop_companion_rect_store().lock() else {
+            return false;
+        };
+        if let Some(r) = *guard {
+            r.width > 0
+                && r.height > 0
+                && pt.x >= r.x
+                && pt.x < r.x + r.width
+                && pt.y >= r.y
+                && pt.y < r.y + r.height
+        } else {
+            false
         }
     }
 
@@ -861,12 +910,23 @@ mod win_wallpaper {
         let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
             && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
 
-        // Never intercept desktop right-clicks: let Windows Explorer open the native desktop context menu
+        // Forward right-clicks ONLY when hovering desktop Companion; otherwise let Windows Explorer show its desktop menu
         if matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP) {
             if msg == WM_RBUTTONDOWN {
+                if over_desktop && point_in_desktop_companion_rect(ms.pt) {
+                    RBUTTON_ON_COMPANION.store(true, Ordering::SeqCst);
+                    dispatch_mouse_button(app, main_raw, true, "right", 1, ms.pt.x, ms.pt.y);
+                    return LRESULT(1);
+                }
+                RBUTTON_ON_COMPANION.store(false, Ordering::SeqCst);
                 DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+                return CallNextHookEx(None, code, wparam, lparam);
+            } else if RBUTTON_ON_COMPANION.swap(false, Ordering::AcqRel) {
+                dispatch_mouse_button(app, main_raw, false, "right", 1, ms.pt.x, ms.pt.y);
+                return LRESULT(1);
+            } else {
+                return CallNextHookEx(None, code, wparam, lparam);
             }
-            return CallNextHookEx(None, code, wparam, lparam);
         }
 
         if !over_desktop {
@@ -1903,6 +1963,8 @@ mod win_wallpaper {
 
     pub fn set_overlay_focusable_win32(_window: &WebviewWindow, _focusable: bool) {}
 
+    pub fn set_desktop_companion_rect_win32(_x: i32, _y: i32, _width: i32, _height: i32) {}
+
     pub fn apply_overlay_win32_styles(
         _window: &WebviewWindow,
         _pos: (i32, i32),
@@ -2137,6 +2199,11 @@ fn set_overlay_focusable(app: AppHandle, focusable: bool) {
     }
 }
 
+#[tauri::command]
+fn set_desktop_companion_rect(x: i32, y: i32, width: i32, height: i32) {
+    win_wallpaper::set_desktop_companion_rect_win32(x, y, width, height);
+}
+
 fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
     if let Some(main_win) = app.get_webview_window("main") {
         if let Ok(json_str) = serde_json::to_string(&cfg) {
@@ -2221,6 +2288,7 @@ pub fn run() {
             update_overlay_layout,
             get_primary_work_area_bounds,
             set_overlay_focusable,
+            set_desktop_companion_rect,
         ])
         .setup(|app| {
             let app_handle = app.handle();
