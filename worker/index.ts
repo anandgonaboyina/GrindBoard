@@ -14,6 +14,9 @@ function isMediaRequest(pathname: string): boolean {
 async function createRangeResponse(fullRes: Response, rangeHeader: string): Promise<Response> {
   const buf = await fullRes.arrayBuffer();
   const total = buf.byteLength;
+  if (total === 0) {
+    return new Response(null, { status: 404, statusText: 'Empty media cache' });
+  }
   const match = /bytes=(\d+)-(\d*)/i.exec(rangeHeader);
   if (!match) {
     return new Response(buf, { status: 200, headers: fullRes.headers });
@@ -121,10 +124,13 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         const cached = await matchCachedMedia(req.url, url.pathname);
         if (cached && cached.status === 200) {
-          if (rangeHeader) {
-            return createRangeResponse(cached.clone(), rangeHeader);
+          const cachedLen = Number(cached.headers.get('content-length') || '-1');
+          if (cachedLen !== 0) {
+            if (rangeHeader) {
+              return createRangeResponse(cached.clone(), rangeHeader);
+            }
+            return cached;
           }
-          return cached;
         }
 
         try {
@@ -132,15 +138,21 @@ self.addEventListener('fetch', (event) => {
           if (rangeHeader) {
             const fullRes = await fetch(url.pathname, { credentials: 'include' });
             if (fullRes && fullRes.status === 200) {
-              const cache = await caches.open(OFFLINE_MEDIA_CACHE);
-              await cache.put(url.pathname, fullRes.clone()).catch(() => {});
-              return createRangeResponse(fullRes, rangeHeader);
+              const bodyCheck = await fullRes.clone().arrayBuffer();
+              if (bodyCheck.byteLength > 0) {
+                const cache = await caches.open(OFFLINE_MEDIA_CACHE);
+                await cache.put(url.pathname, fullRes.clone()).catch(() => {});
+                return createRangeResponse(fullRes, rangeHeader);
+              }
             }
           }
           const networkRes = await fetch(req);
           if (networkRes && networkRes.status === 200) {
-            const cache = await caches.open(OFFLINE_MEDIA_CACHE);
-            cache.put(url.pathname, networkRes.clone()).catch(() => {});
+            const len = Number(networkRes.headers.get('content-length') || '-1');
+            if (len !== 0) {
+              const cache = await caches.open(OFFLINE_MEDIA_CACHE);
+              cache.put(url.pathname, networkRes.clone()).catch(() => {});
+            }
           }
           return networkRes;
         } catch {

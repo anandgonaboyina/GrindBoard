@@ -5,6 +5,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
 import { saveAudioToDB, deleteAudioFromDB } from '@/lib/indexedDB';
 import { getResolvedAudioUrl } from '@/hooks';
+import { startAlarmLoop, stopAlarmPlayback, unlockAlarmAudio } from '@/lib/alarmAudio';
 import ScrollableWithArrows from '../ScrollableWithArrows';
 
 const DEFAULT_ALARM_SOUNDS = [
@@ -36,6 +37,8 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
 
   const audioFileInputRef = useRef<HTMLInputElement>(null);
   const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
+  const [isTestingAlarm, setIsTestingAlarm] = useState(false);
+  const testAlarmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const stopPreviewAudio = () => {
@@ -74,8 +77,36 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
   useEffect(() => {
     return () => {
       stopPreviewAudio();
+      if (testAlarmTimeoutRef.current) clearTimeout(testAlarmTimeoutRef.current);
+      stopAlarmPlayback('sound-test');
     };
   }, []);
+
+  const handleTestActiveAlarm = () => {
+    stopPreviewAudio();
+    if (testAlarmTimeoutRef.current) {
+      clearTimeout(testAlarmTimeoutRef.current);
+      testAlarmTimeoutRef.current = null;
+    }
+    if (isTestingAlarm) {
+      stopAlarmPlayback('sound-test');
+      setIsTestingAlarm(false);
+      return;
+    }
+    unlockAlarmAudio(alarmSound);
+    setIsTestingAlarm(true);
+    void startAlarmLoop({
+      soundUrl: alarmSound,
+      volume: alarmVolume ?? 1,
+      isOverlayWindow: false,
+      source: 'sound-test',
+    });
+    testAlarmTimeoutRef.current = setTimeout(() => {
+      stopAlarmPlayback('sound-test');
+      setIsTestingAlarm(false);
+      testAlarmTimeoutRef.current = null;
+    }, 4000);
+  };
 
   const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -286,9 +317,23 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
 
         {/* SECTION 3: ALARM DURATION & SOUND TOGGLES */}
         <div className="flex flex-col gap-1.5 p-2 md:p-2.5 rounded-xl bg-white/[0.02] border border-white/10 shadow-sm">
-          <h4 className="text-[10px] md:text-xs font-black uppercase tracking-widest text-amber-400 flex items-center gap-1.5 px-1 pb-1.5 border-b border-white/5">
-            <Volume2 className="w-3.5 h-3.5" /> Alarm & Duration
-          </h4>
+          <div className="flex items-center justify-between gap-2 px-1 pb-1.5 border-b border-white/5">
+            <h4 className="text-[10px] md:text-xs font-black uppercase tracking-widest text-amber-400 flex items-center gap-1.5">
+              <Volume2 className="w-3.5 h-3.5" /> Alarm & Duration
+            </h4>
+            <button
+              type="button"
+              onClick={handleTestActiveAlarm}
+              className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer ${
+                isTestingAlarm
+                  ? 'bg-red-500/20 border-red-400/50 text-red-200 animate-pulse'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-200'
+              }`}
+            >
+              {isTestingAlarm ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>{isTestingAlarm ? 'Stop Test' : 'Test Sound'}</span>
+            </button>
+          </div>
 
           <div className="flex flex-col gap-1 mt-0.5">
             {/* Auto Stop Timer */}

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { getLocalDateString } from '@/utils/date';
+import { attachGlobalAudioUnlockListeners, claimMainSoundLeader } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import {
@@ -85,6 +86,9 @@ export default function OverlaySyncBridge({
   // Listen to control actions sent from floating overlay windows & keep Rust state synced
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    attachGlobalAudioUnlockListeners();
+    claimMainSoundLeader();
+    const leaderHeartbeat = setInterval(claimMainSoundLeader, 5000);
 
     if (isTauriDesktop()) {
       tauriInvoke('get_overlay_widgets').then((rustCfg: unknown) => {
@@ -179,6 +183,7 @@ export default function OverlaySyncBridge({
     window.addEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
 
     return () => {
+      clearInterval(leaderHeartbeat);
       channel?.close();
       window.removeEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
     };

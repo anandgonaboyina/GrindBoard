@@ -6,20 +6,18 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { useTaskStore } from '@/store/taskStore';
 import { fetchQuote } from '@/utils/quoteEngine';
 import { getLocalDateString } from '@/utils/date';
-import { useAudioUrl, getResolvedAudioUrl } from '@/hooks';
+import {
+  attachGlobalAudioUnlockListeners,
+  playIntervalChime,
+  startAlarmLoop,
+  stopAlarmPlayback,
+  stopIntervalChime,
+  unlockAlarmAudio,
+} from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
 import { triggerInstantSave, checkTimerStillActiveInDB, forcePushTimerState, pushStreakToDB } from '@/store/dashboardStore/sync';
 import Tooltip from './Tooltip';
 import ConfirmationModal from './ConfirmationModal';
-
-// Helper to safely stop audio and update OS media session state
-const haltAudio = (audioEl: HTMLAudioElement | null) => {
-  if (!audioEl) return;
-  try { audioEl.pause(); audioEl.currentTime = 0; audioEl.removeAttribute('src'); audioEl.load(); } catch (e) {}
-  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-    try { navigator.mediaSession.playbackState = 'none'; } catch (e) {}
-  }
-};
 
 // ----------------------------------------------------------------------------------
 //  ATOMIC LOCK (Placed OUTSIDE React to prevent duplicate-mount bugs)
@@ -61,14 +59,8 @@ const processTimerChunks = (currentRemainingSecs: number, forceFinalize: boolean
   }
 };
 
-export default function Timer() {
+export default function Timer({ isOverlayMode = false }: { isOverlayMode?: boolean } = {}) {
   const store = useDashboardStore();
-  const resolvedAlarmUrl = useAudioUrl(store.alarmSound);
-
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const intervalAudioRef = useRef<HTMLAudioElement | null>(null);
-  const directAlarmAudioRef = useRef<HTMLAudioElement | null>(null);
-  const directIntervalAudioRef = useRef<HTMLAudioElement | null>(null);
   
   const [customMins, setCustomMins] = useState<string>('');
   const [isIntervalRinging, setIsIntervalRinging] = useState(false);
@@ -98,6 +90,8 @@ export default function Timer() {
 
   const deadmanTriggeredAtRef = useRef<number | null>(null); 
   const deadmanTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const alarmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intervalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -141,81 +135,28 @@ export default function Timer() {
     if (typeof window !== 'undefined') localStorage.setItem('timer_last_active', now.toString());
   };
 
-  const stopDirectAudio = (ref: React.MutableRefObject<HTMLAudioElement | null>) => {
-    if (ref.current) {
-      haltAudio(ref.current);
-      if (ref.current.src?.startsWith('blob:')) {
-        try { URL.revokeObjectURL(ref.current.src); } catch {}
-      }
-      ref.current = null;
-    }
-  };
-
-  const playReliableAudio = async (
-    ref: React.MutableRefObject<HTMLAudioElement | null>,
-    rawSoundUrl: string | null | undefined,
-    volumeMultiplier: number,
-    loopAudio: boolean,
-  ) => {
-    stopDirectAudio(ref);
-    const vol = (volumeMultiplier || 1) > 1 ? (volumeMultiplier || 1) / 100 : (volumeMultiplier || 1);
-    const resolved = await getResolvedAudioUrl(rawSoundUrl);
-    const primaryUrl = resolved || '/ringtones/narutoBGM.mp3';
-
-    const startPlayback = (srcUrl: string, allowFallback: boolean) => {
-      const audio = new Audio(srcUrl);
-      audio.loop = loopAudio;
-      audio.preload = 'auto';
-      audio.muted = false;
-      audio.volume = Math.max(0.05, Math.min(1, vol));
-      audio.onerror = () => {
-        if (allowFallback && srcUrl !== '/ringtones/narutoBGM.mp3') {
-          startPlayback('/ringtones/narutoBGM.mp3', false);
-        }
-      };
-      ref.current = audio;
-      audio.play().catch((err) => {
-        console.warn('Timer audio play failed, attempting fallback:', err);
-        if (allowFallback && srcUrl !== '/ringtones/narutoBGM.mp3') {
-          startPlayback('/ringtones/narutoBGM.mp3', false);
-          return;
-        }
-        // WebAudio chime fallback if element playback fails
-        try {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioCtx) {
-            const ctx = new AudioCtx();
-            if (ctx.state === 'suspended') ctx.resume();
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(880, ctx.currentTime);
-            gain.gain.setValueAtTime(Math.min(0.4, vol), ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start();
-            osc.stop(ctx.currentTime + 0.8);
-          }
-        } catch {}
-      });
-    };
-
-    startPlayback(primaryUrl, true);
-  };
+  useEffect(() => {
+    attachGlobalAudioUnlockListeners();
+  }, []);
 
   const stopAlarm = async () => {
+    if (alarmTimeoutRef.current) {
+      clearTimeout(alarmTimeoutRef.current);
+      alarmTimeoutRef.current = null;
+    }
     store.setIsAlarmPlaying(false);
-    haltAudio(audioRef.current);
-    stopDirectAudio(directAlarmAudioRef);
+    stopAlarmPlayback('timer');
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       try { (await navigator.serviceWorker.ready).getNotifications({ tag: 'alarm-alert' } as any).then(n => n.forEach(x => x.close())); } catch (e) {}
     }
   };
 
   const stopIntervalBeep = () => {
-    haltAudio(intervalAudioRef.current);
-    stopDirectAudio(directIntervalAudioRef);
+    if (intervalTimeoutRef.current) {
+      clearTimeout(intervalTimeoutRef.current);
+      intervalTimeoutRef.current = null;
+    }
+    stopIntervalChime('timer');
     setIsIntervalRinging(false);
     isIntervalRingingRef.current = false;
   };
@@ -237,8 +178,8 @@ export default function Timer() {
     const handleSleepWakeCleanup = () => {
       systemWakeTimeRef.current = Date.now();
       const st = useDashboardStore.getState();
-      if (!st.isAlarmPlaying || (st.timerEndAt && Date.now() - st.timerEndAt > 15000)) {
-        if (st.isAlarmPlaying) st.setIsAlarmPlaying(false);
+      if (st.isAlarmPlaying && st.timerEndAt && Date.now() - st.timerEndAt > 15000) {
+        st.setIsAlarmPlaying(false);
         stopAlarm();
         stopIntervalBeep();
       }
@@ -329,10 +270,15 @@ export default function Timer() {
                 if (isOwner) {
                   st.setTimerLastAlertedChunks(curChunk);
                   if (st.enableAlarmSound || st.enableAlarmVibration) {
+                    if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
                     setIsIntervalRinging(true); 
                     isIntervalRingingRef.current = true; 
                     if (st.enableAlarmVibration && typeof navigator !== 'undefined' && navigator.vibrate) try { navigator.vibrate([300, 200, 300, 200, 300]); } catch (e) {}
-                    setTimeout(() => { setIsIntervalRinging(false); isIntervalRingingRef.current = false; }, (st.taskIntervalRingSecs || 1.5) * 1000);
+                    intervalTimeoutRef.current = setTimeout(() => {
+                      intervalTimeoutRef.current = null;
+                      setIsIntervalRinging(false);
+                      isIntervalRingingRef.current = false;
+                    }, (st.taskIntervalRingSecs || 2) * 1000);
                   }
                 }
               }
@@ -350,11 +296,11 @@ export default function Timer() {
             processTimerChunks(0, true);
             fetchQuote().then(q => currentSt.showQuotePopup(q));
           }
+          const endedRecently = currentSt.timerEndAt ? (now - currentSt.timerEndAt) < 120000 : false;
           currentSt.setTimerEndAt(null);
           currentSt.setTimerPausedLeft(null);
           stopIntervalBeep();
 
-          const endedRecently = currentSt.timerEndAt ? (now - currentSt.timerEndAt) < 120000 : false;
           if (isOwner && (!wasSleeping || endedRecently)) playAlarm();
         } else {
           setLocalTimeLeft(remaining);
@@ -444,32 +390,47 @@ export default function Timer() {
 
   useEffect(() => {
     if (store.isAlarmPlaying && store.enableAlarmSound) {
-      playReliableAudio(directAlarmAudioRef, store.alarmSound, store.alarmVolume || 1, true);
+      void startAlarmLoop({
+        soundUrl: store.alarmSound,
+        volume: store.alarmVolume ?? 1,
+        isOverlayWindow: isOverlayMode,
+        source: 'timer',
+      });
     } else {
-      stopDirectAudio(directAlarmAudioRef);
-      haltAudio(audioRef.current);
+      stopAlarmPlayback('timer');
     }
-    return () => {
-      stopDirectAudio(directAlarmAudioRef);
-    };
-  }, [store.isAlarmPlaying, store.enableAlarmSound, store.alarmVolume, store.alarmSound, resolvedAlarmUrl]);
+  }, [store.isAlarmPlaying, store.enableAlarmSound, store.alarmVolume, store.alarmSound, isOverlayMode]);
 
   useEffect(() => {
     if (isIntervalRinging && store.enableAlarmSound) {
-      const vol = ((store.alarmVolume || 1) > 1 ? (store.alarmVolume || 1) / 100 : (store.alarmVolume || 1)) * 0.45;
-      playReliableAudio(directIntervalAudioRef, store.alarmSound, vol, false);
+      void playIntervalChime({
+        soundUrl: store.alarmSound,
+        volume: store.alarmVolume ?? 1,
+        durationMs: (store.taskIntervalRingSecs || 2) * 1000,
+        isOverlayWindow: isOverlayMode,
+        channel: 'timer',
+      });
     } else {
-      stopDirectAudio(directIntervalAudioRef);
-      haltAudio(intervalAudioRef.current);
+      stopIntervalChime('timer');
     }
+  }, [isIntervalRinging, store.enableAlarmSound, store.alarmVolume, store.alarmSound, store.taskIntervalRingSecs, isOverlayMode]);
+
+  useEffect(() => {
     return () => {
-      stopDirectAudio(directIntervalAudioRef);
+      if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
+      if (intervalTimeoutRef.current) clearTimeout(intervalTimeoutRef.current);
+      stopAlarmPlayback('timer');
+      stopIntervalChime('timer');
     };
-  }, [isIntervalRinging, store.enableAlarmSound, store.alarmVolume, store.alarmSound, resolvedAlarmUrl]);
+  }, []);
 
   const getAlarmTitle = () => store.enableAlarmSound && store.enableAlarmVibration ? 'PWA_ALARM_RING_VIBRATE' : store.enableAlarmSound ? 'PWA_ALARM_RING' : store.enableAlarmVibration ? 'PWA_ALARM_VIBRATE' : 'PWA_ALARM_TRIGGER';
 
   const playAlarm = async () => {
+    if (alarmTimeoutRef.current) {
+      clearTimeout(alarmTimeoutRef.current);
+      alarmTimeoutRef.current = null;
+    }
     store.setIsAlarmPlaying(true); 
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       try {
@@ -478,7 +439,10 @@ export default function Timer() {
         else new Notification(getAlarmTitle(), opts);
       } catch (e) {}
     }
-    setTimeout(() => useDashboardStore.getState().setIsAlarmPlaying(false), (store.alarmDurationSecs || 60) * 1000);
+    alarmTimeoutRef.current = setTimeout(() => {
+      alarmTimeoutRef.current = null;
+      useDashboardStore.getState().setIsAlarmPlaying(false);
+    }, (store.alarmDurationSecs || 60) * 1000);
   };
 
   const startTimer = (seconds: number, isTask = false) => {
@@ -498,7 +462,7 @@ export default function Timer() {
     if (deadmanTriggeredAtRef) deadmanTriggeredAtRef.current = null;
     if (typeof window !== 'undefined' && window.innerWidth < 768) setTimeout(() => useDashboardStore.setState({ isTimerOpen: false }), 3000);
     if (store.enableAlarmSound && typeof window !== 'undefined') {
-      try { const AudioCtx = window.AudioContext || (window as any).webkitAudioContext; if (AudioCtx) { const ctx = new AudioCtx(); if (ctx.state === 'suspended') ctx.resume(); ctx.createBufferSource().start(0); } } catch (e) {}
+      unlockAlarmAudio(store.alarmSound);
     }
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') scheduleNotification(Date.now() + seconds * 1000);
 
@@ -521,6 +485,7 @@ export default function Timer() {
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) navigator.serviceWorker.ready.then(async r => { try { (await r.getNotifications({ tag: 'alarm-alert', includeTriggered: true } as any)).forEach(n => n.close()); } catch(e){} });
     } else if (store.timerPausedLeft !== null) {
       const newEndAt = Date.now() + store.timerPausedLeft * 1000;
+      if (store.enableAlarmSound) unlockAlarmAudio(store.alarmSound);
       store.setTimerEndAt(newEndAt); 
       store.setTimerPausedLeft(null); 
       store.setTimerDeviceId(getDeviceId()); 
@@ -725,7 +690,7 @@ export default function Timer() {
         title="Resume Session"
         message={<div className="flex flex-col gap-2"><p className="text-white/80">You were away for an extended period of time.</p><p className="text-white">Your session paused automatically at <strong className="text-blue-300">({pausedAtString || 'your last active time'})</strong>, <strong className="text-amber-400 font-bold">no extra hours added</strong> while away.</p><p className="text-white/80 mt-2">Do you want to continue your session from exactly where you left off?</p></div>}
         confirmText="Yes, Continue" cancelText="Cancel"
-        onConfirm={() => { setShowContinuePrompt(false); setShowResumeModal(false); if (store.timerPausedLeft !== null) { store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000); store.setTimerPausedLeft(null); store.setTimerDeviceId(getDeviceId()); updateInteraction(); forcePushTimerState(); } }}
+        onConfirm={() => { setShowContinuePrompt(false); setShowResumeModal(false); if (store.timerPausedLeft !== null) { if (store.enableAlarmSound) unlockAlarmAudio(store.alarmSound); store.setTimerEndAt(Date.now() + store.timerPausedLeft * 1000); store.setTimerPausedLeft(null); store.setTimerDeviceId(getDeviceId()); updateInteraction(); forcePushTimerState(); } }}
       />
 
       {/* 3-Hour Deadman Switch */}
