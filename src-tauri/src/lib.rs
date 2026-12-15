@@ -242,8 +242,9 @@ mod win_wallpaper {
     use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
+        DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_DONOTROUND,
     };
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -454,6 +455,18 @@ mod win_wallpaper {
 
     unsafe extern "system" fn has_visible_app_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+        {
             return BOOL(1);
         }
         let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
@@ -1335,13 +1348,42 @@ mod win_wallpaper {
         });
     }
 
+    fn compute_plain_desktop(fg: HWND, main_hwnd: HWND, last_plain: Option<bool>) -> bool {
+        if is_overlay_or_child(fg) {
+            false
+        } else if !main_hwnd.is_invalid()
+            && (fg == main_hwnd || unsafe { IsChild(main_hwnd, fg).as_bool() })
+        {
+            true
+        } else if is_desktop_shell_window(fg) {
+            true
+        } else if is_taskbar_window(fg) || fg.is_invalid() {
+            if !has_any_visible_app_window() {
+                true
+            } else {
+                last_plain.unwrap_or(false)
+            }
+        } else {
+            false
+        }
+    }
+
+    pub fn init_initial_plain_desktop(app: &AppHandle) {
+        let fg = unsafe { GetForegroundWindow() };
+        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+        let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
+        let plain = compute_plain_desktop(fg, main_hwnd, Some(true));
+        PLAIN_DESKTOP_ACTIVE.store(plain, Ordering::SeqCst);
+        notify_main_plain_desktop(app, plain);
+    }
+
     pub fn install_foreground_watcher(app: &AppHandle) {
         if WATCHER_STARTED.swap(true, Ordering::SeqCst) {
             return;
         }
         let app_handle = app.clone();
         std::thread::spawn(move || {
-            let mut last_plain: Option<bool> = None;
+            let mut last_plain: Option<bool> = Some(PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed));
             let mut last_occluded: Option<bool> = None;
 
             loop {
@@ -1355,25 +1397,7 @@ mod win_wallpaper {
                     .attached
                     .load(Ordering::Relaxed);
 
-                let plain_desktop = if is_overlay_or_child(fg) {
-                    false
-                } else if !main_hwnd.is_invalid()
-                    && (fg == main_hwnd || unsafe { IsChild(main_hwnd, fg).as_bool() })
-                {
-                    true
-                } else if is_desktop_shell_window(fg) {
-                    true
-                } else if is_taskbar_window(fg) {
-                    if !has_any_visible_app_window() {
-                        true
-                    } else {
-                        last_plain.unwrap_or(false)
-                    }
-                } else if fg.is_invalid() {
-                    last_plain.unwrap_or(false)
-                } else {
-                    false
-                };
+                let plain_desktop = compute_plain_desktop(fg, main_hwnd, last_plain);
 
                 let occluded = if attached
                     && !plain_desktop
@@ -1670,23 +1694,61 @@ mod win_wallpaper {
         Ok(())
     }
 
-    pub fn apply_overlay_win32_styles(window: &WebviewWindow, pos: (i32, i32), size: (i32, i32)) {
+    unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let strip = (WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_BORDER.0
+            | WS_DLGFRAME.0
+            | WS_SYSMENU.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_OVERLAPPEDWINDOW.0) as isize;
+        let cleaned_style = (style & !strip) | (WS_POPUP.0 as isize);
+        let style_changed = cleaned_style != style;
+        if style_changed {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
+        }
+
+        // Remove Windows 11 DWM border/corner rounding so overlay has zero OS chrome
+        let nc_policy = DWMNCRP_DISABLED.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            &nc_policy as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&nc_policy) as u32,
+        );
+        let corner_pref = DWMWCP_DONOTROUND.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner_pref as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&corner_pref) as u32,
+        );
+        let border_none: u32 = 0xFFFFFFFE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&border_none) as u32,
+        );
+
+        style_changed
+    }
+
+    pub fn apply_overlay_win32_styles(
+        window: &WebviewWindow,
+        pos: (i32, i32),
+        size: (i32, i32),
+        visible: bool,
+    ) {
+        OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
             let click_through = OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed);
             unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                let strip = (WS_CAPTION.0
-                    | WS_THICKFRAME.0
-                    | WS_BORDER.0
-                    | WS_DLGFRAME.0
-                    | WS_SYSMENU.0
-                    | WS_MINIMIZEBOX.0
-                    | WS_MAXIMIZEBOX.0
-                    | WS_OVERLAPPEDWINDOW.0) as isize;
-                let cleaned_style = (style & !strip) | (WS_POPUP.0 | WS_VISIBLE.0) as isize;
-                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
+                let _ = enforce_borderless_overlay_hwnd(hwnd);
 
                 let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let strip_ex = (WS_EX_APPWINDOW.0
@@ -1703,30 +1765,7 @@ mod win_wallpaper {
                 }
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
 
-                // Remove Windows 11 DWM border/corner rounding so overlay has zero OS chrome
-                let nc_policy = DWMNCRP_DISABLED.0;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_NCRENDERING_POLICY,
-                    &nc_policy as *const _ as *const std::ffi::c_void,
-                    std::mem::size_of_val(&nc_policy) as u32,
-                );
-                let corner_pref = DWMWCP_DONOTROUND.0;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_WINDOW_CORNER_PREFERENCE,
-                    &corner_pref as *const _ as *const std::ffi::c_void,
-                    std::mem::size_of_val(&corner_pref) as u32,
-                );
-                let border_none: u32 = 0xFFFFFFFE;
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_BORDER_COLOR,
-                    &border_none as *const _ as *const std::ffi::c_void,
-                    std::mem::size_of_val(&border_none) as u32,
-                );
-
-                let flags = if OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+                let flags = if visible {
                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED
                 } else {
                     SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_FRAMECHANGED
@@ -1740,7 +1779,13 @@ mod win_wallpaper {
                     size.1.max(1),
                     flags,
                 );
+                if !visible {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
+        }
+        if !visible {
+            let _ = window.hide();
         }
     }
 
@@ -1749,8 +1794,16 @@ mod win_wallpaper {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             unsafe {
+                let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 if visible {
                     let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                    if frame_changed {
+                        flags |= SWP_FRAMECHANGED;
+                    }
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
                     let _ = SetWindowPos(
                         hwnd,
                         Some(HWND_TOPMOST),
@@ -1758,14 +1811,14 @@ mod win_wallpaper {
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
                     );
-                } else {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
                 }
             }
         }
-        if visible {
+        if !visible {
+            let _ = window.hide();
+        } else {
             sync_overlay_hit_test_at_cursor();
         }
     }
@@ -1774,6 +1827,7 @@ mod win_wallpaper {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             unsafe {
+                let _ = enforce_borderless_overlay_hwnd(hwnd);
                 let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let next_ex = if focusable {
                     ex & !(WS_EX_NOACTIVATE.0 as isize) & !(WS_EX_TRANSPARENT.0 as isize)
@@ -1799,12 +1853,17 @@ mod win_wallpaper {
     pub fn resize_overlay_bounds(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            let flags = if OVERLAY_VISIBLE.load(Ordering::Relaxed) {
-                SWP_NOACTIVATE | SWP_SHOWWINDOW
-            } else {
-                SWP_NOACTIVATE | SWP_HIDEWINDOW
-            };
+            let visible = OVERLAY_VISIBLE.load(Ordering::Relaxed);
             unsafe {
+                let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
+                let mut flags = if visible {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW
+                } else {
+                    SWP_NOACTIVATE | SWP_HIDEWINDOW
+                };
+                if frame_changed {
+                    flags |= SWP_FRAMECHANGED;
+                }
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
@@ -1814,26 +1873,9 @@ mod win_wallpaper {
                     height.max(1),
                     flags,
                 );
-            }
-        }
-    }
-
-    pub fn reassert_overlay_topmost(window: &WebviewWindow) {
-        if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
-            return;
-        }
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+                if !visible {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
         }
     }
@@ -1844,6 +1886,8 @@ mod win_wallpaper {
     use super::*;
 
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    pub fn init_initial_plain_desktop(_app: &AppHandle) {}
 
     pub fn install_desktop_input_hook(_app: &AppHandle) {}
 
@@ -1863,6 +1907,7 @@ mod win_wallpaper {
         _window: &WebviewWindow,
         _pos: (i32, i32),
         _size: (i32, i32),
+        _visible: bool,
     ) {
     }
 
@@ -1874,8 +1919,6 @@ mod win_wallpaper {
         _height: i32,
     ) {
     }
-
-    pub fn reassert_overlay_topmost(_window: &WebviewWindow) {}
 
     pub fn attach_window_to_workerw(
         _app: &AppHandle,
@@ -1951,7 +1994,7 @@ fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), S
     let (wx, wy, ww, wh) = get_primary_work_area(app);
 
     let win = WebviewWindowBuilder::new(app, OVERLAY_WINDOW_LABEL, WebviewUrl::External(url))
-        .title("GrindBoard Overlay")
+        .title("")
         .decorations(false)
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
@@ -1960,7 +2003,7 @@ fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), S
         .shadow(false)
         .resizable(false)
         .focused(false)
-        .visible(show_now)
+        .visible(false)
         .inner_size(480.0, 120.0)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
@@ -1968,11 +2011,16 @@ fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), S
         .build()
         .map_err(|e| format!("Failed creating overlay window: {e}"))?;
 
+    let _ = win.set_decorations(false);
+    let _ = win.set_shadow(false);
+    let _ = win.set_resizable(false);
+    let _ = win.set_skip_taskbar(true);
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_overlay_win32_styles(
         &win,
         (wx + (ww - 480) / 2, wy + 10),
         (480.min(ww), 120.min(wh)),
+        show_now,
     );
     win_wallpaper::set_overlay_visible(&win, show_now);
 
@@ -2213,6 +2261,9 @@ pub fn run() {
             app.state::<WallpaperModeState>()
                 .attached
                 .store(wallpaper_attached, Ordering::SeqCst);
+
+            // Determine initial desktop vs app focus state BEFORE spawning overlay window
+            win_wallpaper::init_initial_plain_desktop(app_handle);
 
             // Load persisted overlay preferences
             let saved_overlay_cfg = load_saved_overlay_config(app_handle);

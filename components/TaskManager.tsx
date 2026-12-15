@@ -8,7 +8,7 @@ import ConfirmationModal from './ConfirmationModal';
 import GroupTaskManager from './GroupTaskManager';
 import TaskItem from './TaskItem';
 
-export default function TaskManager() {
+export default function TaskManager({ isOverlayModal = false }: { isOverlayModal?: boolean } = {}) {
     const {
         newTaskTitle, setNewTaskTitle, newTaskDuration, setNewTaskDuration,
         activeTab, setActiveTab, activeGroupTab, setActiveGroupTab,
@@ -21,7 +21,7 @@ export default function TaskManager() {
     } = useTaskManagerLogic();
 
     return (
-        <div className="relative w-full h-full z-10 mr-24 pointer-events-auto">
+        <div className={`relative w-full h-full z-10 pointer-events-auto ${isOverlayModal ? 'mr-0' : 'mr-24'}`}>
             <span className="absolute -top-2.5 left-4 px-2 bg-[#0f0f13] rounded-md text-[10px] sm:text-xs font-black tracking-widest text-blue-400 uppercase z-20 shadow-sm border border-white/10 backdrop-blur-md">
                 Plan your Day
             </span>

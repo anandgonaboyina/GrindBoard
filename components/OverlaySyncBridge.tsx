@@ -3,6 +3,8 @@
 import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useNoteStore } from '@/store/noteStore';
+import { useTaskStore } from '@/store/taskStore';
+import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
 import { attachGlobalAudioUnlockListeners, claimMainSoundLeader, stopAlarmPlayback } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
@@ -256,6 +258,10 @@ export default function OverlaySyncBridge({
         case 'STORE_REHYDRATE':
           if (msg.target === 'notes') {
             void useNoteStore.persist.rehydrate();
+          } else if (msg.target === 'tasks') {
+            void useTaskStore.persist.rehydrate();
+          } else if (msg.target === 'timetable') {
+            void useTimetableStore.persist.rehydrate();
           } else {
             void useDashboardStore.persist.rehydrate();
           }
@@ -278,6 +284,10 @@ export default function OverlaySyncBridge({
         void useDashboardStore.persist.rehydrate();
       } else if (ev.key === 'notes-storage') {
         void useNoteStore.persist.rehydrate();
+      } else if (ev.key === 'tasks-storage') {
+        void useTaskStore.persist.rehydrate();
+      } else if (ev.key === 'timetable-storage') {
+        void useTimetableStore.persist.rehydrate();
       }
     };
     window.addEventListener('storage', onStorage);

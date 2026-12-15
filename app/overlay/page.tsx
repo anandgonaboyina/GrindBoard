@@ -4,6 +4,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { getLocalDateString } from '@/utils/date';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useNoteStore } from '@/store/noteStore';
+import { useTaskStore } from '@/store/taskStore';
+import { useTimetableStore } from '@/store/timetableStore';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -31,6 +34,11 @@ const DynamicTopFloatingPill = dynamic(
 const DynamicGrindBot = dynamic(() => import('@/components/GrindBot'), {
   ssr: false,
 });
+
+const DynamicOverlayFullModals = dynamic(
+  () => import('@/components/overlay/OverlayFullModals'),
+  { ssr: false },
+);
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -96,8 +104,14 @@ export default function OverlayPage() {
   const [isPillDragging, setIsPillDragging] = useState(false);
   const [isCompanionDragging, setIsCompanionDragging] = useState(false);
   const [isPillExpanded, setIsPillExpanded] = useState(false);
-  const [isCompanionPopoverOpen, setIsCompanionPopoverOpen] = useState(false);
   const [isCompanionFullscreen, setIsCompanionFullscreen] = useState(false);
+  const [isTasksModalOpen, setIsTasksModalOpen] = useState(false);
+  const [isTimetableModalOpen, setIsTimetableModalOpen] = useState(false);
+  const [isLeaderboardModalOpen, setIsLeaderboardModalOpen] = useState(false);
+
+  const isNotesOpen = useDashboardStore((s) => s.isNotesOpen);
+  const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
+  const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
 
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevExpandedAnyRef = useRef(false);
@@ -149,6 +163,12 @@ export default function OverlayPage() {
         } catch {}
       } else if (e.key === 'dashboard-storage') {
         void useDashboardStore.persist.rehydrate();
+      } else if (e.key === 'notes-storage') {
+        void useNoteStore.persist.rehydrate();
+      } else if (e.key === 'tasks-storage') {
+        void useTaskStore.persist.rehydrate();
+      } else if (e.key === 'timetable-storage') {
+        void useTimetableStore.persist.rehydrate();
       }
     };
     window.addEventListener('storage', onStorage);
@@ -164,8 +184,16 @@ export default function OverlayPage() {
           setSnapshot(msg.snapshot);
         } else if (msg?.type === 'OVERLAY_CONFIG_UPDATED') {
           setConfig(normalizeOverlayWidgetsConfig(msg.config));
-        } else if (msg?.type === 'STORE_REHYDRATE' && msg.target === 'dashboard') {
-          void useDashboardStore.persist.rehydrate();
+        } else if (msg?.type === 'STORE_REHYDRATE') {
+          if (msg.target === 'notes') {
+            void useNoteStore.persist.rehydrate();
+          } else if (msg.target === 'tasks') {
+            void useTaskStore.persist.rehydrate();
+          } else if (msg.target === 'timetable') {
+            void useTimetableStore.persist.rehydrate();
+          } else {
+            void useDashboardStore.persist.rehydrate();
+          }
         }
       };
     }
@@ -177,7 +205,22 @@ export default function OverlayPage() {
   }, []);
 
   const isAnyDragging = isPillDragging || isCompanionDragging;
-  const effectiveFullArea = isAnyDragging || isCompanionFullscreen;
+  const isAnyFullModalOpen =
+    isCompanionFullscreen ||
+    isNotesOpen ||
+    isStatsOpen ||
+    isSettingsOpen ||
+    isTasksModalOpen ||
+    isTimetableModalOpen ||
+    isLeaderboardModalOpen;
+  const isScrollableDialogOpen =
+    isNotesOpen ||
+    isStatsOpen ||
+    isSettingsOpen ||
+    isTasksModalOpen ||
+    isTimetableModalOpen ||
+    isLeaderboardModalOpen;
+  const effectiveFullArea = isAnyDragging || isAnyFullModalOpen;
 
   const syncLayoutToTauri = useCallback(() => {
     if (!isTauriDesktop()) return;
@@ -186,7 +229,7 @@ export default function OverlayPage() {
     const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
     const pad = 10;
 
-    if (isCompanionFullscreen) {
+    if (isAnyFullModalOpen) {
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       void tauriInvoke('update_overlay_layout', {
         x: workAreaPhys.x,
@@ -278,15 +321,17 @@ export default function OverlayPage() {
       height: nextWinPhysH,
       rects: interactiveRects,
     });
-  }, [isAnyDragging, isCompanionFullscreen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [isAnyDragging, isAnyFullModalOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
-  // Ensure non-stealing focus mode is restored whenever fullscreen modals close
+  // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
     if (!isTauriDesktop()) return;
-    if (!isCompanionFullscreen && !isCompanionPopoverOpen && !isPillExpanded) {
+    if (isScrollableDialogOpen) {
+      void tauriInvoke('set_overlay_focusable', { focusable: true });
+    } else if (!isAnyFullModalOpen && !isPillExpanded) {
       void tauriInvoke('set_overlay_focusable', { focusable: false });
     }
-  }, [isCompanionFullscreen, isCompanionPopoverOpen, isPillExpanded]);
+  }, [isScrollableDialogOpen, isAnyFullModalOpen, isPillExpanded]);
 
   // Schedule layout measurement & resize immediately on expand, and slightly after collapse animation
   useEffect(() => {
@@ -294,7 +339,7 @@ export default function OverlayPage() {
       clearTimeout(shrinkTimerRef.current);
       shrinkTimerRef.current = null;
     }
-    const expandedAny = isPillExpanded || isCompanionPopoverOpen || isCompanionFullscreen;
+    const expandedAny = isPillExpanded || isAnyFullModalOpen;
     const wasExpanded = prevExpandedAnyRef.current;
     prevExpandedAnyRef.current = expandedAny;
 
@@ -316,8 +361,7 @@ export default function OverlayPage() {
     companionLayout,
     pillDragPreview,
     isPillExpanded,
-    isCompanionPopoverOpen,
-    isCompanionFullscreen,
+    isAnyFullModalOpen,
     isAnyDragging,
     snapshot.isAlarmPlaying,
     snapshot.timerEndAt,
@@ -419,7 +463,7 @@ export default function OverlayPage() {
             left: compX - activeOrigin.x,
             top: compY - activeOrigin.y,
           }}
-          className={`fixed ${isCompanionFullscreen ? 'z-40' : 'z-30'} pointer-events-none`}
+          className={`fixed ${isAnyFullModalOpen ? 'z-40' : 'z-30'} pointer-events-none`}
         >
           <DynamicGrindBot
             isOverlayMode={true}
@@ -431,11 +475,54 @@ export default function OverlayPage() {
             overlayAnchorPos={{ x: compX, y: compY }}
             overlayOriginCss={activeOrigin}
             overlayWorkAreaCss={{ width: workCssW, height: workCssH }}
-            onPopoverChange={setIsCompanionPopoverOpen}
             onFullscreenOverlayChange={setIsCompanionFullscreen}
             onDragActiveChange={setIsCompanionDragging}
+            onOpenNotes={() => {
+              void useNoteStore.persist.rehydrate();
+              useDashboardStore.setState({ isNotesOpen: true });
+            }}
+            onOpenTasks={() => {
+              void useTaskStore.persist.rehydrate();
+              setIsTasksModalOpen(true);
+            }}
+            onOpenTimetable={() => {
+              void useTimetableStore.persist.rehydrate();
+              setIsTimetableModalOpen(true);
+            }}
+            onOpenStats={() => {
+              void useDashboardStore.persist.rehydrate();
+              useDashboardStore.setState({ isStatsOpen: true, viewingFriend: null });
+            }}
+            onOpenLeaderboard={() => {
+              setIsLeaderboardModalOpen(true);
+            }}
+            onOpenSettings={() => {
+              void useDashboardStore.persist.rehydrate();
+              useDashboardStore.setState({
+                isSettingsOpen: true,
+                settingsActiveTab: 'preferences',
+                connectInitialTab: undefined,
+              });
+            }}
           />
         </div>
+      )}
+
+      {(isScrollableDialogOpen || isNotesOpen || isStatsOpen || isSettingsOpen) && (
+        <DynamicOverlayFullModals
+          isTasksOpen={isTasksModalOpen}
+          onCloseTasks={() => {
+            setIsTasksModalOpen(false);
+            broadcastOverlayMessage({ type: 'STORE_REHYDRATE', target: 'tasks' });
+          }}
+          isTimetableOpen={isTimetableModalOpen}
+          onCloseTimetable={() => {
+            setIsTimetableModalOpen(false);
+            broadcastOverlayMessage({ type: 'STORE_REHYDRATE', target: 'timetable' });
+          }}
+          isLeaderboardOpen={isLeaderboardModalOpen}
+          onCloseLeaderboard={() => setIsLeaderboardModalOpen(false)}
+        />
       )}
     </main>
   );

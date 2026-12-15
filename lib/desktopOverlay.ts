@@ -79,13 +79,13 @@ export type OverlayCommand =
   | { type: 'OPEN_PLANS' }
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
-  | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' };
+  | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' };
 
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';
 export const OVERLAY_SNAPSHOT_STORAGE_KEY = 'grindboard_overlay_snapshot';
 export const OVERLAY_PLAIN_DESKTOP_KEY = 'grindboard_overlay_plain_desktop';
 export const TOP_PILL_LAYOUT_STORAGE_KEY = 'grindboard_top_pill_layout_v1';
-export const COMPANION_OVERLAY_LAYOUT_STORAGE_KEY = 'grindboard_companion_overlay_layout_v1';
+export const COMPANION_OVERLAY_LAYOUT_STORAGE_KEY = 'grindboard_companion_overlay_layout_v2';
 export const OVERLAY_BROADCAST_CHANNEL = 'grindboard-overlay-sync';
 
 export const DEFAULT_OVERLAY_WIDGETS: OverlayWidgetsConfig = {
@@ -102,7 +102,7 @@ export const DEFAULT_TOP_PILL_LAYOUT: TopPillLayout = {
 export const DEFAULT_COMPANION_OVERLAY_LAYOUT: CompanionOverlayLayout = {
   x: null,
   y: null,
-  locked: true,
+  locked: false,
 };
 
 export function normalizeOverlayWidgetsConfig(raw: unknown): OverlayWidgetsConfig {
@@ -298,7 +298,7 @@ export function readCompanionOverlayLayout(): CompanionOverlayLayout {
     return {
       x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
       y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
-      locked: typeof parsed.locked === 'boolean' ? parsed.locked : true,
+      locked: typeof parsed.locked === 'boolean' ? parsed.locked : false,
     };
   } catch {
     return { ...DEFAULT_COMPANION_OVERLAY_LAYOUT };
