@@ -12,8 +12,10 @@ import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/da
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import {
   OVERLAY_BROADCAST_CHANNEL,
+  OVERLAY_DASHBOARD_READY_KEY,
   OverlayCommand,
   OverlayDashboardSnapshot,
+  broadcastOverlayMessage,
   isTauriDesktop,
   readOverlayWidgetsConfig,
   saveOverlayWidgetsConfig,
@@ -55,11 +57,40 @@ function buildSnapshot(): OverlayDashboardSnapshot {
 
 export default function OverlaySyncBridge({
   onNextWallpaper,
+  isDashboardReady = true,
 }: {
   onNextWallpaper?: () => void;
+  isDashboardReady?: boolean;
 }) {
   const onNextWallpaperRef = useRef(onNextWallpaper);
   onNextWallpaperRef.current = onNextWallpaper;
+
+  // Gate overlay creation/visibility behind authenticated dashboard + LoadingScreen completion
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
+    const ready = Boolean(isDashboardReady && token && token !== 'null');
+    if (ready) {
+      localStorage.setItem(OVERLAY_DASHBOARD_READY_KEY, '1');
+    } else {
+      localStorage.removeItem(OVERLAY_DASHBOARD_READY_KEY);
+    }
+    broadcastOverlayMessage({ type: 'DASHBOARD_READY_CHANGED', ready });
+    if (isTauriDesktop()) {
+      void tauriInvoke('set_overlay_dashboard_ready', { ready });
+    }
+  }, [isDashboardReady]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window === 'undefined') return;
+      localStorage.removeItem(OVERLAY_DASHBOARD_READY_KEY);
+      broadcastOverlayMessage({ type: 'DASHBOARD_READY_CHANGED', ready: false });
+      if (isTauriDesktop()) {
+        void tauriInvoke('set_overlay_dashboard_ready', { ready: false });
+      }
+    };
+  }, []);
   const timerEndAt = useDashboardStore((s) => s.timerEndAt);
   const timerPausedLeft = useDashboardStore((s) => s.timerPausedLeft);
   const timerInitialMins = useDashboardStore((s) => s.timerInitialMins);

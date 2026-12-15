@@ -54,6 +54,7 @@ export type OverlayCommand =
   | { type: 'OVERLAY_CONFIG_UPDATED'; config: OverlayWidgetsConfig }
   | { type: 'DASHBOARD_SNAPSHOT'; snapshot: OverlayDashboardSnapshot }
   | { type: 'PLAIN_DESKTOP_CHANGED'; plainDesktop: boolean }
+  | { type: 'DASHBOARD_READY_CHANGED'; ready: boolean }
   | { type: 'TOP_PILL_LAYOUT_UPDATED'; layout: TopPillLayout }
   | { type: 'COMPANION_LAYOUT_UPDATED'; layout: CompanionOverlayLayout }
   | { type: 'REQUEST_SNAPSHOT' }
@@ -89,6 +90,7 @@ export type OverlayCommand =
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';
 export const OVERLAY_SNAPSHOT_STORAGE_KEY = 'grindboard_overlay_snapshot';
 export const OVERLAY_PLAIN_DESKTOP_KEY = 'grindboard_overlay_plain_desktop';
+export const OVERLAY_DASHBOARD_READY_KEY = 'grindboard_dashboard_ready';
 export const TOP_PILL_LAYOUT_STORAGE_KEY = 'grindboard_top_pill_layout_v1';
 export const COMPANION_OVERLAY_LAYOUT_STORAGE_KEY = 'grindboard_companion_overlay_layout_v2';
 export const IDLE_LAST_FOCUS_AT_KEY = 'grindboard_last_focus_active_at';

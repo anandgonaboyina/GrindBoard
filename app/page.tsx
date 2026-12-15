@@ -22,6 +22,12 @@ import FeatureShowcase from '@/components/landing/FeatureShowcase';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import AuthForm from '@/components/auth/AuthForm';
 import { useIsMobile, preloadWallpaperSource } from '@/hooks';
+import {
+  OVERLAY_DASHBOARD_READY_KEY,
+  broadcastOverlayMessage,
+  isTauriDesktop,
+  tauriInvoke,
+} from '@/lib/desktopOverlay';
 
 export default function CloudLogin() {
   const router = useRouter();
@@ -88,13 +94,22 @@ export default function CloudLogin() {
     if (token && token !== 'null') {
       if (role === 'admin') {
         router.push('/admin');
+        return;
       } else if (syncToken && syncToken !== 'null') {
         router.push('/dashboard');
+        return;
       } else {
         localStorage.removeItem('dashboard_token');
         localStorage.removeItem('dashboard_role');
         localStorage.removeItem('dashboard_username');
       }
+    }
+
+    // Ensure overlay stays hidden/closed while unauthenticated on the login page
+    localStorage.removeItem(OVERLAY_DASHBOARD_READY_KEY);
+    broadcastOverlayMessage({ type: 'DASHBOARD_READY_CHANGED', ready: false });
+    if (isTauriDesktop()) {
+      void tauriInvoke('set_overlay_dashboard_ready', { ready: false });
     }
   }, [router]);
 

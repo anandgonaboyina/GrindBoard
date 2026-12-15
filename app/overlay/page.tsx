@@ -8,6 +8,7 @@ import { rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
+  OVERLAY_DASHBOARD_READY_KEY,
   OVERLAY_SNAPSHOT_STORAGE_KEY,
   OVERLAY_WIDGETS_STORAGE_KEY,
   OverlayCommand,
@@ -84,7 +85,15 @@ function readInitialSnapshotFromDashboardStorage(): OverlayDashboardSnapshot {
   };
 }
 
+function readIsDashboardAuthorizedReady(): boolean {
+  if (typeof window === 'undefined') return false;
+  const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
+  if (!token || token === 'null') return false;
+  return localStorage.getItem(OVERLAY_DASHBOARD_READY_KEY) === '1';
+}
+
 export default function OverlayPage() {
+  const [isDashboardReady, setIsDashboardReady] = useState(false);
   const [config, setConfig] = useState<OverlayWidgetsConfig>(DEFAULT_OVERLAY_WIDGETS);
   const [snapshot, setSnapshot] = useState<OverlayDashboardSnapshot>(
     readInitialSnapshotFromDashboardStorage,
@@ -151,11 +160,14 @@ export default function OverlayPage() {
       setWorkAreaPhys(wa);
     };
 
+    setIsDashboardReady(readIsDashboardAuthorizedReady());
     void loadBounds();
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
 
     const onStorage = (e: StorageEvent) => {
-      if (e.key === OVERLAY_WIDGETS_STORAGE_KEY && e.newValue) {
+      if (e.key === OVERLAY_DASHBOARD_READY_KEY || e.key === 'dashboard_sync_token' || e.key === 'token') {
+        setIsDashboardReady(readIsDashboardAuthorizedReady());
+      } else if (e.key === OVERLAY_WIDGETS_STORAGE_KEY && e.newValue) {
         try {
           setConfig(normalizeOverlayWidgetsConfig(JSON.parse(e.newValue)));
         } catch {}
@@ -182,7 +194,9 @@ export default function OverlayPage() {
     if (channel) {
       channel.onmessage = (ev) => {
         const msg = ev.data as OverlayCommand;
-        if (msg?.type === 'DASHBOARD_SNAPSHOT') {
+        if (msg?.type === 'DASHBOARD_READY_CHANGED') {
+          setIsDashboardReady(Boolean(msg.ready) && readIsDashboardAuthorizedReady());
+        } else if (msg?.type === 'DASHBOARD_SNAPSHOT') {
           setSnapshot(msg.snapshot);
         } else if (msg?.type === 'OVERLAY_CONFIG_UPDATED') {
           setConfig(normalizeOverlayWidgetsConfig(msg.config));
@@ -244,12 +258,25 @@ export default function OverlayPage() {
       width: number,
       height: number,
       rects: OverlayInteractiveRect[],
+      visualRects: OverlayInteractiveRect[] = rects,
     ) => {
-      const sig = `${x},${y},${width},${height}|${rects.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(';')}`;
+      const sig = `${x},${y},${width},${height}|${rects.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(';')}|V:${visualRects.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(';')}`;
       if (sig === lastSentLayoutSigRef.current) return;
       lastSentLayoutSigRef.current = sig;
-      void tauriInvoke('update_overlay_layout', { x, y, width, height, rects });
+      void tauriInvoke('update_overlay_layout', {
+        x,
+        y,
+        width,
+        height,
+        rects,
+        visual_rects: visualRects,
+      });
     };
+
+    if (!isDashboardReady) {
+      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, 1, 1, [], []);
+      return;
+    }
 
     const useFullSpan =
       isAnyFullModalOpen ||
@@ -260,82 +287,101 @@ export default function OverlayPage() {
     const originOffsetX = useFullSpan ? 0 : windowOriginCss.x;
     const originOffsetY = useFullSpan ? 0 : windowOriginCss.y;
 
+    const toPhysRects = (els: HTMLElement[], expandPad: number) => {
+      const out: OverlayInteractiveRect[] = [];
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const el of els) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const absCssX = originOffsetX + rect.left;
+        const absCssY = originOffsetY + rect.top;
+        const left = Math.max(0, Math.floor(absCssX - expandPad));
+        const top = Math.max(0, Math.floor(absCssY - expandPad));
+        const right = Math.min(workCssW, Math.ceil(absCssX + rect.width + expandPad));
+        const bottom = Math.min(workCssH, Math.ceil(absCssY + rect.height + expandPad));
+        if (right > left && bottom > top) {
+          minX = Math.min(minX, left);
+          minY = Math.min(minY, top);
+          maxX = Math.max(maxX, right);
+          maxY = Math.max(maxY, bottom);
+          out.push({
+            x: workAreaPhys.x + Math.round(left * dpr),
+            y: workAreaPhys.y + Math.round(top * dpr),
+            width: Math.round((right - left) * dpr),
+            height: Math.round((bottom - top) * dpr),
+          });
+        }
+      }
+      return { out, minX, minY, maxX, maxY };
+    };
+
     const interactiveEls = Array.from(
       document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
     );
+    const visualOnlyEls = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-overlay-visual="true"]'),
+    );
 
-    const interactiveRects: OverlayInteractiveRect[] = [];
-    let minCssX = Infinity;
-    let minCssY = Infinity;
-    let maxCssX = -Infinity;
-    let maxCssY = -Infinity;
-
-    for (const el of interactiveEls) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
-
-      const absCssX = originOffsetX + rect.left;
-      const absCssY = originOffsetY + rect.top;
-      const left = Math.max(0, Math.floor(absCssX - pad));
-      const top = Math.max(0, Math.floor(absCssY - pad));
-      const right = Math.min(workCssW, Math.ceil(absCssX + rect.width + pad));
-      const bottom = Math.min(workCssH, Math.ceil(absCssY + rect.height + pad));
-
-      if (right > left && bottom > top) {
-        minCssX = Math.min(minCssX, left);
-        minCssY = Math.min(minCssY, top);
-        maxCssX = Math.max(maxCssX, right);
-        maxCssY = Math.max(maxCssY, bottom);
-
-        interactiveRects.push({
-          x: workAreaPhys.x + Math.round(left * dpr),
-          y: workAreaPhys.y + Math.round(top * dpr),
-          width: Math.round((right - left) * dpr),
-          height: Math.round((bottom - top) * dpr),
-        });
-      }
-    }
+    const { out: interactiveRects, minX, minY, maxX, maxY } = toPhysRects(interactiveEls, pad);
+    const { out: visualExtraRects } = toPhysRects(visualOnlyEls, 12);
+    const visualRects = [...interactiveRects, ...visualExtraRects];
 
     // While actively dragging/resizing floating Notes, allow pointer capture across full work area
     if (isNotesInteractingRef.current) {
+      const fullRect = {
+        x: workAreaPhys.x,
+        y: workAreaPhys.y,
+        width: workAreaPhys.w,
+        height: workAreaPhys.h,
+      };
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
-      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, workAreaPhys.w, workAreaPhys.h, [
-        {
-          x: workAreaPhys.x,
-          y: workAreaPhys.y,
-          width: workAreaPhys.w,
-          height: workAreaPhys.h,
-        },
-      ]);
+      emitLayoutIfChanged(
+        workAreaPhys.x,
+        workAreaPhys.y,
+        workAreaPhys.w,
+        workAreaPhys.h,
+        [fullRect],
+        [fullRect],
+      );
       return;
     }
 
-    // During drag, radial menu, or idle floating Notes, span transparent HWND across work area with ONLY widget rects clickable
+    // During drag, radial menu, modals, or idle floating Notes, span transparent HWND across work area while clipping hit-test/region strictly to active cards
     if (useFullSpan) {
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
-      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, workAreaPhys.w, workAreaPhys.h, interactiveRects);
+      emitLayoutIfChanged(
+        workAreaPhys.x,
+        workAreaPhys.y,
+        workAreaPhys.w,
+        workAreaPhys.h,
+        interactiveRects,
+        visualRects,
+      );
       return;
     }
 
-    if (!Number.isFinite(minCssX)) {
+    if (!Number.isFinite(minX)) {
       return;
     }
 
     // When only Top Pill is enabled (no Companion), size overlay tightly around the pill so it never spans full screen
     const useTightOrigin = config.topPill && !config.companion;
-    const nextOriginX = useTightOrigin ? minCssX : 0;
-    const nextOriginY = useTightOrigin ? minCssY : 0;
+    const nextOriginX = useTightOrigin ? minX : 0;
+    const nextOriginY = useTightOrigin ? minY : 0;
     if (windowOriginCss.x !== nextOriginX || windowOriginCss.y !== nextOriginY) {
       setWindowOriginCss({ x: nextOriginX, y: nextOriginY });
     }
 
     const nextWinPhysX = workAreaPhys.x + Math.round(nextOriginX * dpr);
     const nextWinPhysY = workAreaPhys.y + Math.round(nextOriginY * dpr);
-    const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round((maxCssX - nextOriginX) * dpr)));
-    const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxCssY - nextOriginY) * dpr)));
+    const nextWinPhysW = Math.max(1, Math.min(workAreaPhys.w, Math.round((maxX - nextOriginX) * dpr)));
+    const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxY - nextOriginY) * dpr)));
 
-    emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects);
-  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isFloatingNotesOnly, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+    emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects, visualRects);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
@@ -392,7 +438,9 @@ export default function OverlayPage() {
     };
     const resizeObs = new ResizeObserver(scheduleSync);
     const observeAll = () => {
-      const els = document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]');
+      const els = document.querySelectorAll<HTMLElement>(
+        '[data-overlay-interactive="true"], [data-overlay-visual="true"]',
+      );
       resizeObs.disconnect();
       els.forEach((el) => resizeObs.observe(el));
     };
@@ -453,6 +501,8 @@ export default function OverlayPage() {
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
 
   const { x: compX, y: compY } = resolveCompanionScreenPos(companionLayout, workCssW, workCssH);
+
+  if (!isDashboardReady) return null;
 
   return (
     <main

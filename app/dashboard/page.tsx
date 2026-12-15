@@ -272,7 +272,7 @@ export default function Dashboard() {
       
       {_hasHydrated && (
       <main className="relative overflow-hidden overscroll-none w-full h-dvh max-h-dvh flex-1" style={{ zoom: activeDashboardScale }}>
-        <IdleOverlayController />
+        {!isOverlayVisible && <IdleOverlayController />}
         <ConnectionStatusToast />
         <VideoBackground />
 
@@ -432,7 +432,10 @@ export default function Dashboard() {
         <SettingsModal />
         <StartupUpdateChecker />
         <GrindBot />
-        <OverlaySyncBridge onNextWallpaper={cycleWallpaper} />
+        <OverlaySyncBridge
+          onNextWallpaper={cycleWallpaper}
+          isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)}
+        />
         <PersistentTimerAudioManager />
         <FriendRequestPopup />
         <GroupRequestPopup />

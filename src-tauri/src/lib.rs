@@ -631,7 +631,9 @@ mod win_wallpaper {
         DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
-    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
+    };
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, SetFocus,
@@ -673,6 +675,8 @@ mod win_wallpaper {
     static LAST_OUTSIDE_CLICK_MS: AtomicI64 = AtomicI64::new(0);
     static LAST_OVERLAY_BOUNDS: OnceLock<Mutex<Option<(i32, i32, i32, i32, bool)>>> =
         OnceLock::new();
+    static LAST_OVERLAY_REGION_SIG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -759,6 +763,10 @@ mod win_wallpaper {
         LAST_OVERLAY_BOUNDS.get_or_init(|| Mutex::new(None))
     }
 
+    fn last_overlay_region_sig_store() -> &'static Mutex<Option<String>> {
+        LAST_OVERLAY_REGION_SIG.get_or_init(|| Mutex::new(None))
+    }
+
     fn point_in_overlay_rects(pt: POINT) -> bool {
         let Ok(guard) = overlay_rects_store().lock() else {
             return false;
@@ -815,6 +823,15 @@ mod win_wallpaper {
                     ex & !(WS_EX_TRANSPARENT.0 as isize)
                 };
                 let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+                let _ = SetWindowPos(
+                    ov_hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
         }
         Some(inside)
@@ -870,6 +887,15 @@ mod win_wallpaper {
                     ex & !(WS_EX_TRANSPARENT.0 as isize)
                 };
                 let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+                let _ = SetWindowPos(
+                    ov_hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
         }
     }
@@ -890,6 +916,9 @@ mod win_wallpaper {
         }
         if let Ok(mut bounds_guard) = last_overlay_bounds_store().lock() {
             *bounds_guard = None;
+        }
+        if let Ok(mut reg_guard) = last_overlay_region_sig_store().lock() {
+            *reg_guard = None;
         }
     }
 
@@ -2476,6 +2505,9 @@ mod win_wallpaper {
         if let Ok(mut bounds_guard) = last_overlay_bounds_store().lock() {
             *bounds_guard = None;
         }
+        if let Ok(mut reg_guard) = last_overlay_region_sig_store().lock() {
+            *reg_guard = None;
+        }
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -2582,6 +2614,65 @@ mod win_wallpaper {
         }
     }
 
+    pub fn apply_overlay_region(
+        window: &WebviewWindow,
+        win_x: i32,
+        win_y: i32,
+        win_w: i32,
+        win_h: i32,
+        visual_rects: &[OverlayInteractiveRect],
+    ) {
+        let clamped_w = win_w.max(1);
+        let clamped_h = win_h.max(1);
+        let full_cover = visual_rects.iter().any(|r| {
+            r.x <= win_x
+                && r.y <= win_y
+                && r.x + r.width >= win_x + clamped_w
+                && r.y + r.height >= win_y + clamped_h
+        });
+        let sig = if full_cover {
+            format!("FULL:{win_x},{win_y},{clamped_w},{clamped_h}")
+        } else {
+            let mut s = format!("R:{win_x},{win_y},{clamped_w},{clamped_h}|");
+            for r in visual_rects {
+                s.push_str(&format!("{},{},{},{};", r.x, r.y, r.width, r.height));
+            }
+            s
+        };
+        if let Ok(mut reg_guard) = last_overlay_region_sig_store().lock() {
+            if reg_guard.as_deref() == Some(sig.as_str()) {
+                return;
+            }
+            *reg_guard = Some(sig);
+        }
+
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                if full_cover {
+                    let _ = SetWindowRgn(hwnd, None, true);
+                    return;
+                }
+                let acc = CreateRectRgn(0, 0, 0, 0);
+                for r in visual_rects {
+                    let l = r.x - win_x;
+                    let t = r.y - win_y;
+                    let ri = l + r.width;
+                    let b = t + r.height;
+                    if ri > l && b > t {
+                        let part = CreateRectRgn(l, t, ri, b);
+                        let _ = CombineRgn(Some(acc), Some(acc), Some(part), RGN_OR);
+                        let _ = DeleteObject(part.into());
+                    }
+                }
+                // Windows owns `acc` if SetWindowRgn succeeds (nonzero return); otherwise free it
+                if SetWindowRgn(hwnd, Some(acc), true) == 0 {
+                    let _ = DeleteObject(acc.into());
+                }
+            }
+        }
+    }
+
     pub fn apply_idle_overlay_win32_styles(
         window: &WebviewWindow,
         pos: (i32, i32),
@@ -2631,6 +2722,7 @@ mod win_wallpaper {
 mod win_wallpaper {
     use super::*;
 
+    pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -2668,6 +2760,16 @@ mod win_wallpaper {
         _y: i32,
         _width: i32,
         _height: i32,
+    ) {
+    }
+
+    pub fn apply_overlay_region(
+        _window: &WebviewWindow,
+        _win_x: i32,
+        _win_y: i32,
+        _win_w: i32,
+        _win_h: i32,
+        _visual_rects: &[OverlayInteractiveRect],
     ) {
     }
 
@@ -2807,6 +2909,9 @@ fn close_all_overlay_windows(app: &AppHandle) {
 
 #[tauri::command]
 async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
+    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
     let scale = app
         .primary_monitor()
@@ -2869,8 +2974,11 @@ async fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
 
 fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
     cfg.quick_toggles = false;
+    let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
-    if cfg.any_enabled() {
+    if !ready {
+        close_single_overlay_window(app);
+    } else if cfg.any_enabled() {
         ensure_single_overlay_window(app, !plain_desktop)?;
     } else {
         close_single_overlay_window(app);
@@ -2898,6 +3006,10 @@ fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Resul
 
 fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
     notify_main_plain_desktop(app, plain_desktop);
+    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
+        close_single_overlay_window(app);
+        return;
+    }
     let cfg = app
         .state::<OverlayManagerState>()
         .config
@@ -2946,11 +3058,31 @@ fn update_overlay_layout(
     width: i32,
     height: i32,
     rects: Vec<OverlayInteractiveRect>,
+    visual_rects: Option<Vec<OverlayInteractiveRect>>,
 ) {
+    let region_rects = visual_rects.unwrap_or_else(|| rects.clone());
     win_wallpaper::set_overlay_interactive_rects(rects);
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         win_wallpaper::resize_overlay_bounds(&win, x, y, width, height);
+        win_wallpaper::apply_overlay_region(&win, x, y, width, height, &region_rects);
     }
+}
+
+#[tauri::command]
+fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), String> {
+    win_wallpaper::DASHBOARD_READY.store(ready, Ordering::SeqCst);
+    if !ready {
+        close_all_overlay_windows(&app);
+        return Ok(());
+    }
+    let cfg = app
+        .state::<OverlayManagerState>()
+        .config
+        .lock()
+        .map(|g| *g)
+        .unwrap_or_default();
+    let _ = sync_overlay_windows(&app, cfg)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -3012,18 +3144,12 @@ fn is_scroll_helper_running(app: AppHandle) -> bool {
 
 #[tauri::command]
 fn reload_grindboard(app: AppHandle) -> Result<(), String> {
-    win_wallpaper::clear_idle_overlay_tracking();
-    if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
-        let _ = idle_win.hide();
-        let _ = idle_win.destroy();
-    }
+    win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
+    close_all_overlay_windows(&app);
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
     window.reload().map_err(|e| format!("Reload failed: {e}"))?;
-    if let Some(ov) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let _ = ov.reload();
-    }
     Ok(())
 }
 
@@ -3080,6 +3206,7 @@ pub fn run() {
             set_overlay_widgets,
             get_overlay_widgets,
             update_overlay_layout,
+            set_overlay_dashboard_ready,
             get_primary_work_area_bounds,
             set_overlay_focusable,
             set_desktop_companion_rect,
@@ -3132,7 +3259,7 @@ pub fn run() {
             // Determine initial desktop vs app focus state BEFORE spawning overlay window
             win_wallpaper::init_initial_plain_desktop(app_handle);
 
-            // Load persisted overlay preferences
+            // Load persisted overlay preferences, but wait until main dashboard logs in & finishes LoadingScreen before spawning overlay
             let saved_overlay_cfg = load_saved_overlay_config(app_handle);
             {
                 let ov_state = app.state::<OverlayManagerState>();
@@ -3144,10 +3271,6 @@ pub fn run() {
                         *last_guard = saved_overlay_cfg;
                     }
                 }
-            }
-
-            if saved_overlay_cfg.any_enabled() {
-                let _ = sync_overlay_windows(app_handle, saved_overlay_cfg);
             }
 
             // Keep Legacy Scroll Helper OFF by default since native desktop wheel scrolling works directly

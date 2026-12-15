@@ -1103,6 +1103,7 @@ export default function GrindBot({
           <div className="w-full max-w-[1160px] flex flex-col items-center justify-center gap-2.5 sm:gap-3.5 pointer-events-none">
             {/* TRANSPARENT TOP CALLOUT (Two cleanly separated lines outside the modal card) */}
             <div
+              data-overlay-visual={isOverlayMode ? 'true' : undefined}
               className={`w-full max-w-3xl px-3 flex flex-col items-center text-center gap-1 bg-transparent pointer-events-none select-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isModalVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
               }`}
@@ -1121,6 +1122,7 @@ export default function GrindBot({
             <div className="w-full flex items-center justify-center gap-4 lg:gap-7 pointer-events-none">
               {/* BIG LEFT COMPANION (Outside Modal Card — hidden on mobile due to limited width) */}
               <div
+                data-overlay-visual={isOverlayMode ? 'true' : undefined}
                 className={`hidden md:flex flex-col items-center justify-center shrink-0 w-[180px] lg:w-[215px] bg-transparent pointer-events-none select-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   isModalVisible ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 -translate-x-8 scale-90'
                 }`}
