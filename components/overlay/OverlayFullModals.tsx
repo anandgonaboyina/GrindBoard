@@ -67,8 +67,14 @@ export default function OverlayFullModals({
     onCloseTimetable,
   ]);
 
+  const hasFullBackdropModal =
+    Boolean(isStatsOpen || isSettingsOpen || isTasksOpen || isTimetableOpen || isLeaderboardOpen);
+
   return (
-    <div data-overlay-interactive="true" className="fixed inset-0 z-[9990] pointer-events-auto">
+    <div
+      data-overlay-interactive={hasFullBackdropModal ? 'true' : undefined}
+      className={`fixed inset-0 z-[9990] ${hasFullBackdropModal ? 'pointer-events-auto' : 'pointer-events-none'}`}
+    >
       {!suppressGlobalModals && isNotesOpen && <DynamicNotesManager />}
 
       {!suppressGlobalModals && isStatsOpen && <DynamicStatsModal />}
@@ -96,7 +102,7 @@ export default function OverlayFullModals({
         <div
           data-overlay-interactive="true"
           onClick={onCloseTimetable}
-          className="fixed inset-0 z-[9990] pointer-events-auto bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[9990] pointer-events-auto flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}

@@ -251,11 +251,7 @@ export default function OverlaySyncBridge({
           st.setIsGrindBotOpen(!st.isGrindBotOpen);
           break;
         case 'OPEN_NOTES':
-          if (isTauriDesktop()) {
-            void import('@/lib/notesWindow').then((m) => m.toggleStandaloneNotesWindow());
-          } else {
-            useDashboardStore.setState((s) => ({ isNotesOpen: !s.isNotesOpen }));
-          }
+          useDashboardStore.setState((s) => ({ isNotesOpen: !s.isNotesOpen }));
           break;
         case 'OPEN_PLANS':
           useDashboardStore.setState({ isPlansOpen: true });

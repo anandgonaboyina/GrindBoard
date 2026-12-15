@@ -664,18 +664,7 @@ export const useDashboardStore = create<DashboardState>()(
       setUseCustomQuotes: (useCustom) => set((state) => { queueSetting('useCustomQuotes', useCustom); return { useCustomQuotes: useCustom }; }),
 
       isNotesOpen: false,
-      toggleNotes: () => {
-        if (
-          typeof window !== 'undefined' &&
-          Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) &&
-          !window.location.pathname.startsWith('/notes')
-        ) {
-          void import('@/lib/notesWindow').then((m) => m.toggleStandaloneNotesWindow());
-          set({ isNotesOpen: false });
-          return;
-        }
-        set((state) => ({ isNotesOpen: !state.isNotesOpen }));
-      },
+      toggleNotes: () => set((state) => ({ isNotesOpen: !state.isNotesOpen })),
 
       isTimetableOpen: false,
       setIsTimetableOpen: (isOpen) => set({ isTimetableOpen: isOpen }),

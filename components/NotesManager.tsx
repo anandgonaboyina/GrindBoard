@@ -32,7 +32,6 @@ import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import {
   clampNotesRect,
-  openStandaloneNotesWindow,
   readSavedNotesRect,
   saveNotesRect,
   type NotesWindowRect,
@@ -529,18 +528,12 @@ export default function NotesManager({ isStandaloneWindow = false }: { isStandal
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (!isStandaloneWindow && isNotesOpen && isTauriDesktop()) {
-      openStandaloneNotesWindow();
-      useDashboardStore.setState({ isNotesOpen: false });
-      return;
-    }
     if (isStandaloneWindow || isNotesOpen) {
       fetchNotes();
     }
   }, [isStandaloneWindow, isNotesOpen, fetchNotes]);
 
   if (!mounted || (!isStandaloneWindow && !isNotesOpen)) return null;
-  if (!isStandaloneWindow && isTauriDesktop()) return null;
 
   return (
     <NotepadModal
@@ -706,25 +699,13 @@ function NotepadModal({
     return { w: window.innerWidth, h: window.innerHeight };
   };
 
-  const pendingBoundsRafRef = useRef<number | null>(null);
   const applyFloatingRect = (next: NotesWindowRect, persist = true) => {
     const { w, h } = getBoundsContainer();
     const clamped = clampNotesRect(next, w, h);
     setWindowRect(clamped);
     if (persist) saveNotesRect(clamped);
-    if (isStandaloneWindow && isTauriDesktop()) {
-      if (pendingBoundsRafRef.current !== null) {
-        cancelAnimationFrame(pendingBoundsRafRef.current);
-      }
-      pendingBoundsRafRef.current = requestAnimationFrame(() => {
-        pendingBoundsRafRef.current = null;
-        void tauriInvoke('set_notes_window_bounds', {
-          x: clamped.x,
-          y: clamped.y,
-          width: clamped.width,
-          height: clamped.height,
-        });
-      });
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
     }
   };
 
@@ -757,9 +738,6 @@ function NotepadModal({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('blur', onPointerUp);
-      if (pendingBoundsRafRef.current !== null) {
-        cancelAnimationFrame(pendingBoundsRafRef.current);
-      }
     };
   }, [isStandaloneWindow]);
 
@@ -1402,6 +1380,16 @@ function NotepadModal({
 
       <div
         ref={modalCardRef}
+        data-overlay-interactive="true"
+        onPointerDownCapture={() => {
+          if (
+            isTauriDesktop() &&
+            typeof window !== 'undefined' &&
+            window.location.pathname.startsWith('/overlay')
+          ) {
+            void tauriInvoke('set_overlay_focusable', { focusable: true });
+          }
+        }}
         style={
           isStandaloneWindow
             ? undefined
@@ -1568,7 +1556,7 @@ function NotepadModal({
                   {showDateDropdown && (
                     <>
                       <div className="fixed inset-0 z-40" onClick={() => setShowDateDropdown(false)} />
-                      <div className="absolute right-0 top-full mt-2 z-50 origin-top-right">
+                      <div data-overlay-interactive="true" className="absolute right-0 top-full mt-2 z-50 origin-top-right">
                         <NoteCalendar
                           isLight={isLight}
                           existingDates={existingDates}

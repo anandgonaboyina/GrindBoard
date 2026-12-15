@@ -204,15 +204,23 @@ export default function OverlayPage() {
     };
   }, []);
 
+  // Pre-warm Notes chunk in background so opening Notes from Companion feels instant
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void import('@/components/NotesManager');
+    }, 1200);
+    return () => clearTimeout(t);
+  }, []);
+
   const isAnyDragging = isPillDragging || isCompanionDragging;
   const isAnyFullModalOpen =
     isCompanionFullscreen ||
-    isNotesOpen ||
     isStatsOpen ||
     isSettingsOpen ||
     isTasksModalOpen ||
     isTimetableModalOpen ||
     isLeaderboardModalOpen;
+  const isFloatingNotesOnly = isNotesOpen && !isAnyFullModalOpen;
   const isScrollableDialogOpen =
     isNotesOpen ||
     isStatsOpen ||
@@ -220,7 +228,7 @@ export default function OverlayPage() {
     isTasksModalOpen ||
     isTimetableModalOpen ||
     isLeaderboardModalOpen;
-  const effectiveFullArea = isAnyDragging || isAnyFullModalOpen;
+  const effectiveFullArea = isAnyDragging || isAnyFullModalOpen || isFloatingNotesOnly;
 
   const syncLayoutToTauri = useCallback(() => {
     if (!isTauriDesktop()) return;
@@ -297,8 +305,8 @@ export default function OverlayPage() {
       }
     }
 
-    // During drag or open radial menu, expand transparent HWND to full work area while keeping ONLY widget rects clickable
-    if (isAnyDragging || isCompanionRadialMenuOpen) {
+    // During drag, radial menu, or free-floating Notes, span transparent HWND across work area with ONLY widget rects clickable
+    if (isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly) {
       setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       void tauriInvoke('update_overlay_layout', {
         x: workAreaPhys.x,
@@ -334,7 +342,7 @@ export default function OverlayPage() {
       height: nextWinPhysH,
       rects: interactiveRects,
     });
-  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isFloatingNotesOnly, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
@@ -376,6 +384,7 @@ export default function OverlayPage() {
     isPillExpanded,
     isAnyFullModalOpen,
     isCompanionRadialMenuOpen,
+    isFloatingNotesOnly,
     isAnyDragging,
     snapshot.isAlarmPlaying,
     snapshot.timerEndAt,
@@ -404,17 +413,19 @@ export default function OverlayPage() {
       scheduleSync();
     });
     mutObs.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('grindboard-overlay-rects-dirty', scheduleSync);
     return () => {
       cancelAnimationFrame(frame);
       resizeObs.disconnect();
       mutObs.disconnect();
+      window.removeEventListener('grindboard-overlay-rects-dirty', scheduleSync);
     };
   }, [config, syncLayoutToTauri]);
 
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-  const activeOrigin = isAnyDragging || isCompanionRadialMenuOpen ? { x: 0, y: 0 } : windowOriginCss;
+  const activeOrigin = isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly ? { x: 0, y: 0 } : windowOriginCss;
 
   const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
   const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
@@ -490,10 +501,6 @@ export default function OverlayPage() {
               setTimeout(() => syncLayoutToTauri(), 540);
             }}
             onOpenNotes={() => {
-              if (isTauriDesktop()) {
-                void import('@/lib/notesWindow').then((m) => m.toggleStandaloneNotesWindow());
-                return;
-              }
               void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
               useDashboardStore.setState((s) => ({ isNotesOpen: !s.isNotesOpen }));
             }}
