@@ -49,11 +49,12 @@ const SETTING_ARRAY_KEYS = [
   'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
   'customQuotes', 'customAlarmSounds',
   'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+  'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
   'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
   'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
   'hasSeenOnboarding',
   'hideConfig', 'mobileHideConfig', 'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey',
-  'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
+  'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
   'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
   'selectedLocalWallpaperName', 'isSlideshowEnabled', 'slideshowIntervalMins',
@@ -121,7 +122,7 @@ export async function GET(request: Request) {
       });
     }
 
-    if (!existingMeta && !notesMeta && !settingsMeta && !tasksMeta && !roadmapsMeta && !statsMeta && !dailyRoutineMeta && !timetableMeta) {
+    if (!existingMeta && !notesMeta && !settingsMeta && !tasksMeta && !roadmapsMeta && !statsMeta && !dailyRoutineMeta && !timetableMeta && !deadlinesMeta && !countdownsMeta) {
       return NextResponse.json({ data: null, lastModified: cloudLastModified });
     }
 
@@ -330,14 +331,15 @@ export async function POST(request: Request) {
           'wallpaper', 'bgIndex', 'currentBgType', 'lockedWallpaper', 'theme', 'is24HourClock',
           'dashboardScale', 'mobileDashboardScale', 'dockScale', 'dockOffset', 'panicShortcutKey',
           'panicWallpaperSwitch', 'hideConfig', 'mobileHideConfig', 'clockOffsets', 'widgetOffsets',
-          'clockStyle', 'fontFamily', 'activeTheme', 'soundEffectVolume', 'selectedSound', 'alarmVolume',
-          'enableAlarmSound', 'enableAlarmVibration', 'isTimerIntervalEnabled', 'timerIntervalMins',
+          'clockStyle', 'fontFamily', 'activeTheme', 'soundEffectVolume', 'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume',
+          'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton', 'panicButtonMode', 'focusShortcutKey', 'isTimerIntervalEnabled', 'timerIntervalMins',
           'isTaskIntervalAlertEnabled', 'taskIntervalAlertMins', 'taskIntervalRingSecs',
           'isStopwatchIntervalEnabled', 'stopwatchIntervalMins', 'stopwatchAddToStats',
           'showTimer', 'showStopwatch', 'showCountdowns', 'showDeadlines', 'showNotes',
           'showPlans', 'showStats', 'showLeaderboard', 'showTimetable', 'showNews',
           'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
           'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+          'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
           'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
           'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
           'isSlideshowEnabled', 'slideshowIntervalMins',

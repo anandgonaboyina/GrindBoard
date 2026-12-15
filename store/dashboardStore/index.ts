@@ -40,7 +40,11 @@ const processQueue = async (queueName: string, url: string) => {
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
             body: JSON.stringify({ actions })
         });
-        if (res.ok) localStorage.removeItem(queueName);
+        if (res.ok) {
+            const json = await res.json().catch(() => ({}));
+            if (json?.lastModified) setSyncLastModified(json.lastModified);
+            localStorage.removeItem(queueName);
+        }
     } catch (e) { console.warn(`[Queue] Failed to push ${queueName}`); }
 };
 
@@ -67,7 +71,7 @@ const SETTING_ARRAY_KEYS = [
   'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
   'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
-  'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
+  'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
   'selectedLocalWallpaperName', 'timetableGrid', 'timetableColors', 'weekdayTimes', 'weekendTimes', 'timetableStartTime', 'timetableWeekendStartTime'
 ];
@@ -795,7 +799,7 @@ export const useDashboardStore = create<DashboardState>()(
       migrate: (persistedState: any, version: number) => { if (version < 2) { if (!persistedState.hideConfig) persistedState.hideConfig = {}; } return persistedState; },
       partialize: (state) => Object.fromEntries(
         Object.entries(state).filter(([key]) => ![
-          'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
+          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
           'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',
@@ -806,7 +810,7 @@ export const useDashboardStore = create<DashboardState>()(
       merge: (persistedState: any, currentState: DashboardState) => {
         if (!persistedState) return currentState;
         const transientKeys = [
-          'isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
+          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
           'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',

@@ -44,6 +44,9 @@ const computeStablePayloadHash = (rawValue: string | null): string | null => {
     const st = parsed?.state && typeof parsed.state === 'object' ? { ...parsed.state } : {};
     delete st.timerLastUpdated;
     delete st.lastModified;
+    delete st.currentQuote;
+    delete st.awayFromFocusStartedAt;
+    delete st.snoozedUntil;
     delete st.isAlarmPlaying;
     delete st.isTimerIntervalRinging;
     delete st.isStopwatchIntervalRinging;
@@ -390,7 +393,7 @@ export const performSave = async () => {
         'isTimetableOpen', 'isPlansOpen', 'isNotesOpen', 'isSettingsOpen', 'isNewsOpen',
         'isStatsOpen', 'isMobileCountdownsVisible', 'isCalendarBusy', 'expandedLeaderboardUserId',
         'pendingValue', 'saveTimeout', 'activeNoteId', 'activeCountdownIndex',
-        'settingsActiveTab', 'connectInitialTab', 
+        'settingsActiveTab', 'connectInitialTab', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil',
         'isDayStartModalOpen', 'isTourOpen', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isQuotePopupOpen', 'isGrindBotOpen', 'isHidden', 'isPanicHidden'
       ];
 
@@ -452,17 +455,21 @@ export const performSave = async () => {
       delete parsedData.state.weekdayTimes;
       delete parsedData.state.weekendTimes;
 
-      // 4. UI Configurations & Media Arrays (Stops First-Load wipe)
-      delete parsedData.state.hideConfig;
-      delete parsedData.state.mobileHideConfig;
-      delete parsedData.state.clockOffsets;
-      delete parsedData.state.widgetOffsets;
-      delete parsedData.state.customDesktopWallpapers;
-      delete parsedData.state.customMobileWallpapers;
-      delete parsedData.state.customQuotes;
-      delete parsedData.state.customAlarmSounds;
-      delete parsedData.state.hiddenWallpapers;
-      delete parsedData.state.lockedWidgets;
+      // 4. UI Configurations & Media Arrays (only guard against uninitialized full-sync wipes when no baseline exists)
+      if (!lastSavedValue) {
+        delete parsedData.state.hideConfig;
+        delete parsedData.state.mobileHideConfig;
+        delete parsedData.state.clockOffsets;
+        delete parsedData.state.widgetOffsets;
+        delete parsedData.state.customDesktopWallpapers;
+        delete parsedData.state.customMobileWallpapers;
+        if (!Array.isArray(parsedData.state.customQuotes) || parsedData.state.customQuotes.length === 0) {
+          delete parsedData.state.customQuotes;
+        }
+        delete parsedData.state.customAlarmSounds;
+        delete parsedData.state.hiddenWallpapers;
+        delete parsedData.state.lockedWidgets;
+      }
 
       if (modifiedKeys && modifiedKeys.length > 0) {
         const diffState: any = {};
@@ -482,6 +489,36 @@ export const performSave = async () => {
     const hasDeadlineChange = modifiedKeys.some((k) => DEADLINE_SYNC_KEYS.includes(k));
     if (hasDeadlineChange && !modifiedCollections.includes('Deadlines')) {
       modifiedCollections.push('Deadlines');
+    }
+
+    const SETTINGS_SYNC_KEYS = [
+      'wallpaper', 'bgIndex', 'currentBgType', 'lockedWallpaper', 'theme', 'notesThemeOverride', 'timetableThemeOverride', 'is24HourClock',
+      'dashboardScale', 'mobileDashboardScale', 'dockScale', 'dockOffset', 'panicShortcutKey', 'focusShortcutKey',
+      'panicWallpaperSwitch', 'enablePanicButton', 'panicButtonMode', 'hideConfig', 'mobileHideConfig',
+      'clockOffsets', 'widgetOffsets', 'clockStyle', 'fontFamily', 'activeTheme',
+      'soundEffectVolume', 'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume',
+      'enableAlarmSound', 'enableAlarmVibration', 'customAlarmSounds',
+      'isTimerIntervalEnabled', 'timerIntervalMins', 'isTaskIntervalAlertEnabled', 'taskIntervalAlertMins', 'taskIntervalRingSecs',
+      'isStopwatchIntervalEnabled', 'stopwatchIntervalMins', 'stopwatchAddToStats',
+      'showTimer', 'showStopwatch', 'showCountdowns', 'showDeadlines', 'showNotes',
+      'showPlans', 'showStats', 'showLeaderboard', 'showTimetable', 'showNews',
+      'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
+      'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName', 'selectedLocalWallpaperName',
+      'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+      'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
+      'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+      'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
+      'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes', 'customQuotes',
+      'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding',
+      'lockedWidgets', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
+    ];
+    const hasSettingsChange = modifiedKeys.some(
+      (k) =>
+        SETTINGS_SYNC_KEYS.includes(k) ||
+        ((k.startsWith('show') || k.startsWith('hide') || k.startsWith('is')) && k !== 'hideConfig' && k !== 'mobileHideConfig'),
+    );
+    if (hasSettingsChange && !modifiedCollections.includes('Settings')) {
+      modifiedCollections.push('Settings');
     }
 
     const payload = JSON.stringify({ 
@@ -683,7 +720,7 @@ if (typeof window !== 'undefined') {
       if (!stateObj || typeof stateObj !== 'object' || !stateObj._hasHydrated) return;
 
       const filteredState = { ...stateObj } as any;
-      const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
+      const transientKeys = ['isQuotePopupOpen', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
       transientKeys.forEach(key => delete filteredState[key]);
 
       const serialized = JSON.stringify({ state: filteredState });
@@ -770,12 +807,43 @@ export const fileStorage = createJSONStorage(() => ({
               const mergedDaily = mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {});
               const cloudDailyNormalized = cloudState.dailyTimes || {};
 
+              const resolvedIdleEnabled =
+                cloudState.idleOverlayEnabled !== undefined
+                  ? Boolean(cloudState.idleOverlayEnabled)
+                  : Boolean(cloudState.grindBotIdleNudgeEnabled ?? false);
+              const resolvedIdleThreshold =
+                typeof cloudState.idleThresholdMins === 'number'
+                  ? cloudState.idleThresholdMins
+                  : typeof cloudState.grindBotIdleNudgeMins === 'number'
+                    ? cloudState.grindBotIdleNudgeMins
+                    : 15;
+
               const mergedState = {
                 ...cloudState,
                 hasSeenOnboarding: resolvedHasSeenOnboarding,
                 isHidden: false,
                 isPanicHidden: false,
                 isAlarmPlaying: false,
+                enableAlarmSound: cloudState.enableAlarmSound ?? true,
+                idleOverlayEnabled: resolvedIdleEnabled,
+                grindBotIdleNudgeEnabled: resolvedIdleEnabled,
+                idleThresholdMins: resolvedIdleThreshold,
+                grindBotIdleNudgeMins: resolvedIdleThreshold,
+                idleCooldownMins:
+                  typeof cloudState.idleCooldownMins === 'number' ? cloudState.idleCooldownMins : 5,
+                quoteDisplayDurationSecs:
+                  typeof cloudState.quoteDisplayDurationSecs === 'number'
+                    ? cloudState.quoteDisplayDurationSecs
+                    : 0,
+                idleQuoteSource:
+                  cloudState.idleQuoteSource === 'custom' ||
+                  cloudState.idleQuoteSource === 'default' ||
+                  cloudState.idleQuoteSource === 'both'
+                    ? cloudState.idleQuoteSource
+                    : 'both',
+                useDefaultQuotes: cloudState.useDefaultQuotes ?? true,
+                useCustomQuotes: cloudState.useCustomQuotes ?? false,
+                customQuotes: Array.isArray(cloudState.customQuotes) ? cloudState.customQuotes : [],
                 isSettingsOpen: false, settingsActiveTab: 'preferences', connectInitialTab: undefined,
                 history: { ...(cloudState.history || {}) },
                 dailyTimes: mergedDaily,
@@ -828,6 +896,7 @@ export const fileStorage = createJSONStorage(() => ({
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       pendingValue = value;
+      hasUnsavedChanges = true;
       if (saveTimeout) clearTimeout(saveTimeout);
       saveTimeout = setTimeout(performSave, 2000);
     }

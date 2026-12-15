@@ -105,6 +105,7 @@ export async function PATCH(request: Request) {
     if (body.actions && Array.isArray(body.actions) && body.actions.length > 0) {
       const bulkOps: any[] = [];
 
+      const updatedAt = Date.now();
       for (const action of body.actions) {
         if (action.type === 'UPDATE_SETTINGS') {
           // STRICT SANITIZATION: Mongo will crash if we try to $set an _id
@@ -119,7 +120,7 @@ export async function PATCH(request: Request) {
           bulkOps.push({
             updateOne: {
               filter: { userId: user.userId },
-              update: { $set: { ...dotNotationUpdates, lastModified: Date.now() } }
+              update: { $set: { ...dotNotationUpdates, lastModified: updatedAt } }
             }
           });
         }
@@ -129,7 +130,7 @@ export async function PATCH(request: Request) {
         await collection.bulkWrite(bulkOps as any);
       }
       
-      return NextResponse.json({ success: true, message: 'Queue processed atomically' });
+      return NextResponse.json({ success: true, lastModified: updatedAt, message: 'Queue processed atomically' });
     }
 
     // 3. FALLBACK FOR INSTANT SAVES
@@ -141,12 +142,13 @@ export async function PATCH(request: Request) {
 
       //  Convert to safe dot-notation
       const dotNotationUpdates = buildDotNotation(safeUpdates);
+      const updatedAt = Date.now();
 
       await collection.updateOne(
         { userId: user.userId },
-        { $set: { ...dotNotationUpdates, lastModified: Date.now() } }
+        { $set: { ...dotNotationUpdates, lastModified: updatedAt } }
       );
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, lastModified: updatedAt });
     }
 
     return NextResponse.json({ error: 'No valid actions or updates provided' }, { status: 400 });
