@@ -781,15 +781,9 @@ mod win_wallpaper {
         })
     }
 
-    pub fn try_sync_overlay_hit_test_at_cursor(is_left_down: bool) -> Option<bool> {
+    pub fn try_check_overlay_cursor_inside(is_left_down: bool) -> Option<bool> {
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         if ov_raw == 0 {
-            return None;
-        }
-        let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
-        if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
-            OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
-            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
             return None;
         }
         let mut pt = POINT::default();
@@ -812,27 +806,6 @@ mod win_wallpaper {
             OVERLAY_LBUTTON_DRAG.store(inside, Ordering::SeqCst);
         } else if !inside {
             OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
-        }
-        let want_transparent = !inside;
-        if OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent {
-            unsafe {
-                let ex = GetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE);
-                let next_ex = if want_transparent {
-                    ex | (WS_EX_TRANSPARENT.0 as isize)
-                } else {
-                    ex & !(WS_EX_TRANSPARENT.0 as isize)
-                };
-                let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
-                let _ = SetWindowPos(
-                    ov_hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
         }
         Some(inside)
     }
@@ -887,15 +860,6 @@ mod win_wallpaper {
                     ex & !(WS_EX_TRANSPARENT.0 as isize)
                 };
                 let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
-                let _ = SetWindowPos(
-                    ov_hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
             }
         }
     }
@@ -1365,11 +1329,6 @@ mod win_wallpaper {
         if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
             if msg == WM_LBUTTONUP {
                 OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
-                if OVERLAY_VISIBLE.load(Ordering::Relaxed)
-                    && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
-                {
-                    let _ = try_sync_overlay_hit_test_at_cursor(false);
-                }
                 let was_pressed = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
                 LBUTTON_DOWN.store(false, Ordering::SeqCst);
                 if !MBUTTON_DOWN.load(Ordering::Relaxed) {
@@ -1431,12 +1390,12 @@ mod win_wallpaper {
             }
         }
 
-        // On discrete button presses, force exact overlay hit-test immediately and notify outside clicks
+        // Lock-free hit-test on discrete button presses (no Win32 style or SetWindowPos mutations inside WH_MOUSE_LL)
         if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
             && OVERLAY_VISIBLE.load(Ordering::Relaxed)
             && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
         {
-            if let Some(inside) = try_sync_overlay_hit_test_at_cursor(msg == WM_LBUTTONDOWN) {
+            if let Some(inside) = try_check_overlay_cursor_inside(msg == WM_LBUTTONDOWN) {
                 if !inside {
                     if let Some(app) = HOOK_APP_HANDLE.get() {
                         dispatch_overlay_outside_click(app);

@@ -158,7 +158,13 @@ export default function SettingsModal() {
       if (!target) return;
       if (modalCardRef.current && modalCardRef.current.contains(target)) return;
       // Do not close Settings when interacting with any portaled modal (e.g. ConnectTab / ProfileTab / WallpaperTutorialModal)
-      if (target.closest('[data-confirmation-modal="true"]') || target.closest('[data-portal-modal="true"]')) return;
+      if (
+        target.closest('[data-confirmation-modal="true"]') ||
+        target.closest('[data-portal-modal="true"]') ||
+        target.closest('[data-companion-trigger="true"]')
+      ) {
+        return;
+      }
       if (target.closest('[data-tour="settings-btn"]') || target.closest('[data-settings-toggle]')) return;
 
       setIsMobileDrawerOpen(false);
@@ -481,26 +487,6 @@ export default function SettingsModal() {
       </div>
     </>
   );
-
-  const toggleSettingsRef = useRef(toggleSettings);
-  toggleSettingsRef.current = toggleSettings;
-
-  useEffect(() => {
-    if (!isSettingsOpen || confirmModal.isOpen || infoModalKey || isWallpaperTutorialOpen || isUserManualOpen) {
-      return;
-    }
-    const onPointerDownOutside = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (modalCardRef.current?.contains(target)) return;
-      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
-        return;
-      }
-      toggleSettingsRef.current();
-    };
-    document.addEventListener('pointerdown', onPointerDownOutside, true);
-    return () => document.removeEventListener('pointerdown', onPointerDownOutside, true);
-  }, [isSettingsOpen, confirmModal.isOpen, infoModalKey, isWallpaperTutorialOpen, isUserManualOpen]);
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 pointer-events-none bg-transparent animate-in fade-in duration-200">
