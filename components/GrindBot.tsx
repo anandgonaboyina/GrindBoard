@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock, StickyNote, Map as MapIcon, GripVertical } from 'lucide-react';
+import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Lock, Unlock } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   broadcastOverlayMessage,
+  useCompanionOverlayLayout,
   useDesktopOverlayVisibility,
   useWallpaperOccluded,
 } from '@/lib/desktopOverlay';
@@ -28,7 +29,26 @@ import GrindBotAvatar from './GrindBotAvatar';
 import GrindBotRadialMenu from './GrindBotRadialMenu';
 import { getCompanionMeta } from '@/lib/grindBotCharacters';
 import ScrollableWithArrows from './ScrollableWithArrows';
-import { TodaySystemView, WeeklyPlannerView, ManageAndStyleView, CompanionPickerModal, GrindBotSettingsModal } from './GrindBotSystemViews';
+const TodaySystemView = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.TodaySystemView),
+  { ssr: false },
+);
+const WeeklyPlannerView = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.WeeklyPlannerView),
+  { ssr: false },
+);
+const ManageAndStyleView = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.ManageAndStyleView),
+  { ssr: false },
+);
+const CompanionPickerModal = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.CompanionPickerModal),
+  { ssr: false },
+);
+const GrindBotSettingsModal = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.GrindBotSettingsModal),
+  { ssr: false },
+);
 
 const DynamicCompanionQuickPanels = dynamic(() => import('./overlay/CompanionQuickPanels'), {
   ssr: false,
@@ -41,8 +61,12 @@ export interface GrindBotProps {
   overlayDailyGoalMins?: number;
   overlayPendingCount?: number;
   overlayAlarmPlaying?: boolean;
-  onDragHandlePointerDown?: (e: React.PointerEvent) => void;
+  overlayAnchorPos?: { x: number; y: number };
+  overlayOriginCss?: { x: number; y: number };
+  overlayWorkAreaCss?: { width: number; height: number };
   onPopoverChange?: (isOpen: boolean) => void;
+  onFullscreenOverlayChange?: (isOpen: boolean) => void;
+  onDragActiveChange?: (dragging: boolean) => void;
 }
 
 export default function GrindBot({
@@ -52,8 +76,12 @@ export default function GrindBot({
   overlayDailyGoalMins,
   overlayPendingCount,
   overlayAlarmPlaying = false,
-  onDragHandlePointerDown,
+  overlayAnchorPos,
+  overlayOriginCss,
+  overlayWorkAreaCss,
   onPopoverChange,
+  onFullscreenOverlayChange,
+  onDragActiveChange,
 }: GrindBotProps = {}) {
   const {
     _hasHydrated,
@@ -86,13 +114,28 @@ export default function GrindBot({
     toggleHide,
   } = useDashboardStore();
 
-  const isMobile = useIsMobile(769);
+  const rawIsMobile = useIsMobile(769);
+  const isMobile = isOverlayMode ? false : rawIsMobile;
   const { isOverlayActiveFor } = useDesktopOverlayVisibility();
   const isOccluded = useWallpaperOccluded();
+  const [companionOverlayLayout, updateCompanionOverlayLayout] = useCompanionOverlayLayout();
+  const [overlaySystemOpen, setOverlaySystemOpen] = useState(false);
   const [activeQuickPanel, setActiveQuickPanel] = useState<'notes' | 'roadmap' | null>(null);
   const [popoverOpenBelow, setPopoverOpenBelow] = useState(false);
   const [popoverAlignLeft, setPopoverAlignLeft] = useState(false);
   const overlayRootRef = useRef<HTMLDivElement>(null);
+
+  const effectiveGrindBotOpen = isOverlayMode ? overlaySystemOpen : isGrindBotOpen;
+  const setEffectiveGrindBotOpen = useCallback(
+    (open: boolean) => {
+      if (isOverlayMode) {
+        setOverlaySystemOpen(open);
+      } else {
+        setIsGrindBotOpen(open);
+      }
+    },
+    [isOverlayMode, setIsGrindBotOpen],
+  );
   const [activeTab, setActiveTab] = useState<'today' | 'weekly' | 'manage'>('today');
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const [tickerIdx, setTickerIdx] = useState(0);
@@ -127,13 +170,18 @@ export default function GrindBot({
     pointerId: number;
     startClientX: number;
     startClientY: number;
+    startScreenX: number;
+    startScreenY: number;
     startElemX: number;
     startElemY: number;
   } | null>(null);
 
   // Smooth animated open and close transitions
   useEffect(() => {
-    if (isGrindBotOpen) {
+    if (effectiveGrindBotOpen) {
+      if (isOverlayMode) {
+        void useDashboardStore.persist.rehydrate();
+      }
       setIsModalMounted(true);
       const raf = requestAnimationFrame(() => {
         requestAnimationFrame(() => setIsModalVisible(true));
@@ -144,7 +192,7 @@ export default function GrindBot({
       const t = setTimeout(() => setIsModalMounted(false), 260);
       return () => clearTimeout(t);
     }
-  }, [isGrindBotOpen, isModalMounted]);
+  }, [effectiveGrindBotOpen, isModalMounted, isOverlayMode]);
 
   const todayKey = getLocalDateStr(0);
   const todayMins = history?.[todayKey] || 0;
@@ -170,11 +218,11 @@ export default function GrindBot({
   );
 
   useEffect(() => {
-    if (!isGrindBotOpen) return;
+    if (!effectiveGrindBotOpen) return;
     setModalNowMs(Date.now());
     const t = setInterval(() => setModalNowMs(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [isGrindBotOpen]);
+  }, [effectiveGrindBotOpen]);
 
   const activeSkin = isOverlayMode ? (overlaySkin || grindBotSkin) : grindBotSkin;
   const companionMeta = useMemo(() => getCompanionMeta(activeSkin), [activeSkin]);
@@ -212,23 +260,38 @@ export default function GrindBot({
 
   // Rotate speech ticker through pending targets when collapsed
   useEffect(() => {
-    if (isGrindBotOpen || pendingToday.length === 0 || (isOccluded && !isOverlayMode)) return;
+    if (effectiveGrindBotOpen || pendingToday.length === 0 || (isOccluded && !isOverlayMode)) return;
     const id = setInterval(() => {
       setTickerIdx((prev) => (prev + 1) % pendingToday.length);
     }, 3600);
     return () => clearInterval(id);
-  }, [isGrindBotOpen, pendingToday.length, isOccluded, isOverlayMode]);
+  }, [effectiveGrindBotOpen, pendingToday.length, isOccluded, isOverlayMode]);
 
-  // Overlay quick-panel popover collapse on click-outside / Escape & layout callback
+  // Overlay quick-panel & fullscreen modal state notifications
   useEffect(() => {
     if (!isOverlayMode) return;
     onPopoverChange?.(Boolean(activeQuickPanel));
   }, [isOverlayMode, activeQuickPanel, onPopoverChange]);
 
   useEffect(() => {
+    if (!isOverlayMode) return;
+    onFullscreenOverlayChange?.(
+      Boolean(isModalMounted || radialMenuState || isHeroPickerOpen || isSystemSettingsOpen),
+    );
+  }, [
+    isOverlayMode,
+    isModalMounted,
+    radialMenuState,
+    isHeroPickerOpen,
+    isSystemSettingsOpen,
+    onFullscreenOverlayChange,
+  ]);
+
+  useEffect(() => {
     if (!isOverlayMode || !activeQuickPanel) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (overlayRootRef.current && !overlayRootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (companionRef.current && !companionRef.current.contains(target)) {
         setActiveQuickPanel(null);
       }
     };
@@ -359,27 +422,59 @@ export default function GrindBot({
   const hiddenByOverlay = !isOverlayMode && isOverlayActiveFor('companion');
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
-  const activeDesktopPx = Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
+  const effectiveLocked = isOverlayMode ? companionOverlayLayout.locked : grindBotLocked;
+  const activeDesktopPx = isOverlayMode
+    ? 104
+    : Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
   const activeMobilePx = Math.max(48, Math.min(120, Number(grindBotMobileSize) || 76));
 
   const clampDesktopPos = (x: number, y: number) => {
     const padX = Math.max(116, activeDesktopPx + 24);
     const padY = Math.max(140, activeDesktopPx + 48);
-    const maxW = typeof window !== 'undefined' ? Math.max(120, window.innerWidth - padX) : 900;
-    const maxH = typeof window !== 'undefined' ? Math.max(140, window.innerHeight - padY) : 700;
+    const viewW = isOverlayMode
+      ? (overlayWorkAreaCss?.width || 1920)
+      : typeof window !== 'undefined'
+        ? window.innerWidth
+        : 1020;
+    const viewH = isOverlayMode
+      ? (overlayWorkAreaCss?.height || 1040)
+      : typeof window !== 'undefined'
+        ? window.innerHeight
+        : 840;
+    const maxW = Math.max(120, viewW - padX);
+    const maxH = Math.max(140, viewH - padY);
     return {
-      x: Math.round(Math.max(12, Math.min(maxW, x))),
-      y: Math.round(Math.max(12, Math.min(maxH, y))),
+      x: Math.round(Math.max(8, Math.min(maxW, x))),
+      y: Math.round(Math.max(8, Math.min(maxH, y))),
     };
+  };
+
+  const openQuickPanelFromCompanion = (target: 'notes' | 'roadmap') => {
+    setActiveQuickPanel((prev) => {
+      const next = prev === target ? null : target;
+      if (next && companionRef.current) {
+        const rect = companionRef.current.getBoundingClientRect();
+        const originX = isOverlayMode ? (overlayOriginCss?.x ?? 0) : 0;
+        const originY = isOverlayMode ? (overlayOriginCss?.y ?? 0) : 0;
+        const absTop = originY + rect.top;
+        const absRight = originX + rect.right;
+        setPopoverOpenBelow(absTop < 350);
+        setPopoverAlignLeft(absRight < 350);
+      }
+      return next;
+    });
   };
 
   const openRadialMenuNow = () => {
     if (!companionRef.current || typeof window === 'undefined') return;
+    setActiveQuickPanel(null);
     const rect = companionRef.current.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const originX = isOverlayMode ? (overlayOriginCss?.x ?? 0) : 0;
+    const originY = isOverlayMode ? (overlayOriginCss?.y ?? 0) : 0;
+    const cx = originX + rect.left + rect.width / 2;
+    const cy = originY + rect.top + rect.height / 2;
+    const vw = isOverlayMode ? (overlayWorkAreaCss?.width || 1920) : window.innerWidth;
+    const vh = isOverlayMode ? (overlayWorkAreaCss?.height || 1040) : window.innerHeight;
     const wheelR = isMobile ? 102 : 112;
     const ratioX = cx / vw;
 
@@ -422,8 +517,14 @@ export default function GrindBot({
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startElemX: rect ? rect.left : 0,
-      startElemY: rect ? rect.top : 0,
+      startScreenX: e.screenX,
+      startScreenY: e.screenY,
+      startElemX: isOverlayMode
+        ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
+        : (rect ? rect.left : 0),
+      startElemY: isOverlayMode
+        ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
+        : (rect ? rect.top : 0),
     };
 
     try {
@@ -443,15 +544,23 @@ export default function GrindBot({
   const handleCompanionPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const sess = dragSessionRef.current;
     if (!sess || sess.pointerId !== e.pointerId) return;
-    const dx = e.clientX - sess.startClientX;
-    const dy = e.clientY - sess.startClientY;
+    const dx = isOverlayMode ? e.screenX - sess.startScreenX : e.clientX - sess.startClientX;
+    const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
     const dist = Math.hypot(dx, dy);
 
-    if (!isMobile && !grindBotLocked && !longPressTriggeredRef.current) {
+    if (!isMobile && !effectiveLocked && !longPressTriggeredRef.current) {
       if (dist > 6) {
         clearLongPressTimer();
+        if (!wasDraggedRef.current && isOverlayMode) {
+          onDragActiveChange?.(true);
+        }
         wasDraggedRef.current = true;
-        setDragPreviewPos(clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy));
+        const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
+        if (isOverlayMode) {
+          updateCompanionOverlayLayout({ ...companionOverlayLayout, x: clamped.x, y: clamped.y });
+        } else {
+          setDragPreviewPos(clamped);
+        }
       }
     } else if (dist > 10) {
       clearLongPressTimer();
@@ -460,15 +569,22 @@ export default function GrindBot({
 
   const handleCompanionPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     clearLongPressTimer();
-    if (wasDraggedRef.current && !isMobile && !grindBotLocked) {
+    if (wasDraggedRef.current && !isMobile && !effectiveLocked) {
       const sess = dragSessionRef.current;
       if (sess) {
-        const dx = e.clientX - sess.startClientX;
-        const dy = e.clientY - sess.startClientY;
+        const dx = isOverlayMode ? e.screenX - sess.startScreenX : e.clientX - sess.startClientX;
+        const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
         const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
-        setGrindBotDesktopPos(finalPos);
+        if (isOverlayMode) {
+          updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y });
+        } else {
+          setGrindBotDesktopPos(finalPos);
+        }
       }
       setDragPreviewPos(null);
+    }
+    if (isOverlayMode) {
+      onDragActiveChange?.(false);
     }
     dragSessionRef.current = null;
     try {
@@ -480,11 +596,19 @@ export default function GrindBot({
     }
   };
 
+  const triggerEffectiveTimer = (mins: number, targetId?: string, targetTitle?: string) => {
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'START_QUICK_TIMER', mins });
+    } else {
+      triggerTimer(mins, targetId, targetTitle);
+    }
+  };
+
   const handleStartFocus = (target: GrindTarget) => {
     const remaining = getTargetRemainingToday(target, todayKey);
     const launchMins = remaining > 0 ? remaining : Math.max(1, target.durationMins || 25);
-    triggerTimer(launchMins, target.id, target.title);
-    setIsGrindBotOpen(false);
+    triggerEffectiveTimer(launchMins, target.id, target.title);
+    setEffectiveGrindBotOpen(false);
   };
 
   const tickerItem = pendingToday[tickerIdx % Math.max(1, pendingToday.length)];
@@ -504,139 +628,59 @@ export default function GrindBot({
     ...(transformParts.length > 0 ? { transform: transformParts.join(' ') } : {}),
   };
 
-  if (isOverlayMode) {
-    const toggleQuickPanel = (target: 'notes' | 'roadmap') => {
-      setActiveQuickPanel((prev) => {
-        const next = prev === target ? null : target;
-        if (next && overlayRootRef.current) {
-          const rect = overlayRootRef.current.getBoundingClientRect();
-          // Approximate screen position from viewport/window coords
-          const approxScreenY = (typeof window !== 'undefined' ? window.screenY : 0) + rect.top;
-          const approxScreenX = (typeof window !== 'undefined' ? window.screenX : 0) + rect.right;
-          setPopoverOpenBelow(approxScreenY < 340);
-          setPopoverAlignLeft(approxScreenX < 340);
-        }
-        return next;
-      });
-    };
-
-    return (
-      <div
-        ref={overlayRootRef}
-        className="relative flex flex-col items-end gap-1.5 pointer-events-auto select-none"
-      >
-        {/* Smooth Inline Quick-Access Popover (Notebook / Roadmap) */}
-        {activeQuickPanel && (
-          <div
-            data-overlay-interactive="true"
-            className={`absolute z-40 ${
-              popoverOpenBelow ? 'top-full mt-2' : 'bottom-full mb-2'
-            } ${popoverAlignLeft ? 'left-0' : 'right-0'}`}
-          >
-            <DynamicCompanionQuickPanels
-              panel={activeQuickPanel}
-              onClose={() => setActiveQuickPanel(null)}
-            />
-          </div>
-        )}
-
-        <div data-overlay-interactive="true" className="flex flex-col items-center gap-1.5">
-          {/* Drag Handle + Compact Shortcut Triggers Row */}
-          <div className="flex items-center gap-1 bg-black/75 border border-white/15 backdrop-blur-xl rounded-full px-2 py-1 shadow-lg">
-            {onDragHandlePointerDown && (
-              <span
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onDragHandlePointerDown(e);
-                }}
-                title="Drag Companion"
-                className="cursor-grab active:cursor-grabbing text-white/45 hover:text-white/90 pr-0.5 flex items-center"
-              >
-                <GripVertical className="w-3 h-3" />
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => toggleQuickPanel('notes')}
-              title="Quick Notebook"
-              className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                activeQuickPanel === 'notes'
-                  ? 'bg-yellow-400/25 border border-yellow-400/50 text-yellow-200'
-                  : 'bg-white/5 hover:bg-white/15 border border-transparent text-white/80 hover:text-white'
-              }`}
-            >
-              <StickyNote className="w-3 h-3 text-yellow-300" />
-              <span>Notes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleQuickPanel('roadmap')}
-              title="Quick Roadmap"
-              className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                activeQuickPanel === 'roadmap'
-                  ? 'bg-indigo-500/30 border border-indigo-400/55 text-indigo-100'
-                  : 'bg-white/5 hover:bg-white/15 border border-transparent text-white/80 hover:text-white'
-              }`}
-            >
-              <MapIcon className="w-3 h-3 text-indigo-300" />
-              <span>Roadmap</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => broadcastOverlayMessage({ type: 'OPEN_GRINDBOT' })}
-            title={`Toggle ${companionMeta.name} System on Desktop`}
-            className="relative group active:scale-95 transition-transform focus:outline-none cursor-pointer"
-          >
-            <GrindBotAvatar skin={companionMeta.id} mood={mood} size={104} showEmote={true} />
-            {effectivePendingCount > 0 && (
-              <span className="absolute -top-1 -right-1 z-30 min-w-[20px] h-[20px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.85)]">
-                {effectivePendingCount}
-              </span>
-            )}
-          </button>
-
-          <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/80 border border-sky-400/35 text-[10px] font-extrabold text-sky-200 shadow-md backdrop-blur-md">
-            <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-            <span>
-              {todayRank !== null
-                ? `Rank #${todayRank}${totalRankedPlayers > 0 ? `/${totalRankedPlayers}` : ''} • ${hrsText}`
-                : hrsText}
-            </span>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const hasCustomPos = isOverlayMode
+    ? companionOverlayLayout.x !== null && companionOverlayLayout.y !== null
+    : Boolean(grindBotDesktopPos);
 
   return (
     <>
       {/* 1. FLOATING COMPANION + SUBTEXT RANK PILL (Hidden on desktop while overlay copy is active) */}
-      {!isGrindBotOpen && !hiddenByOverlay && (
+      {!effectiveGrindBotOpen && !hiddenByOverlay && (
         <div
           ref={companionRef}
-          data-tour="grindbot-toggle"
+          data-tour={isOverlayMode ? undefined : 'grindbot-toggle'}
+          data-overlay-interactive={isOverlayMode ? 'true' : undefined}
           style={Object.keys(wrapperStyle).length > 0 ? wrapperStyle : undefined}
-          className={`fixed flex flex-col items-center gap-1.5 ${
-            radialMenuState ? 'z-[9985]' : 'z-[92] sm:z-[45]'
+          className={`${isOverlayMode ? 'relative pointer-events-auto select-none' : 'fixed'} flex flex-col items-center gap-1.5 ${
+            radialMenuState ? 'z-[9985]' : isOverlayMode ? 'z-30' : 'z-[92] sm:z-[45]'
           } ${
             dragPreviewPos
               ? 'transition-none select-none'
               : 'transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
           } ${
-            isMobile
-              ? `left-1.5 top-[min(6vh,calc(100dvh-185px))] ${isCalendarOpen ? '-translate-x-[135%] opacity-0' : 'translate-x-0 opacity-100'}`
-              : effectiveDesktopPos
-                ? ''
-                : 'top-6 right-4'
+            isOverlayMode
+              ? ''
+              : isMobile
+                ? `left-1.5 top-[min(6vh,calc(100dvh-185px))] ${isCalendarOpen ? '-translate-x-[135%] opacity-0' : 'translate-x-0 opacity-100'}`
+                : effectiveDesktopPos
+                  ? ''
+                  : 'top-6 right-4'
           }`}
         >
-          {/* Desktop Move-Mode Quick Lock Chip */}
-          {!isMobile && !grindBotLocked && (
+          {/* Smooth Inline Quick-Access Popover (Opened via Long-Press Hold -> Notes / Plan Day) */}
+          {isOverlayMode && activeQuickPanel && (
+            <div
+              data-overlay-interactive="true"
+              className={`absolute z-40 ${
+                popoverOpenBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+              } ${popoverAlignLeft ? 'left-0' : 'right-0'}`}
+            >
+              <DynamicCompanionQuickPanels
+                panel={activeQuickPanel}
+                onClose={() => setActiveQuickPanel(null)}
+              />
+            </div>
+          )}
+
+          {/* Move-Mode Quick Lock Chip */}
+          {!isMobile && !effectiveLocked && (
             <button
               type="button"
-              onClick={() => setGrindBotLocked(true)}
+              onClick={() =>
+                isOverlayMode
+                  ? updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: true })
+                  : setGrindBotLocked(true)
+              }
               className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-[9.5px] font-black shadow-[0_0_12px_rgba(245,158,11,0.75)] cursor-pointer transition-all animate-pulse"
               title="Drag companion anywhere, then click to Lock position"
             >
@@ -646,10 +690,10 @@ export default function GrindBot({
           )}
 
           {/* Floating Live Speech / Ticker Pill */}
-          {(pointDelta || tickerItem) && grindBotLocked && (
+          {!isOverlayMode && (pointDelta || tickerItem) && effectiveLocked && (
             <button
               type="button"
-              onClick={() => setIsGrindBotOpen(true)}
+              onClick={() => setEffectiveGrindBotOpen(true)}
               style={{
                 borderColor: `${companionMeta.accentHex}77`,
                 boxShadow: `0 0 16px ${companionMeta.glowRgba}`,
@@ -667,7 +711,7 @@ export default function GrindBot({
             </button>
           )}
 
-          {/* Companion Clickable Body (Short press: System | Long press: Radial Wheel | Unlocked Desktop: Drag) */}
+          {/* Companion Clickable Body (Short press: System | Long press: Radial Wheel | Unlocked: Drag) */}
           <button
             type="button"
             onPointerDown={handleCompanionPointerDown}
@@ -684,28 +728,33 @@ export default function GrindBot({
                 wasDraggedRef.current = false;
                 return;
               }
-              setIsGrindBotOpen(true);
+              setEffectiveGrindBotOpen(true);
             }}
             style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
             className={`relative group active:scale-95 transition-transform focus:outline-none touch-none select-none ${
-              !isMobile && !grindBotLocked
+              !isMobile && !effectiveLocked
                 ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400/75 rounded-full p-1'
                 : 'cursor-pointer'
             }`}
-            title={!isMobile && !grindBotLocked ? 'Drag to reposition • Click to open' : 'Click to open • Hold (or right-click) for Quick Wheel'}
+            title={
+              !isMobile && !effectiveLocked
+                ? 'Drag to reposition • Click for System • Hold for Menu'
+                : 'Click for System • Hold (or right-click) for Notes, Plan Day & Menu'
+            }
           >
             <GrindBotAvatar
-              skin={grindBotSkin}
+              skin={activeSkin}
               mood={mood}
               size={isMobile ? activeMobilePx : activeDesktopPx}
               isPointing={Boolean(pointDelta)}
+              showEmote={isOverlayMode}
             />
-            {pendingToday.length > 0 && (
+            {effectivePendingCount > 0 && (
               <span className="absolute -top-1 -right-1 z-30 min-w-[20px] h-[20px] px-1 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black flex items-center justify-center border border-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.85)]">
-                {pendingToday.length}
+                {effectivePendingCount}
               </span>
             )}
-            {!isMobile && !grindBotLocked && (
+            {!isMobile && !effectiveLocked && (
               <span className="absolute -top-1 -left-1 z-30 p-1 rounded-full bg-amber-400 text-slate-950 shadow-md">
                 <Lock className="w-2.5 h-2.5" />
               </span>
@@ -717,11 +766,15 @@ export default function GrindBot({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              useDashboardStore.setState({
-                isSettingsOpen: true,
-                settingsActiveTab: 'connect',
-                connectInitialTab: 'leaderboard',
-              });
+              if (isOverlayMode) {
+                setEffectiveGrindBotOpen(true);
+              } else {
+                useDashboardStore.setState({
+                  isSettingsOpen: true,
+                  settingsActiveTab: 'connect',
+                  connectInitialTab: 'leaderboard',
+                });
+              }
             }}
             className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 hover:bg-sky-950/90 border border-sky-400/35 text-[9.5px] sm:text-[10px] font-extrabold text-sky-200 shadow-md backdrop-blur-md cursor-pointer transition-colors"
             title="Live GrindBoard Rank Today (updates with focus minutes)"
@@ -729,7 +782,7 @@ export default function GrindBot({
             <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
             <span>
               {todayRank !== null
-                ? `Rank #${todayRank}/${totalRankedPlayers}`
+                ? `Rank #${todayRank}${totalRankedPlayers > 0 ? `/${totalRankedPlayers}` : ''}`
                 : totalRankedPlayers > 0
                   ? `${hrsText} • ${totalRankedPlayers} active`
                   : hrsText}
@@ -739,58 +792,82 @@ export default function GrindBot({
       )}
 
       {/* 1B. SMART EDGE-AWARE RADIAL QUICK WHEEL (Long-press / Right-click) */}
-      {!isGrindBotOpen && radialMenuState && (
+      {!effectiveGrindBotOpen && radialMenuState && (
         <GrindBotRadialMenu
           centerX={radialMenuState.centerX}
           centerY={radialMenuState.centerY}
           accentHex={companionMeta.accentHex}
           glowRgba={companionMeta.glowRgba}
           isMobile={isMobile}
+          isOverlayMode={isOverlayMode}
           isHiddenMode={isHidden}
-          isDesktopLocked={grindBotLocked}
-          hasCustomDesktopPos={Boolean(grindBotDesktopPos)}
+          isDesktopLocked={effectiveLocked}
+          hasCustomDesktopPos={hasCustomPos}
           hasPendingFocus={pendingToday.length > 0}
           onClose={() => setRadialMenuState(null)}
           onStartFocus={() => {
             if (pendingToday.length > 0) {
               handleStartFocus(pendingToday[0]);
             } else {
-              triggerTimer(25);
+              triggerEffectiveTimer(25);
             }
           }}
           onOpenSystem={() => {
             setActiveTab('today');
-            setIsGrindBotOpen(true);
+            setEffectiveGrindBotOpen(true);
           }}
+          onOpenNotes={isOverlayMode ? () => openQuickPanelFromCompanion('notes') : undefined}
+          onOpenRoadmap={isOverlayMode ? () => openQuickPanelFromCompanion('roadmap') : undefined}
           onOpenSkins={() => setIsHeroPickerOpen(true)}
           onOpenRanks={() => {
-            useDashboardStore.setState({
-              isSettingsOpen: true,
-              settingsActiveTab: 'connect',
-              connectInitialTab: 'leaderboard',
-            });
+            if (isOverlayMode) {
+              broadcastOverlayMessage({ type: 'OPEN_LEADERBOARD' });
+            } else {
+              useDashboardStore.setState({
+                isSettingsOpen: true,
+                settingsActiveTab: 'connect',
+                connectInitialTab: 'leaderboard',
+              });
+            }
           }}
-          onOpenStats={() => useDashboardStore.setState({ isStatsOpen: true })}
+          onOpenStats={() => {
+            if (isOverlayMode) {
+              broadcastOverlayMessage({ type: 'OPEN_STATS' });
+            } else {
+              useDashboardStore.setState({ isStatsOpen: true });
+            }
+          }}
           onToggleFocusMode={() => toggleHide()}
           onToggleDesktopLock={() => {
-            if (!isMobile) setGrindBotLocked(!grindBotLocked);
+            if (!isMobile) {
+              if (isOverlayMode) {
+                updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: !effectiveLocked });
+              } else {
+                setGrindBotLocked(!effectiveLocked);
+              }
+            }
           }}
           onResetDesktopPos={() => {
             if (!isMobile) {
-              setGrindBotDesktopPos(null);
-              setGrindBotLocked(true);
+              if (isOverlayMode) {
+                updateCompanionOverlayLayout({ x: null, y: null, locked: true });
+              } else {
+                setGrindBotDesktopPos(null);
+                setGrindBotLocked(true);
+              }
             }
           }}
         />
       )}
 
-      {/* 2. SOLO LEVELING [ SYSTEM ] MORPHING QUEST OVERLAY (Quote Outside Top + Desktop Sectioned Split + Mobile Fit) */}
+      {/* 2. SOLO LEVELING [ SYSTEM ] MORPHING QUEST OVERLAY (Always renders in current window — on top in Overlay mode!) */}
       {isModalMounted && (
         <div
-          className={`fixed inset-0 z-[9990] flex flex-col items-center justify-center gap-2 sm:gap-2.5 p-2 sm:p-4 bg-black/70 backdrop-blur-sm transition-opacity duration-250 ${
+          data-overlay-interactive={isOverlayMode ? 'true' : undefined}
+          className={`fixed inset-0 z-[9990] pointer-events-auto flex flex-col items-center justify-center gap-2 sm:gap-2.5 p-2 sm:p-4 bg-black/70 backdrop-blur-sm transition-opacity duration-250 ${
             isModalVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
-          onClick={() => setIsGrindBotOpen(false)}
+          onClick={() => setEffectiveGrindBotOpen(false)}
         >
           {/* OUTSIDE TOP SYSTEM NOTIFICATION QUOTE BANNER */}
           <div
@@ -831,7 +908,7 @@ export default function GrindBot({
                     className="relative group shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform focus:outline-none"
                     title="Change Companion Hero"
                   >
-                    <GrindBotAvatar skin={grindBotSkin} mood={mood} size={isMobile ? 46 : 62} />
+                    <GrindBotAvatar skin={activeSkin} mood={mood} size={isMobile ? 46 : 62} />
                   </button>
                   <div className="min-w-0 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1 sm:gap-2">
                     <span className="text-[11px] sm:text-xs font-black uppercase tracking-[0.14em] sm:tracking-[0.2em] text-sky-400 truncate">
@@ -878,7 +955,7 @@ export default function GrindBot({
 
                   <button
                     type="button"
-                    onClick={() => setIsGrindBotOpen(false)}
+                    onClick={() => setEffectiveGrindBotOpen(false)}
                     aria-label="Close GrindBot"
                     className="p-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
                     title="Close"
@@ -1092,8 +1169,12 @@ export default function GrindBot({
       )}
 
       {/* Companion Selector Overlay Modal & Companion Settings Overlay Modal */}
-      <CompanionPickerModal isOpen={isHeroPickerOpen} onClose={() => setIsHeroPickerOpen(false)} />
-      <GrindBotSettingsModal isOpen={isSystemSettingsOpen} onClose={() => setIsSystemSettingsOpen(false)} />
+      {isHeroPickerOpen && (
+        <CompanionPickerModal isOpen={isHeroPickerOpen} onClose={() => setIsHeroPickerOpen(false)} />
+      )}
+      {isSystemSettingsOpen && (
+        <GrindBotSettingsModal isOpen={isSystemSettingsOpen} onClose={() => setIsSystemSettingsOpen(false)} />
+      )}
     </>
   );
 }

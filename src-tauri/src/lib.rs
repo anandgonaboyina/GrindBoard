@@ -49,7 +49,7 @@ pub struct OverlayWidgetsConfig {
 
 impl OverlayWidgetsConfig {
     fn any_enabled(&self) -> bool {
-        self.top_pill || self.companion || self.quick_toggles
+        self.top_pill || self.companion
     }
 }
 
@@ -262,8 +262,9 @@ mod win_wallpaper {
         SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
         TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE, HWND_TOP,
         HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_UP, MSG,
-        MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN,
+        MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_LBUTTONDOWN,
         WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
         WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
         WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
@@ -278,6 +279,7 @@ mod win_wallpaper {
     static RENDER_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_INTERACTIVE_RECTS: OnceLock<Mutex<Vec<OverlayInteractiveRect>>> =
@@ -787,7 +789,7 @@ mod win_wallpaper {
         // Dynamically toggle WS_EX_TRANSPARENT on the single overlay window so empty space
         // between widgets never steals or blocks clicks on applications underneath.
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
-        if ov_raw != 0 {
+        if ov_raw != 0 && OVERLAY_VISIBLE.load(Ordering::Relaxed) {
             let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
             if IsWindow(Some(ov_hwnd)).as_bool() {
                 let inside_overlay = point_in_overlay_rects(ms.pt);
@@ -807,6 +809,7 @@ mod win_wallpaper {
                 }
             } else {
                 OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
+                OVERLAY_VISIBLE.store(false, Ordering::SeqCst);
             }
         }
 
@@ -1723,6 +1726,11 @@ mod win_wallpaper {
                     std::mem::size_of_val(&border_none) as u32,
                 );
 
+                let flags = if OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED
+                } else {
+                    SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_FRAMECHANGED
+                };
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
@@ -1730,15 +1738,72 @@ mod win_wallpaper {
                     pos.1,
                     size.0.max(1),
                     size.1.max(1),
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    flags,
                 );
             }
+        }
+    }
+
+    pub fn set_overlay_visible(window: &WebviewWindow, visible: bool) {
+        OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                if visible {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                } else {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+        }
+        if visible {
+            sync_overlay_hit_test_at_cursor();
+        }
+    }
+
+    pub fn set_overlay_focusable_win32(window: &WebviewWindow, focusable: bool) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next_ex = if focusable {
+                    ex & !(WS_EX_NOACTIVATE.0 as isize) & !(WS_EX_TRANSPARENT.0 as isize)
+                } else {
+                    (ex | (WS_EX_NOACTIVATE.0 as isize)) & !(WS_EX_TRANSPARENT.0 as isize)
+                };
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                if focusable {
+                    OVERLAY_CLICK_THROUGH.store(false, Ordering::SeqCst);
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
+        }
+        if focusable {
+            let _ = window.with_webview(|webview| unsafe {
+                let _ = webview
+                    .controller()
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            });
         }
     }
 
     pub fn resize_overlay_bounds(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            let flags = if OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+                SWP_NOACTIVATE | SWP_SHOWWINDOW
+            } else {
+                SWP_NOACTIVATE | SWP_HIDEWINDOW
+            };
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
@@ -1747,13 +1812,16 @@ mod win_wallpaper {
                     y,
                     width.max(1),
                     height.max(1),
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    flags,
                 );
             }
         }
     }
 
     pub fn reassert_overlay_topmost(window: &WebviewWindow) {
+        if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+            return;
+        }
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             unsafe {
@@ -1786,6 +1854,10 @@ mod win_wallpaper {
     pub fn set_overlay_interactive_rects(_rects: Vec<OverlayInteractiveRect>) {}
 
     pub fn clear_overlay_tracking() {}
+
+    pub fn set_overlay_visible(_window: &WebviewWindow, _visible: bool) {}
+
+    pub fn set_overlay_focusable_win32(_window: &WebviewWindow, _focusable: bool) {}
 
     pub fn apply_overlay_win32_styles(
         _window: &WebviewWindow,
@@ -1868,9 +1940,9 @@ fn persist_overlay_config(app: &AppHandle, cfg: &OverlayWidgetsConfig) {
     }
 }
 
-fn ensure_single_overlay_window(app: &AppHandle) -> Result<(), String> {
+fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        win_wallpaper::reassert_overlay_topmost(&existing);
+        win_wallpaper::set_overlay_visible(&existing, show_now);
         return Ok(());
     }
 
@@ -1888,7 +1960,7 @@ fn ensure_single_overlay_window(app: &AppHandle) -> Result<(), String> {
         .shadow(false)
         .resizable(false)
         .focused(false)
-        .visible(true)
+        .visible(show_now)
         .inner_size(480.0, 120.0)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
@@ -1899,9 +1971,10 @@ fn ensure_single_overlay_window(app: &AppHandle) -> Result<(), String> {
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_overlay_win32_styles(
         &win,
-        (wx + (ww - 480) / 2, wy + 12),
+        (wx + (ww - 480) / 2, wy + 10),
         (480.min(ww), 120.min(wh)),
     );
+    win_wallpaper::set_overlay_visible(&win, show_now);
 
     Ok(())
 }
@@ -1909,6 +1982,7 @@ fn ensure_single_overlay_window(app: &AppHandle) -> Result<(), String> {
 fn close_single_overlay_window(app: &AppHandle) {
     win_wallpaper::clear_overlay_tracking();
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::set_overlay_visible(&win, false);
         let _ = win.close();
     }
 }
@@ -1917,10 +1991,11 @@ fn close_all_overlay_windows(app: &AppHandle) {
     close_single_overlay_window(app);
 }
 
-fn sync_overlay_windows(app: &AppHandle, cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
+fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
+    cfg.quick_toggles = false;
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
-    if cfg.any_enabled() && !plain_desktop {
-        ensure_single_overlay_window(app)?;
+    if cfg.any_enabled() {
+        ensure_single_overlay_window(app, !plain_desktop)?;
     } else {
         close_single_overlay_window(app);
     }
@@ -1953,10 +2028,14 @@ fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
         .lock()
         .map(|g| *g)
         .unwrap_or_default();
-    if plain_desktop || !cfg.any_enabled() {
+    if !cfg.any_enabled() {
         close_single_overlay_window(app);
+    } else if plain_desktop {
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+        }
     } else {
-        let _ = ensure_single_overlay_window(app);
+        let _ = ensure_single_overlay_window(app, true);
     }
 }
 
@@ -2001,6 +2080,13 @@ fn update_overlay_layout(
 #[tauri::command]
 fn get_primary_work_area_bounds(app: AppHandle) -> (i32, i32, i32, i32) {
     get_primary_work_area(&app)
+}
+
+#[tauri::command]
+fn set_overlay_focusable(app: AppHandle, focusable: bool) {
+    if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::set_overlay_focusable_win32(&win, focusable);
+    }
 }
 
 fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
@@ -2072,7 +2158,7 @@ pub fn run() {
             last_active: Mutex::new(OverlayWidgetsConfig {
                 top_pill: true,
                 companion: true,
-                quick_toggles: true,
+                quick_toggles: false,
             }),
             tray_item: Mutex::new(None),
         })
@@ -2086,6 +2172,7 @@ pub fn run() {
             get_overlay_widgets,
             update_overlay_layout,
             get_primary_work_area_bounds,
+            set_overlay_focusable,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -2141,7 +2228,7 @@ pub fn run() {
                 }
             }
 
-            if saved_overlay_cfg.any_enabled() && !win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed) {
+            if saved_overlay_cfg.any_enabled() {
                 let _ = sync_overlay_windows(app_handle, saved_overlay_cfg);
             }
 
@@ -2264,7 +2351,7 @@ pub fn run() {
                                 .unwrap_or(OverlayWidgetsConfig {
                                     top_pill: true,
                                     companion: true,
-                                    quick_toggles: true,
+                                    quick_toggles: false,
                                 });
                             if fallback.any_enabled() {
                                 fallback
@@ -2272,7 +2359,7 @@ pub fn run() {
                                 OverlayWidgetsConfig {
                                     top_pill: true,
                                     companion: true,
-                                    quick_toggles: true,
+                                    quick_toggles: false,
                                 }
                             }
                         };

@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 
-export type OverlayWidgetKey = 'topPill' | 'companion' | 'quickToggles';
+export type OverlayWidgetKey = 'topPill' | 'companion';
 
 export interface OverlayWidgetsConfig {
   topPill: boolean;
   companion: boolean;
-  quickToggles: boolean;
+  quickToggles?: boolean;
 }
 
 export interface OverlayInteractiveRect {
@@ -15,6 +15,22 @@ export interface OverlayInteractiveRect {
   y: number;
   width: number;
   height: number;
+}
+
+export interface TopPillLayout {
+  /** Horizontal offset (CSS px) from top-center of viewport/work-area. 0 = dead center. */
+  dx: number;
+  /** Top position (CSS px). Default 10. */
+  y: number;
+  locked: boolean;
+}
+
+export interface CompanionOverlayLayout {
+  /** Screen-space CSS px from work-area left. null = default bottom-right. */
+  x: number | null;
+  /** Screen-space CSS px from work-area top. null = default bottom-right. */
+  y: number | null;
+  locked: boolean;
 }
 
 export interface OverlayDashboardSnapshot {
@@ -38,6 +54,8 @@ export type OverlayCommand =
   | { type: 'OVERLAY_CONFIG_UPDATED'; config: OverlayWidgetsConfig }
   | { type: 'DASHBOARD_SNAPSHOT'; snapshot: OverlayDashboardSnapshot }
   | { type: 'PLAIN_DESKTOP_CHANGED'; plainDesktop: boolean }
+  | { type: 'TOP_PILL_LAYOUT_UPDATED'; layout: TopPillLayout }
+  | { type: 'COMPANION_LAYOUT_UPDATED'; layout: CompanionOverlayLayout }
   | { type: 'REQUEST_SNAPSHOT' }
   | { type: 'STOP_ALARM' }
   | { type: 'TOGGLE_TIMER_PAUSE' }
@@ -59,17 +77,32 @@ export type OverlayCommand =
   | { type: 'OPEN_GRINDBOT' }
   | { type: 'OPEN_NOTES' }
   | { type: 'OPEN_PLANS' }
+  | { type: 'OPEN_STATS' }
+  | { type: 'OPEN_LEADERBOARD' }
   | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' };
 
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';
 export const OVERLAY_SNAPSHOT_STORAGE_KEY = 'grindboard_overlay_snapshot';
 export const OVERLAY_PLAIN_DESKTOP_KEY = 'grindboard_overlay_plain_desktop';
+export const TOP_PILL_LAYOUT_STORAGE_KEY = 'grindboard_top_pill_layout_v1';
+export const COMPANION_OVERLAY_LAYOUT_STORAGE_KEY = 'grindboard_companion_overlay_layout_v1';
 export const OVERLAY_BROADCAST_CHANNEL = 'grindboard-overlay-sync';
 
 export const DEFAULT_OVERLAY_WIDGETS: OverlayWidgetsConfig = {
   topPill: false,
   companion: false,
-  quickToggles: false,
+};
+
+export const DEFAULT_TOP_PILL_LAYOUT: TopPillLayout = {
+  dx: 0,
+  y: 10,
+  locked: true,
+};
+
+export const DEFAULT_COMPANION_OVERLAY_LAYOUT: CompanionOverlayLayout = {
+  x: null,
+  y: null,
+  locked: true,
 };
 
 export function normalizeOverlayWidgetsConfig(raw: unknown): OverlayWidgetsConfig {
@@ -78,7 +111,6 @@ export function normalizeOverlayWidgetsConfig(raw: unknown): OverlayWidgetsConfi
   return {
     topPill: Boolean(obj.topPill),
     companion: Boolean(obj.companion),
-    quickToggles: Boolean(obj.quickToggles),
   };
 }
 
@@ -131,21 +163,6 @@ export async function tauriListen<T = unknown>(
   }
 }
 
-export async function tauriStartDraggingCurrentWindow(): Promise<void> {
-  if (typeof window === 'undefined') return;
-  const w = window as unknown as {
-    __TAURI__?: { window?: { getCurrentWindow?: () => { startDragging?: () => Promise<void> } } };
-  };
-  try {
-    const cur = w.__TAURI__?.window?.getCurrentWindow?.();
-    if (cur?.startDragging) {
-      await cur.startDragging();
-      return;
-    }
-  } catch {}
-  await tauriInvoke('plugin:window|start_dragging');
-}
-
 export function readOverlayWidgetsConfig(): OverlayWidgetsConfig {
   if (typeof window === 'undefined') return { ...DEFAULT_OVERLAY_WIDGETS };
   try {
@@ -164,17 +181,6 @@ export function readPlainDesktopMode(): boolean {
   } catch {
     return false;
   }
-}
-
-export function writePlainDesktopMode(plainDesktop: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(OVERLAY_PLAIN_DESKTOP_KEY, plainDesktop ? '1' : '0');
-  } catch {}
-  window.dispatchEvent(
-    new CustomEvent('grindboard-plain-desktop', { detail: plainDesktop }),
-  );
-  broadcastOverlayMessage({ type: 'PLAIN_DESKTOP_CHANGED', plainDesktop });
 }
 
 export function broadcastOverlayMessage(msg: OverlayCommand): void {
@@ -199,9 +205,170 @@ export async function saveOverlayWidgetsConfig(
     window.dispatchEvent(new CustomEvent('grindboard-overlay-config', { detail: normalized }));
   }
   if (options.syncRust !== false && isTauriDesktop()) {
-    await tauriInvoke('set_overlay_widgets', { config: normalized });
+    await tauriInvoke('set_overlay_widgets', {
+      config: { ...normalized, quickToggles: false },
+    });
   }
   return normalized;
+}
+
+export function readTopPillLayout(): TopPillLayout {
+  if (typeof window === 'undefined') return { ...DEFAULT_TOP_PILL_LAYOUT };
+  try {
+    const raw = localStorage.getItem(TOP_PILL_LAYOUT_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_TOP_PILL_LAYOUT };
+    const parsed = JSON.parse(raw) as Partial<TopPillLayout>;
+    return {
+      dx: typeof parsed.dx === 'number' && Number.isFinite(parsed.dx) ? parsed.dx : 0,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : 10,
+      locked: typeof parsed.locked === 'boolean' ? parsed.locked : true,
+    };
+  } catch {
+    return { ...DEFAULT_TOP_PILL_LAYOUT };
+  }
+}
+
+export function saveTopPillLayout(layout: TopPillLayout): TopPillLayout {
+  const clean: TopPillLayout = {
+    dx: Math.round(Number(layout.dx) || 0),
+    y: Math.max(4, Math.round(Number(layout.y) || 10)),
+    locked: Boolean(layout.locked),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TOP_PILL_LAYOUT_STORAGE_KEY, JSON.stringify(clean));
+    } catch {}
+    window.dispatchEvent(new CustomEvent('grindboard-top-pill-layout', { detail: clean }));
+    broadcastOverlayMessage({ type: 'TOP_PILL_LAYOUT_UPDATED', layout: clean });
+  }
+  return clean;
+}
+
+export function useTopPillLayout(): [TopPillLayout, (next: TopPillLayout) => void] {
+  const [layout, setLayout] = useState<TopPillLayout>(DEFAULT_TOP_PILL_LAYOUT);
+
+  useEffect(() => {
+    setLayout(readTopPillLayout());
+
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<TopPillLayout>).detail;
+      if (detail) setLayout(detail);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === TOP_PILL_LAYOUT_STORAGE_KEY) {
+        setLayout(readTopPillLayout());
+      }
+    };
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
+        : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data as OverlayCommand;
+        if (msg?.type === 'TOP_PILL_LAYOUT_UPDATED' && msg.layout) {
+          setLayout(msg.layout);
+        }
+      };
+    }
+
+    window.addEventListener('grindboard-top-pill-layout', onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('grindboard-top-pill-layout', onCustom);
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, []);
+
+  const update = (next: TopPillLayout) => {
+    const clean = saveTopPillLayout(next);
+    setLayout(clean);
+  };
+
+  return [layout, update];
+}
+
+export function readCompanionOverlayLayout(): CompanionOverlayLayout {
+  if (typeof window === 'undefined') return { ...DEFAULT_COMPANION_OVERLAY_LAYOUT };
+  try {
+    const raw = localStorage.getItem(COMPANION_OVERLAY_LAYOUT_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_COMPANION_OVERLAY_LAYOUT };
+    const parsed = JSON.parse(raw) as Partial<CompanionOverlayLayout>;
+    return {
+      x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
+      y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
+      locked: typeof parsed.locked === 'boolean' ? parsed.locked : true,
+    };
+  } catch {
+    return { ...DEFAULT_COMPANION_OVERLAY_LAYOUT };
+  }
+}
+
+export function saveCompanionOverlayLayout(
+  layout: CompanionOverlayLayout,
+): CompanionOverlayLayout {
+  const clean: CompanionOverlayLayout = {
+    x: typeof layout.x === 'number' && Number.isFinite(layout.x) ? Math.round(layout.x) : null,
+    y: typeof layout.y === 'number' && Number.isFinite(layout.y) ? Math.round(layout.y) : null,
+    locked: Boolean(layout.locked),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(COMPANION_OVERLAY_LAYOUT_STORAGE_KEY, JSON.stringify(clean));
+    } catch {}
+    window.dispatchEvent(new CustomEvent('grindboard-companion-overlay-layout', { detail: clean }));
+    broadcastOverlayMessage({ type: 'COMPANION_LAYOUT_UPDATED', layout: clean });
+  }
+  return clean;
+}
+
+export function useCompanionOverlayLayout(): [
+  CompanionOverlayLayout,
+  (next: CompanionOverlayLayout) => void,
+] {
+  const [layout, setLayout] = useState<CompanionOverlayLayout>(DEFAULT_COMPANION_OVERLAY_LAYOUT);
+
+  useEffect(() => {
+    setLayout(readCompanionOverlayLayout());
+
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<CompanionOverlayLayout>).detail;
+      if (detail) setLayout(detail);
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === COMPANION_OVERLAY_LAYOUT_STORAGE_KEY) {
+        setLayout(readCompanionOverlayLayout());
+      }
+    };
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(OVERLAY_BROADCAST_CHANNEL)
+        : null;
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data as OverlayCommand;
+        if (msg?.type === 'COMPANION_LAYOUT_UPDATED' && msg.layout) {
+          setLayout(msg.layout);
+        }
+      };
+    }
+
+    window.addEventListener('grindboard-companion-overlay-layout', onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('grindboard-companion-overlay-layout', onCustom);
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, []);
+
+  const update = (next: CompanionOverlayLayout) => {
+    const clean = saveCompanionOverlayLayout(next);
+    setLayout(clean);
+  };
+
+  return [layout, update];
 }
 
 export function readOverlaySnapshot(): OverlayDashboardSnapshot | null {
@@ -252,11 +419,6 @@ export function subscribeWallpaperOccluded(
   };
 }
 
-/**
- * Tracks whether each overlay widget is currently taking over on screen.
- * When a widget is enabled in Tauri desktop AND the user is NOT viewing the plain desktop,
- * the corresponding desktop-wallpaper copy hides to eliminate duplicates.
- */
 export function useDesktopOverlayVisibility(): {
   isDesktop: boolean;
   overlayWidgets: OverlayWidgetsConfig;
@@ -333,7 +495,7 @@ export function useDesktopOverlayVisibility(): {
   }, []);
 
   const isOverlayActiveFor = (key: OverlayWidgetKey) =>
-    isDesktop && overlayWidgets[key] && !plainDesktop;
+    isDesktop && Boolean(overlayWidgets[key]) && !plainDesktop;
 
   return { isDesktop, overlayWidgets, plainDesktop, isOverlayActiveFor };
 }

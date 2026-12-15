@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef } from 'react';
-import { Play, Sparkles, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X } from 'lucide-react';
+import { Play, Sparkles, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X, StickyNote, Map as MapIcon } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -18,6 +18,7 @@ interface GrindBotRadialMenuProps {
   accentHex: string;
   glowRgba: string;
   isMobile: boolean;
+  isOverlayMode?: boolean;
   isHiddenMode: boolean;
   isDesktopLocked: boolean;
   hasCustomDesktopPos: boolean;
@@ -29,6 +30,8 @@ interface GrindBotRadialMenuProps {
   onOpenRanks: () => void;
   onToggleFocusMode: () => void;
   onOpenStats: () => void;
+  onOpenNotes?: () => void;
+  onOpenRoadmap?: () => void;
   onToggleDesktopLock: () => void;
   onResetDesktopPos: () => void;
 }
@@ -39,6 +42,7 @@ export default function GrindBotRadialMenu({
   accentHex,
   glowRgba,
   isMobile,
+  isOverlayMode = false,
   isHiddenMode,
   isDesktopLocked,
   hasCustomDesktopPos,
@@ -50,10 +54,85 @@ export default function GrindBotRadialMenu({
   onOpenRanks,
   onToggleFocusMode,
   onOpenStats,
+  onOpenNotes,
+  onOpenRoadmap,
   onToggleDesktopLock,
   onResetDesktopPos,
 }: GrindBotRadialMenuProps) {
-  const items: RadialMenuItem[] = [
+  const items: RadialMenuItem[] = isOverlayMode
+    ? [
+        {
+          id: 'focus',
+          label: hasPendingFocus ? 'Focus Quest' : '25m Sprint',
+          icon: <Play className="w-4 h-4 fill-current" />,
+          accent: '#34d399',
+          onSelect: onStartFocus,
+        },
+        ...(onOpenNotes
+          ? [
+              {
+                id: 'notes',
+                label: 'Notes',
+                icon: <StickyNote className="w-4 h-4" />,
+                accent: '#fde047',
+                onSelect: onOpenNotes,
+              },
+            ]
+          : []),
+        ...(onOpenRoadmap
+          ? [
+              {
+                id: 'roadmap',
+                label: 'Plan Day',
+                icon: <MapIcon className="w-4 h-4" />,
+                accent: '#818cf8',
+                onSelect: onOpenRoadmap,
+              },
+            ]
+          : []),
+        {
+          id: 'system',
+          label: 'System',
+          icon: <Sparkles className="w-4 h-4" />,
+          accent: accentHex,
+          onSelect: onOpenSystem,
+        },
+        {
+          id: 'skins',
+          label: 'Switch Hero',
+          icon: <Palette className="w-4 h-4" />,
+          accent: '#f472b6',
+          onSelect: onOpenSkins,
+        },
+        {
+          id: 'lock',
+          label: isDesktopLocked ? 'Move Pos' : 'Lock Pos',
+          icon: isDesktopLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />,
+          active: !isDesktopLocked,
+          accent: isDesktopLocked ? '#38bdf8' : '#f59e0b',
+          onSelect: onToggleDesktopLock,
+        },
+        ...(hasCustomDesktopPos
+          ? [
+              {
+                id: 'reset-pos',
+                label: 'Reset Pos',
+                icon: <RotateCcw className="w-4 h-4" />,
+                accent: '#fb7185',
+                onSelect: onResetDesktopPos,
+              },
+            ]
+          : [
+              {
+                id: 'ranks',
+                label: 'GrindBoard',
+                icon: <Trophy className="w-4 h-4" />,
+                accent: '#fbbf24',
+                onSelect: onOpenRanks,
+              },
+            ]),
+      ]
+    : [
     {
       id: 'focus',
       label: hasPendingFocus ? 'Focus Quest' : '25m Sprint',
@@ -136,7 +215,8 @@ export default function GrindBotRadialMenu({
 
   return (
     <div
-      className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none"
+      data-overlay-interactive="true"
+      className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[2px] animate-in fade-in duration-150 touch-none pointer-events-auto"
       onPointerDown={(e) => {
         backdropPointerDownRef.current = e.target === e.currentTarget;
       }}
@@ -154,6 +234,7 @@ export default function GrindBotRadialMenu({
       }}
     >
       <div
+        data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
         style={{
           left: centerX,

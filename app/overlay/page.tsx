@@ -12,7 +12,6 @@ import {
   OverlayCommand,
   OverlayDashboardSnapshot,
   OverlayInteractiveRect,
-  OverlayWidgetKey,
   OverlayWidgetsConfig,
   broadcastOverlayMessage,
   isTauriDesktop,
@@ -20,6 +19,8 @@ import {
   readOverlaySnapshot,
   readOverlayWidgetsConfig,
   tauriInvoke,
+  useCompanionOverlayLayout,
+  useTopPillLayout,
 } from '@/lib/desktopOverlay';
 
 const DynamicTopFloatingPill = dynamic(
@@ -31,26 +32,10 @@ const DynamicGrindBot = dynamic(() => import('@/components/GrindBot'), {
   ssr: false,
 });
 
-const DynamicQuickToggles = dynamic(
-  () => import('@/components/overlay/QuickTogglesOverlayWidget'),
-  { ssr: false },
-);
-
-const OVERLAY_POSITIONS_KEY = 'grindboard_overlay_screen_positions_v2';
-
-interface WidgetAnchorPos {
-  x: number; // CSS px relative to primary work-area left
-  y: number; // CSS px relative to primary work-area top
-}
-
-type SavedOverlayPositions = Record<OverlayWidgetKey, WidgetAnchorPos>;
-
-function getDefaultPositions(workCssW: number, workCssH: number): SavedOverlayPositions {
-  return {
-    topPill: { x: Math.max(12, Math.round((workCssW - 320) / 2)), y: 10 },
-    quickToggles: { x: Math.max(12, workCssW - 248), y: 12 },
-    companion: { x: Math.max(12, workCssW - 180), y: Math.max(80, workCssH - 210) },
-  };
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 function readInitialSnapshotFromDashboardStorage(): OverlayDashboardSnapshot {
@@ -103,27 +88,19 @@ export default function OverlayPage() {
     w: number;
     h: number;
   }>({ x: 0, y: 0, w: 1920, h: 1040 });
-  const [positions, setPositions] = useState<SavedOverlayPositions>(() =>
-    getDefaultPositions(1920, 1040),
-  );
   const [windowOriginCss, setWindowOriginCss] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const [topPillLayout] = useTopPillLayout();
+  const [companionLayout] = useCompanionOverlayLayout();
+  const [pillDragPreview, setPillDragPreview] = useState<{ dx: number; y: number } | null>(null);
+  const [isPillDragging, setIsPillDragging] = useState(false);
+  const [isCompanionDragging, setIsCompanionDragging] = useState(false);
   const [isPillExpanded, setIsPillExpanded] = useState(false);
   const [isCompanionPopoverOpen, setIsCompanionPopoverOpen] = useState(false);
-  const [draggingKey, setDraggingKey] = useState<OverlayWidgetKey | null>(null);
+  const [isCompanionFullscreen, setIsCompanionFullscreen] = useState(false);
 
-  const topPillRef = useRef<HTMLDivElement>(null);
-  const togglesRef = useRef<HTMLDivElement>(null);
-  const companionRef = useRef<HTMLDivElement>(null);
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevExpandedAnyRef = useRef(false);
-
-  const dragSessionRef = useRef<{
-    key: OverlayWidgetKey;
-    startScreenX: number;
-    startScreenY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
 
   // Ensure completely transparent html/body with zero scrollbars
   useEffect(() => {
@@ -137,7 +114,7 @@ export default function OverlayPage() {
     setConfig(readOverlayWidgetsConfig());
     setSnapshot(readInitialSnapshotFromDashboardStorage());
 
-    const loadBoundsAndPositions = async () => {
+    const loadBounds = async () => {
       const dpr = window.devicePixelRatio || 1;
       let wa = {
         x: 0,
@@ -156,25 +133,9 @@ export default function OverlayPage() {
         }
       }
       setWorkAreaPhys(wa);
-      const cssW = Math.round(wa.w / dpr);
-      const cssH = Math.round(wa.h / dpr);
-      const defaults = getDefaultPositions(cssW, cssH);
-      try {
-        const savedRaw = localStorage.getItem(OVERLAY_POSITIONS_KEY);
-        if (savedRaw) {
-          const parsed = JSON.parse(savedRaw) as Partial<SavedOverlayPositions>;
-          setPositions({
-            topPill: parsed.topPill || defaults.topPill,
-            quickToggles: parsed.quickToggles || defaults.quickToggles,
-            companion: parsed.companion || defaults.companion,
-          });
-          return;
-        }
-      } catch {}
-      setPositions(defaults);
     };
 
-    void loadBoundsAndPositions();
+    void loadBounds();
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
 
     const onStorage = (e: StorageEvent) => {
@@ -215,12 +176,37 @@ export default function OverlayPage() {
     };
   }, []);
 
+  const isAnyDragging = isPillDragging || isCompanionDragging;
+  const effectiveFullArea = isAnyDragging || isCompanionFullscreen;
+
   const syncLayoutToTauri = useCallback(() => {
     if (!isTauriDesktop()) return;
     const dpr = window.devicePixelRatio || 1;
     const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
     const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
     const pad = 10;
+
+    if (isCompanionFullscreen) {
+      setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
+      void tauriInvoke('update_overlay_layout', {
+        x: workAreaPhys.x,
+        y: workAreaPhys.y,
+        width: workAreaPhys.w,
+        height: workAreaPhys.h,
+        rects: [
+          {
+            x: workAreaPhys.x,
+            y: workAreaPhys.y,
+            width: workAreaPhys.w,
+            height: workAreaPhys.h,
+          },
+        ],
+      });
+      return;
+    }
+
+    const originOffsetX = isAnyDragging ? 0 : windowOriginCss.x;
+    const originOffsetY = isAnyDragging ? 0 : windowOriginCss.y;
 
     const interactiveEls = Array.from(
       document.querySelectorAll<HTMLElement>('[data-overlay-interactive="true"]'),
@@ -236,8 +222,8 @@ export default function OverlayPage() {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
 
-      const absCssX = windowOriginCss.x + rect.left;
-      const absCssY = windowOriginCss.y + rect.top;
+      const absCssX = originOffsetX + rect.left;
+      const absCssY = originOffsetY + rect.top;
       const left = Math.max(0, Math.floor(absCssX - pad));
       const top = Math.max(0, Math.floor(absCssY - pad));
       const right = Math.min(workCssW, Math.ceil(absCssX + rect.width + pad));
@@ -259,8 +245,8 @@ export default function OverlayPage() {
     }
 
     // During drag, expand overlay window to full work area so widgets glide freely without edge clipping
-    if (draggingKey) {
-      setWindowOriginCss({ x: 0, y: 0 });
+    if (isAnyDragging) {
+      setWindowOriginCss((prev) => (prev.x === 0 && prev.y === 0 ? prev : { x: 0, y: 0 }));
       void tauriInvoke('update_overlay_layout', {
         x: workAreaPhys.x,
         y: workAreaPhys.y,
@@ -292,7 +278,15 @@ export default function OverlayPage() {
       height: nextWinPhysH,
       rects: interactiveRects,
     });
-  }, [draggingKey, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [isAnyDragging, isCompanionFullscreen, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+
+  // Ensure non-stealing focus mode is restored whenever fullscreen modals close
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    if (!isCompanionFullscreen && !isCompanionPopoverOpen && !isPillExpanded) {
+      void tauriInvoke('set_overlay_focusable', { focusable: false });
+    }
+  }, [isCompanionFullscreen, isCompanionPopoverOpen, isPillExpanded]);
 
   // Schedule layout measurement & resize immediately on expand, and slightly after collapse animation
   useEffect(() => {
@@ -300,7 +294,7 @@ export default function OverlayPage() {
       clearTimeout(shrinkTimerRef.current);
       shrinkTimerRef.current = null;
     }
-    const expandedAny = isPillExpanded || isCompanionPopoverOpen;
+    const expandedAny = isPillExpanded || isCompanionPopoverOpen || isCompanionFullscreen;
     const wasExpanded = prevExpandedAnyRef.current;
     prevExpandedAnyRef.current = expandedAny;
 
@@ -318,10 +312,13 @@ export default function OverlayPage() {
     };
   }, [
     config,
-    positions,
+    topPillLayout,
+    companionLayout,
+    pillDragPreview,
     isPillExpanded,
     isCompanionPopoverOpen,
-    draggingKey,
+    isCompanionFullscreen,
+    isAnyDragging,
     snapshot.isAlarmPlaying,
     snapshot.timerEndAt,
     snapshot.stopwatchStartTime,
@@ -356,71 +353,48 @@ export default function OverlayPage() {
     };
   }, [config, syncLayoutToTauri]);
 
-  // Smooth screen-space dragging for any overlay widget
-  const startWidgetDrag = (key: OverlayWidgetKey) => (e: React.PointerEvent) => {
-    e.preventDefault();
-    setDraggingKey(key);
-    dragSessionRef.current = {
-      key,
-      startScreenX: e.screenX,
-      startScreenY: e.screenY,
-      origX: positions[key].x,
-      origY: positions[key].y,
-    };
-  };
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
+  const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
+  const activeOrigin = effectiveFullArea ? { x: 0, y: 0 } : windowOriginCss;
 
-  useEffect(() => {
-    if (!draggingKey) return;
-    const dpr = window.devicePixelRatio || 1;
-    const maxCssW = Math.max(320, Math.round(workAreaPhys.w / dpr) - 60);
-    const maxCssH = Math.max(240, Math.round(workAreaPhys.h / dpr) - 60);
+  const activePillDx = pillDragPreview ? pillDragPreview.dx : topPillLayout.dx;
+  const activePillY = pillDragPreview ? pillDragPreview.y : topPillLayout.y;
 
-    const onMove = (e: PointerEvent) => {
-      const sess = dragSessionRef.current;
-      if (!sess) return;
-      const dx = e.screenX - sess.startScreenX;
-      const dy = e.screenY - sess.startScreenY;
-      const nextX = Math.max(4, Math.min(maxCssW, Math.round(sess.origX + dx)));
-      const nextY = Math.max(4, Math.min(maxCssH, Math.round(sess.origY + dy)));
-      setPositions((prev) => ({
-        ...prev,
-        [sess.key]: { x: nextX, y: nextY },
-      }));
-    };
-
-    const onUp = () => {
-      dragSessionRef.current = null;
-      setDraggingKey(null);
-      setPositions((latest) => {
-        try {
-          localStorage.setItem(OVERLAY_POSITIONS_KEY, JSON.stringify(latest));
-        } catch {}
-        return latest;
-      });
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-  }, [draggingKey, workAreaPhys.h, workAreaPhys.w]);
-
-  const activeOrigin = draggingKey ? { x: 0, y: 0 } : windowOriginCss;
+  const defaultCompX = Math.max(12, workCssW - 180);
+  const defaultCompY = Math.max(80, workCssH - 210);
+  const compX =
+    companionLayout.x !== null
+      ? Math.max(4, Math.min(Math.max(12, workCssW - 120), companionLayout.x))
+      : defaultCompX;
+  const compY =
+    companionLayout.y !== null
+      ? Math.max(4, Math.min(Math.max(80, workCssH - 130), companionLayout.y))
+      : defaultCompY;
 
   return (
-    <main className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none">
+    <main
+      onFocusCapture={(e) => {
+        if (isTauriDesktop() && isEditableElement(e.target)) {
+          void tauriInvoke('set_overlay_focusable', { focusable: true });
+        }
+      }}
+      onBlurCapture={(e) => {
+        if (!isTauriDesktop()) return;
+        if (isEditableElement(e.target) && !isEditableElement(e.relatedTarget)) {
+          void tauriInvoke('set_overlay_focusable', { focusable: false });
+        }
+      }}
+      className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
+    >
       {config.topPill && (
         <div
-          ref={topPillRef}
           style={{
-            left: positions.topPill.x - activeOrigin.x,
-            top: positions.topPill.y - activeOrigin.y,
+            left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
+            top: activePillY - activeOrigin.y,
+            transform: 'translateX(-50%)',
           }}
-          className="fixed z-30 pointer-events-auto"
+          className="fixed z-30 pointer-events-none"
         >
           <DynamicTopFloatingPill
             isOverlayMode={true}
@@ -430,36 +404,22 @@ export default function OverlayPage() {
             overlayStopwatchStartTime={snapshot.stopwatchStartTime}
             overlayStopwatchPausedSecs={snapshot.stopwatchPausedSecs}
             overlayAlarmPlaying={snapshot.isAlarmPlaying}
-            onDragHandlePointerDown={startWidgetDrag('topPill')}
             onExpandChange={setIsPillExpanded}
-          />
-        </div>
-      )}
-
-      {config.quickToggles && (
-        <div
-          ref={togglesRef}
-          style={{
-            left: positions.quickToggles.x - activeOrigin.x,
-            top: positions.quickToggles.y - activeOrigin.y,
-          }}
-          className="fixed z-20 pointer-events-auto"
-        >
-          <DynamicQuickToggles
-            snapshot={snapshot}
-            onDragHandlePointerDown={startWidgetDrag('quickToggles')}
+            onDragStateChange={setIsPillDragging}
+            onDragPreviewChange={setPillDragPreview}
+            workAreaWidthCss={workCssW}
+            workAreaHeightCss={workCssH}
           />
         </div>
       )}
 
       {config.companion && (
         <div
-          ref={companionRef}
           style={{
-            left: positions.companion.x - activeOrigin.x,
-            top: positions.companion.y - activeOrigin.y,
+            left: compX - activeOrigin.x,
+            top: compY - activeOrigin.y,
           }}
-          className="fixed z-30 pointer-events-auto"
+          className={`fixed ${isCompanionFullscreen ? 'z-40' : 'z-30'} pointer-events-none`}
         >
           <DynamicGrindBot
             isOverlayMode={true}
@@ -468,8 +428,12 @@ export default function OverlayPage() {
             overlayDailyGoalMins={snapshot.grindBotDailyFocusGoalMins}
             overlayPendingCount={snapshot.pendingTargetsCount}
             overlayAlarmPlaying={snapshot.isAlarmPlaying}
-            onDragHandlePointerDown={startWidgetDrag('companion')}
+            overlayAnchorPos={{ x: compX, y: compY }}
+            overlayOriginCss={activeOrigin}
+            overlayWorkAreaCss={{ width: workCssW, height: workCssH }}
             onPopoverChange={setIsCompanionPopoverOpen}
+            onFullscreenOverlayChange={setIsCompanionFullscreen}
+            onDragActiveChange={setIsCompanionDragging}
           />
         </div>
       )}

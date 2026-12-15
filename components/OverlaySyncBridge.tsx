@@ -243,6 +243,16 @@ export default function OverlaySyncBridge({
         case 'OPEN_PLANS':
           useDashboardStore.setState({ isPlansOpen: true });
           break;
+        case 'OPEN_STATS':
+          useDashboardStore.setState({ isStatsOpen: true });
+          break;
+        case 'OPEN_LEADERBOARD':
+          useDashboardStore.setState({
+            isSettingsOpen: true,
+            settingsActiveTab: 'connect',
+            connectInitialTab: 'leaderboard',
+          });
+          break;
         case 'STORE_REHYDRATE':
           if (msg.target === 'notes') {
             void useNoteStore.persist.rehydrate();

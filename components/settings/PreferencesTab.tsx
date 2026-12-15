@@ -569,31 +569,24 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
               </span>
             </div>
             <p className="text-[9px] md:text-[10px] text-white/60 px-1 leading-snug break-words">
-              Pin clickable floating widgets above other apps and fullscreen windows without stealing keyboard focus. Drag each widget to move it.
+              Pin clickable floating widgets above other apps without stealing focus. Top Pill stays centered by default; unlock to drag either widget anywhere.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mt-0.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-0.5">
               {[
                 {
                   key: 'topPill' as OverlayWidgetKey,
                   icon: TimerIcon,
                   label: 'Top Pill',
-                  desc: 'Status, live timer & stop-alarm pill',
+                  desc: 'Centered status, timer & stopwatch drawer',
                   color: 'text-sky-400',
                 },
                 {
                   key: 'companion' as OverlayWidgetKey,
                   icon: Sparkles,
                   label: 'Companion',
-                  desc: 'Floating desk companion widget',
+                  desc: 'Movable companion (hold for Notes & Plan Day)',
                   color: 'text-amber-300',
-                },
-                {
-                  key: 'quickToggles' as OverlayWidgetKey,
-                  icon: Sliders,
-                  label: 'Quick Toggle Buttons',
-                  desc: 'Timer, hide & wallpaper controls',
-                  color: 'text-emerald-400',
                 },
               ].map(({ key, icon: Icon, label, desc, color }) => {
                 const enabled = overlayWidgets[key];
