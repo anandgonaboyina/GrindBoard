@@ -15,6 +15,11 @@ import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import RoadmapNotesModal from '@/components/modals/roadmap/RoadmapNotesModal';
 import { InlineLatexPreview, useKatex } from '@/components/notes/LatexMarkdownEngine';
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
+import {
+  PENDING_ROADMAP_RESTORE_NOTE_KEY,
+  readSessionRoadmapNote,
+  saveSessionRoadmapNote,
+} from '@/lib/desktopOverlay';
 
 const ROADMAP_THEME_KEY = 'grindboard_roadmap_theme';
 const LAST_ROADMAP_ID_KEY = 'grindboard_last_active_roadmap_id';
@@ -67,6 +72,17 @@ const saveRoadmapViewState = (roadmapId: string, state: SavedRoadmapViewState) =
 
 const hasNodeInTree = (nodes: RoadmapItem[], targetId: string): boolean =>
   nodes.some(n => n.id === targetId || (n.subItems ? hasNodeInTree(n.subItems, targetId) : false));
+
+const findNodeInTree = (nodes: RoadmapItem[], targetId: string): RoadmapItem | null => {
+  for (const n of nodes) {
+    if (n.id === targetId) return n;
+    if (n.subItems) {
+      const found = findNodeInTree(n.subItems, targetId);
+      if (found) return found;
+    }
+  }
+  return null;
+};
 
 // --- Helper Functions ---
 const generateId = () =>
@@ -755,9 +771,35 @@ export default function RoadmapManager() {
       if (restoredForIdRef.current !== targetId || justOpened) {
         applySavedViewForRoadmap(targetRoadmap);
       }
+
+      if (justOpened && typeof window !== 'undefined') {
+        try {
+          if (localStorage.getItem(PENDING_ROADMAP_RESTORE_NOTE_KEY) === '1') {
+            localStorage.removeItem(PENDING_ROADMAP_RESTORE_NOTE_KEY);
+            const savedNote = readSessionRoadmapNote();
+            if (savedNote) {
+              const targetRm = roadmaps.find(r => r.id === savedNote.roadmapId);
+              const foundNode = targetRm ? findNodeInTree(targetRm.nodes, savedNote.nodeId) : null;
+              if (targetRm && foundNode) {
+                setActiveRoadmapId(targetRm.id);
+                localStorage.setItem(LAST_ROADMAP_ID_KEY, targetRm.id);
+                setFullScreenNote(foundNode);
+              }
+            }
+          }
+        } catch {}
+      }
+      if (!isPlansOpen) {
+        setFullScreenNote(null);
+      }
     }
     wasPlansOpenRef.current = isPlansOpen;
   }, [_hasHydrated, isPlansOpen, roadmaps, activeRoadmapId, setRoadmaps]);
+
+  useEffect(() => {
+    if (!fullScreenNote || !activeRoadmapId) return;
+    saveSessionRoadmapNote(activeRoadmapId, fullScreenNote.id);
+  }, [fullScreenNote?.id, activeRoadmapId]);
 
   const selectRoadmap = (id: string) => {
     setActiveRoadmapId(id);
@@ -1093,8 +1135,10 @@ export default function RoadmapManager() {
   const currentSectionNode = displayedRoadmap.nodes[selectedSectionIndex] || null;
 
   return (
-    <div className={`fixed inset-0 sm:inset-2 md:inset-3 z-[1000] flex items-center justify-center animate-in fade-in duration-200 pointer-events-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
-      <div className={`pointer-events-auto relative w-full h-[90vh] md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200' : 'bg-[#090e17] sm:border sm:border-slate-800'}`}>
+    <>
+      {!fullScreenNote && (
+        <div className={`fixed inset-0 sm:inset-2 md:inset-3 z-[1000] flex items-center justify-center animate-in fade-in duration-200 pointer-events-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
+          <div data-overlay-interactive="true" className={`pointer-events-auto relative w-full h-[90vh] md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200' : 'bg-[#090e17] sm:border sm:border-slate-800'}`}>
 
         {/* --- HEADER --- */}
         <div className={`px-3 sm:px-5 py-2.5 sm:py-3 border-b shrink-0 flex justify-between items-center gap-2 relative z-50 ${isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#0f172a]'}`}>
@@ -1613,6 +1657,8 @@ export default function RoadmapManager() {
           </div>
         </div>
       )}
+        </div>
+      )}
 
       {/* --- EXPORT RAW / PDF MODAL --- */}
       <NoteExportModal
@@ -1659,7 +1705,6 @@ export default function RoadmapManager() {
           selectRoadmap(importedRoadmap.id);
         }}
       />
-      
-    </div>
+    </>
   );
 }

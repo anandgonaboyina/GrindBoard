@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useIsLivelyWallpaper } from '@/lib/desktopOverlay';
 
 interface ScrollableHorizontalWithArrowsProps {
   children: React.ReactNode;
@@ -10,6 +11,7 @@ interface ScrollableHorizontalWithArrowsProps {
 }
 
 export default function ScrollableHorizontalWithArrows({ children, className = '', hideArrows = false }: ScrollableHorizontalWithArrowsProps) {
+  const isLivelyHost = useIsLivelyWallpaper();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -103,6 +105,7 @@ export default function ScrollableHorizontalWithArrows({ children, className = '
   const startScrollLeft = useRef(0);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (!isLivelyHost) return;
     stopArrowScroll();
     const target = e.target as HTMLElement;
     if (e.button !== 0 || target.tagName.toLowerCase() === 'input' || target.tagName.toLowerCase() === 'textarea' || target.closest('button')) return;
@@ -140,8 +143,8 @@ export default function ScrollableHorizontalWithArrows({ children, className = '
 
   return (
     <div className={`relative w-full group ${className}`}>
-      {/* Left Arrow */}
-      {!hideArrows && canScrollLeft && (
+      {/* Left Arrow (Lively Wallpaper host only) */}
+      {isLivelyHost && !hideArrows && canScrollLeft && (
         <button
           onPointerDown={(e) => handleArrowPointerDown('left', e)}
           onPointerUp={handleArrowPointerUpOrLeave}
@@ -158,21 +161,23 @@ export default function ScrollableHorizontalWithArrows({ children, className = '
       <div
         ref={scrollRef}
         onScroll={checkScroll}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        className="w-full overflow-x-auto scrollbar-hide snap-x snap-mandatory flex touch-pan-x"
-        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+        onPointerDown={isLivelyHost ? handlePointerDown : undefined}
+        onPointerMove={isLivelyHost ? handlePointerMove : undefined}
+        onPointerUp={isLivelyHost ? handlePointerUp : undefined}
+        onPointerCancel={isLivelyHost ? handlePointerUp : undefined}
+        onPointerLeave={isLivelyHost ? handlePointerUp : undefined}
+        className={`w-full overflow-x-auto snap-x snap-mandatory flex touch-pan-x ${
+          isLivelyHost ? 'scrollbar-hide' : ''
+        }`}
+        style={isLivelyHost ? { scrollbarWidth: 'none', msOverflowStyle: 'none' } : undefined}
       >
         <div className="flex gap-4 p-2 mx-auto">
           {children}
         </div>
       </div>
 
-      {/* Right Arrow */}
-      {!hideArrows && canScrollRight && (
+      {/* Right Arrow (Lively Wallpaper host only) */}
+      {isLivelyHost && !hideArrows && canScrollRight && (
         <button
           onPointerDown={(e) => handleArrowPointerDown('right', e)}
           onPointerUp={handleArrowPointerUpOrLeave}

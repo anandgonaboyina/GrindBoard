@@ -106,7 +106,9 @@ export default function Stopwatch({
     }
     updateInteraction();
     forcePushTimerState();
-    if (typeof window !== 'undefined' && window.innerWidth < 768) setTimeout(() => useDashboardStore.setState({ isStopwatchOpen: false }), 3000);
+    if (!forceVisible && typeof window !== 'undefined' && window.innerWidth < 768) {
+      setTimeout(() => useDashboardStore.setState({ isStopwatchOpen: false }), 3000);
+    }
 
     if ((store.enableAlarmSound ?? true) && typeof window !== 'undefined') {
       unlockAlarmAudio(store.alarmSound);
@@ -175,9 +177,11 @@ export default function Stopwatch({
     return secs >= 3600 ? `${pad(Math.floor(secs/3600))}:${pad(Math.floor((secs%3600)/60))}:${pad(secs%60)}` : `${pad(Math.floor(secs/60))}:${pad(secs%60)}`;
   };
 
+  const isInlineDrawer = isOverlayMode || forceVisible;
+
   return (
-    <div className={`relative pointer-events-auto select-none ${forceVisible || store.isStopwatchOpen ? '' : 'hidden'}`}>
-      <div className={`${forceVisible ? 'w-full rounded-2xl bg-transparent border-0 shadow-none' : 'md:min-w-[160px] w-[160px] rounded-3xl glass-panel border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.4)]'} text-white flex flex-col overflow-hidden relative`}>
+    <div className={`relative pointer-events-auto select-none ${forceVisible ? 'w-full flex flex-col items-center justify-center' : ''} ${forceVisible || store.isStopwatchOpen ? '' : 'hidden'}`}>
+      <div className={`${forceVisible ? 'w-full rounded-2xl bg-transparent border-0 shadow-none items-center' : 'md:min-w-[160px] w-[160px] rounded-3xl glass-panel border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.4)]'} text-white flex flex-col overflow-hidden relative`}>
         
         {!forceVisible && (
           <div className="pt-1 pb-1 flex justify-center items-center w-full border-b border-white/10 bg-black/40" onPointerDown={updateInteraction}>
@@ -187,10 +191,10 @@ export default function Stopwatch({
           </div>
         )}
 
-        <div className="p-3 flex flex-row items-center cursor-default" onPointerDown={(e) => { e.stopPropagation(); updateInteraction(); }}>
+        <div className={`${forceVisible ? 'w-full py-2.5 px-3 justify-center gap-3.5' : 'p-3'} flex flex-row items-center cursor-default`} onPointerDown={(e) => { e.stopPropagation(); updateInteraction(); }}>
           
-          <div className="flex flex-col items-start justify-center flex-1 min-w-0">
-            <div className={`text-3xl sm:text-4xl font-light tracking-tighter tabular-nums drop-shadow-md transition-opacity ${isRunning ? 'opacity-100' : 'opacity-90'}`}>
+          <div className={`${forceVisible ? 'items-center text-center' : 'items-start flex-1'} flex flex-col justify-center min-w-0`}>
+            <div className={`${forceVisible ? 'text-2xl sm:text-3xl leading-none' : 'text-3xl sm:text-4xl'} font-light tracking-tighter tabular-nums drop-shadow-md transition-opacity ${isRunning ? 'opacity-100' : 'opacity-90'}`}>
               {formatTime(elapsedSecs)}
             </div>
             
@@ -198,7 +202,7 @@ export default function Stopwatch({
               {isRunning? (store.stopwatchAddToStats ? 'Adding to Focus' : 'Focus / Break Time') : 'Focus / Break'}
             </span>
           </div>
-          <div className="flex flex-col items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+          <div className={`flex ${forceVisible ? 'flex-row gap-1.5 justify-center' : 'flex-col gap-1.5 sm:gap-2 justify-end'} items-center shrink-0`}>
             {!isRunning ? (
               <Tooltip text="Start Stopwatch" position="top">
                 <button onClick={handleStartClick} className="w-8 h-8 flex items-center justify-center rounded-xl bg-blue-500 hover:bg-blue-600 text-white shadow-lg transition-all hover:scale-105 active:scale-95">
@@ -222,7 +226,7 @@ export default function Stopwatch({
         </div>
 
         {isIntervalRinging && (
-          <div className="px-3 pb-3">
+          <div className="w-full px-3 pb-3">
             <button onClick={stopIntervalBeep} className="w-full h-8 flex flex-row items-center justify-center gap-2 bg-sky-500 hover:bg-sky-400 rounded-xl animate-pulse shadow-lg active:scale-95 border border-sky-300/40">
               <span className="text-[10px] uppercase tracking-wider font-semibold text-sky-100/90">{store.stopwatchIntervalMins || 5}m</span>
               <span className="text-sm font-bold tracking-wide flex items-center gap-1 text-white"><Check size={16} strokeWidth={2.5} /> Okay</span>
@@ -230,7 +234,7 @@ export default function Stopwatch({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-1 mt-auto pt-1.5 pb-1.5 px-3 bg-black/40 border-t border-white/10 w-full">
+        <div className={`flex items-center ${forceVisible ? 'justify-center gap-4 py-1.5 px-3' : 'justify-between gap-1 pt-1.5 pb-1.5 px-3'} mt-auto bg-black/40 border-t border-white/10 w-full`}>
           <div className="flex items-center gap-1 cursor-pointer" onClick={() => {
             if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_STOPWATCH_INTERVAL' });
             else store.setIsStopwatchIntervalEnabled(!store.isStopwatchIntervalEnabled);
@@ -258,21 +262,19 @@ export default function Stopwatch({
           ) : <span className="text-[10px] md:text-[9px] font-bold text-amber-300/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded shadow-sm uppercase tracking-wide whitespace-nowrap">Beep Off</span>}
         </div>
 
-        {/* Inline session selector when running inside compact overlay drawer */}
-        {isOverlayMode && showStartPrompt && (
-          <div className="p-2.5 bg-black/85 border-t border-white/15 flex flex-col gap-1.5 animate-in fade-in duration-150">
-            <span className="text-[10px] font-bold text-white/75 text-center">Track session as:</span>
-            <button onClick={() => confirmStart(true)} className="w-full py-1.5 bg-blue-500/25 hover:bg-blue-500 border border-blue-400/40 text-blue-100 hover:text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
-              <Flame size={12} className="text-orange-400" /> Focus Hours
+        {/* Centered inline session selector when running inside compact pill drawer or overlay */}
+        {isInlineDrawer && showStartPrompt && (
+          <div className="w-full p-2.5 bg-[#111216] border-t border-white/15 flex flex-col items-center justify-center text-center gap-1.5 animate-in fade-in duration-150">
+            <span className="w-full text-[10px] font-bold text-white/85 text-center">Track session as:</span>
+            <button onClick={() => confirmStart(true)} className="w-full py-1.5 px-2.5 bg-blue-500/25 hover:bg-blue-500 border border-blue-400/40 text-blue-100 hover:text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+              <Flame size={12} className="text-orange-400 shrink-0" /> Focus Hours
             </button>
-            <button onClick={() => confirmStart(false)} className="w-full py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
-              <Coffee size={12} className="text-amber-200" /> Break Time
+            <button onClick={() => confirmStart(false)} className="w-full py-1.5 px-2.5 bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+              <Coffee size={12} className="text-amber-200 shrink-0" /> Break Time
             </button>
-            <button onClick={() => setShowStartPrompt(false)} className="text-[9.5px] text-white/45 hover:text-white py-0.5 cursor-pointer">Cancel</button>
+            <button onClick={() => setShowStartPrompt(false)} className="w-full text-[9.5px] text-white/50 hover:text-white py-0.5 text-center cursor-pointer">Cancel</button>
           </div>
         )}
-
-        {/* Interval & deadman audio handled via reliable Audio() in useEffect */}
       </div>
 
       <ConfirmationModal isOpen={confirmModal.isOpen} onClose={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} isDestructive={confirmModal.isDestructive} confirmText="Discard Session" />
@@ -300,15 +302,15 @@ export default function Stopwatch({
         document.body
       )}
 
-      {/* Start Confirmation Prompt Portal (desktop) */}
-      {!isOverlayMode && showStartPrompt && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="bg-[#0f0f13] border border-white/10 rounded-2xl p-6 max-w-xs w-full mx-4 shadow-2xl flex flex-col gap-4">
-            <div className="text-center">
+      {/* Start Confirmation Prompt Portal (standalone desktop widget) */}
+      {!isInlineDrawer && showStartPrompt && typeof document !== 'undefined' && createPortal(
+        <div data-pill-keep-open="true" className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bg-[#0f0f13] border border-white/10 rounded-2xl p-6 max-w-xs w-full shadow-2xl flex flex-col items-center text-center gap-4">
+            <div className="text-center w-full">
               <h3 className="text-white font-bold text-base mb-1">Select Session Type</h3>
               <p className="text-white/60 text-[11px] leading-relaxed">How do you want to track this stopwatch session?</p>
             </div>
-            <div className="flex flex-col gap-2.5 mt-1">
+            <div className="flex flex-col gap-2.5 mt-1 w-full">
               <button onClick={() => confirmStart(true)} className="w-full py-2.5 bg-blue-500/20 border border-blue-500/40 hover:bg-blue-500 hover:border-blue-400 text-blue-200 hover:text-white font-bold rounded-xl transition-all active:scale-95 flex items-center justify-center gap-2 text-[11px] sm:text-xs shadow-md">
                 <Flame size={14} className="text-orange-400"/> Add to Focus Hours
               </button>
@@ -316,7 +318,7 @@ export default function Stopwatch({
                 <Coffee size={14} className="text-amber-200/80" /> Count Rest / Break Time
               </button>
             </div>
-            <button onClick={() => setShowStartPrompt(false)} className="mt-2 py-1.5 text-white/40 hover:text-white text-[10px] uppercase tracking-wider font-bold transition-colors">Cancel</button>
+            <button onClick={() => setShowStartPrompt(false)} className="w-full mt-2 py-1.5 text-white/40 hover:text-white text-[10px] uppercase tracking-wider font-bold text-center transition-colors">Cancel</button>
           </div>
         </div>,
         document.body

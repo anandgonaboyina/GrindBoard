@@ -100,6 +100,70 @@ export const IDLE_NUDGE_COOLDOWN_UNTIL_KEY = 'grindboard_nudge_cooldown_until';
 export const IDLE_NUDGE_ACTIVE_KEY = 'grindboard_idle_nudge_active';
 export const IDLE_NUDGE_COOLDOWN_MS = 5 * 60 * 1000;
 export const OVERLAY_BROADCAST_CHANNEL = 'grindboard-overlay-sync';
+export const APP_LOCAL_SESSION_ID_KEY = 'grindboard_app_local_session_v1';
+export const SESSION_ROADMAP_NOTE_KEY = 'grindboard_session_roadmap_note_v1';
+export const PENDING_ROADMAP_RESTORE_NOTE_KEY = 'grindboard_pending_restore_roadmap_note_v1';
+
+export function startFreshAppLocalSession(): string {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem(APP_LOCAL_SESSION_ID_KEY, id);
+      localStorage.setItem(APP_LOCAL_SESSION_ID_KEY, id);
+      localStorage.removeItem(SESSION_ROADMAP_NOTE_KEY);
+      localStorage.removeItem(PENDING_ROADMAP_RESTORE_NOTE_KEY);
+    } catch {}
+  }
+  return id;
+}
+
+export function getAppLocalSessionId(): string {
+  if (typeof window === 'undefined') return 'ssr';
+  try {
+    const existing = localStorage.getItem(APP_LOCAL_SESSION_ID_KEY) || sessionStorage.getItem(APP_LOCAL_SESSION_ID_KEY);
+    if (existing) return existing;
+    return startFreshAppLocalSession();
+  } catch {
+    return 'default-session';
+  }
+}
+
+export function saveSessionRoadmapNote(roadmapId: string, nodeId: string): void {
+  if (typeof window === 'undefined' || !roadmapId || !nodeId) return;
+  try {
+    const sessionId = getAppLocalSessionId();
+    localStorage.setItem(
+      SESSION_ROADMAP_NOTE_KEY,
+      JSON.stringify({ sessionId, roadmapId, nodeId, updatedAt: Date.now() }),
+    );
+  } catch {}
+}
+
+export function readSessionRoadmapNote(): { roadmapId: string; nodeId: string } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const sessionId = getAppLocalSessionId();
+    const raw = localStorage.getItem(SESSION_ROADMAP_NOTE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { sessionId?: string; roadmapId?: string; nodeId?: string };
+    if (parsed.sessionId === sessionId && parsed.roadmapId && parsed.nodeId) {
+      return { roadmapId: parsed.roadmapId, nodeId: parsed.nodeId };
+    }
+  } catch {}
+  return null;
+}
+
+export function markOpenRoadmapSessionNoteIfAvailable(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const saved = readSessionRoadmapNote();
+    if (saved) {
+      localStorage.setItem(PENDING_ROADMAP_RESTORE_NOTE_KEY, '1');
+    } else {
+      localStorage.removeItem(PENDING_ROADMAP_RESTORE_NOTE_KEY);
+    }
+  } catch {}
+}
 
 export const DEFAULT_OVERLAY_WIDGETS: OverlayWidgetsConfig = {
   topPill: false,
@@ -131,6 +195,30 @@ export function isTauriDesktop(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
   return Boolean(w.__TAURI_INTERNALS__ || w.__TAURI__);
+}
+
+/** True only inside external desktop wallpaper hosts like Lively Wallpaper (never Tauri .exe or normal browser/PWA). */
+export function isLivelyWallpaperHost(): boolean {
+  if (typeof window === 'undefined' || isTauriDesktop()) return false;
+  const w = window as unknown as {
+    chrome?: { webview?: unknown };
+    livelyPropertyListener?: unknown;
+  };
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return Boolean(
+    w.chrome?.webview !== undefined ||
+      w.livelyPropertyListener !== undefined ||
+      ua.includes('Lively') ||
+      /\bwv\b/.test(ua),
+  );
+}
+
+export function useIsLivelyWallpaper(): boolean {
+  const [isLively, setIsLively] = useState(false);
+  useEffect(() => {
+    setIsLively(isLivelyWallpaperHost());
+  }, []);
+  return isLively;
 }
 
 export async function tauriInvoke<T = unknown>(

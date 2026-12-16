@@ -39,6 +39,12 @@ body {
   overscroll-behavior: none;
 }
 
+html.tauri-overlay-transparent,
+body.tauri-overlay-transparent {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
 body {
   background: transparent;
   color: var(--foreground);

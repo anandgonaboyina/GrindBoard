@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { X, CalendarDays } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useIsMobile } from '@/hooks';
 
 const DynamicOverlayLeaderboardModal = dynamic(() => import('./OverlayLeaderboardModal'), { ssr: false });
 const DynamicNotesManager = dynamic(() => import('@/components/NotesManager'), { ssr: false });
+const DynamicRoadmapManager = dynamic(() => import('@/components/RoadmapManager'), { ssr: false });
 const DynamicTaskManager = dynamic(() => import('@/components/TaskManager'), { ssr: false });
 const DynamicTimetable = dynamic(() => import('@/components/Timetable'), { ssr: false });
 const DynamicStatsModal = dynamic(() => import('@/components/modals/StatsModal'), { ssr: false });
@@ -32,6 +34,7 @@ export default function OverlayFullModals({
   suppressGlobalModals = false,
 }: OverlayFullModalsProps) {
   const isNotesOpen = useDashboardStore((s) => s.isNotesOpen);
+  const isPlansOpen = useDashboardStore((s) => s.isPlansOpen);
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
 
@@ -40,6 +43,7 @@ export default function OverlayFullModals({
       isTasksOpen ||
       isTimetableOpen ||
       isNotesOpen ||
+      isPlansOpen ||
       isStatsOpen ||
       isSettingsOpen;
     if (!anyOpen) return;
@@ -61,6 +65,7 @@ export default function OverlayFullModals({
     isTasksOpen,
     isTimetableOpen,
     isNotesOpen,
+    isPlansOpen,
     isStatsOpen,
     isSettingsOpen,
     onCloseTasks,
@@ -69,6 +74,77 @@ export default function OverlayFullModals({
 
   const tasksCardRef = useRef<HTMLDivElement>(null);
   const timetableCardRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile(768);
+  const [taskPos, setTaskPos] = useState<{ x: number; y: number } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem('grindboard_taskmanager_widget_pos');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number };
+        if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+          return { x: parsed.x, y: parsed.y };
+        }
+      }
+    } catch {}
+    return null;
+  });
+  const taskPosRef = useRef(taskPos);
+  taskPosRef.current = taskPos;
+  const taskDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const act = taskDragRef.current;
+      if (!act || !tasksCardRef.current) return;
+      const rect = tasksCardRef.current.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const nx = Math.max(8, Math.min(maxX, Math.round(act.origX + (e.clientX - act.startClientX))));
+      const ny = Math.max(8, Math.min(maxY, Math.round(act.origY + (e.clientY - act.startClientY))));
+      setTaskPos({ x: nx, y: ny });
+    };
+    const onUp = () => {
+      if (!taskDragRef.current) return;
+      taskDragRef.current = null;
+      if (taskPosRef.current) {
+        try {
+          localStorage.setItem('grindboard_taskmanager_widget_pos', JSON.stringify(taskPosRef.current));
+        } catch {}
+      }
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, []);
+
+  const handleTaskWidgetDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isMobile) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) return;
+    if (!tasksCardRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = tasksCardRef.current.getBoundingClientRect();
+    taskDragRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: taskPos?.x ?? rect.left,
+      origY: taskPos?.y ?? rect.top,
+    };
+  };
 
   useEffect(() => {
     if (!isTasksOpen && !isTimetableOpen) return;
@@ -93,6 +169,8 @@ export default function OverlayFullModals({
     <div className="fixed inset-0 z-[9990] pointer-events-none">
       {!suppressGlobalModals && isNotesOpen && <DynamicNotesManager />}
 
+      {!suppressGlobalModals && isPlansOpen && <DynamicRoadmapManager />}
+
       {!suppressGlobalModals && isStatsOpen && <DynamicStatsModal />}
 
       {!suppressGlobalModals && isSettingsOpen && <DynamicSettingsModal />}
@@ -100,14 +178,27 @@ export default function OverlayFullModals({
       <DynamicOverlayLeaderboardModal isOpen={isLeaderboardOpen} onClose={onCloseLeaderboard} />
 
       {isTasksOpen && (
-        <div className="fixed inset-0 z-[9990] pointer-events-none bg-transparent flex items-center justify-center p-1 sm:p-2 animate-in fade-in duration-200">
+        <div className={`fixed inset-0 z-[9990] pointer-events-none bg-transparent ${isMobile || !taskPos ? 'flex items-center justify-center p-2 sm:p-4' : ''} animate-in fade-in duration-200`}>
           <div
             ref={tasksCardRef}
             data-overlay-interactive="true"
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto relative w-full h-full max-w-[1040px] max-h-[88dvh] flex flex-col animate-in zoom-in-95 duration-200"
+            style={
+              !isMobile && taskPos
+                ? {
+                    position: 'fixed',
+                    left: Math.max(8, Math.min(window.innerWidth - 460, taskPos.x)),
+                    top: Math.max(8, Math.min(window.innerHeight - 240, taskPos.y)),
+                  }
+                : undefined
+            }
+            className="pointer-events-auto relative w-[min(92vw,440px)] max-w-[440px] max-h-[82dvh] flex flex-col animate-in zoom-in-95 duration-200"
           >
-            <DynamicTaskManager isOverlayModal={true} onClose={onCloseTasks} />
+            <DynamicTaskManager
+              isOverlayModal={true}
+              onClose={onCloseTasks}
+              onDragHandlePointerDown={!isMobile ? handleTaskWidgetDragStart : undefined}
+            />
           </div>
         </div>
       )}

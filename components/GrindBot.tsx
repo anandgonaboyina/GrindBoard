@@ -9,6 +9,7 @@ import type { GrindTarget } from '@/store/dashboardStore/types';
 import {
   broadcastOverlayMessage,
   isTauriDesktop,
+  markOpenRoadmapSessionNoteIfAvailable,
   resolveCompanionScreenPos,
   setIdleNudgeActiveState,
   tauriInvoke,
@@ -134,6 +135,7 @@ export default function GrindBot({
     hideConfig,
     mobileHideConfig,
     isCalendarOpen,
+    isPlansOpen,
     triggerTimer,
     grindBotDesktopPos,
     setGrindBotDesktopPos,
@@ -1029,7 +1031,7 @@ export default function GrindBot({
           isOverlayMode={isOverlayMode}
           isHiddenMode={isHidden}
           isDesktopLocked={effectiveLocked}
-          hasCustomDesktopPos={hasCustomPos}
+          isPlansOpen={isPlansOpen}
           hasPendingFocus={pendingToday.length > 0}
           onClose={() => setRadialMenuState(null)}
           onStartFocus={() => {
@@ -1085,9 +1087,13 @@ export default function GrindBot({
               updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: !effectiveLocked });
             }
           }}
-          onResetDesktopPos={() => {
-            if (!isMobile) {
-              updateCompanionOverlayLayout({ x: null, y: null, locked: false });
+          onToggleRoadmapNotes={() => {
+            const st = useDashboardStore.getState();
+            if (st.isPlansOpen) {
+              useDashboardStore.setState({ isPlansOpen: false });
+            } else {
+              markOpenRoadmapSessionNoteIfAvailable();
+              useDashboardStore.setState({ isPlansOpen: true });
             }
           }}
         />

@@ -249,10 +249,10 @@ export default function Timer({
             </div>
           )}
 
-          <div className="p-3 flex flex-col gap-2 cursor-default">
-            <div className="text-center min-h-[60px] flex flex-col items-center justify-center relative">
+          <div className={`${forceVisible ? 'p-2 sm:p-2.5 flex flex-col gap-1.5' : 'p-3 flex flex-col gap-2'} cursor-default`}>
+            <div className={`text-center ${forceVisible ? 'min-h-[34px] gap-1' : 'min-h-[60px]'} flex flex-col items-center justify-center relative`}>
               <div className="flex items-center justify-center w-full relative">
-                {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
+                {!forceVisible && !store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
                   <div className="absolute right-1 top-1 mt-[18px] ml-[5px] -translate-y-1/2 flex flex-col gap-1">
                     {[5, 15, 25].map(p => <button key={p} onClick={() => startTimer(p * 60)} className="w-8 py-0.5 text-xs bg-white/10 hover:bg-white/20 rounded-lg transition-colors border border-white/20 font-medium">{p}m</button>)}
                   </div>
@@ -274,8 +274,17 @@ export default function Timer({
                     </div>
                     <button onClick={saveEditor} className="ml-2 p-2 bg-sky-500 hover:bg-sky-400 rounded-xl transition-all shadow-md active:scale-95 text-white flex items-center justify-center self-center"><Check size={18} /></button>
                   </div>
-                ) : <div className={`${forceVisible ? 'text-4xl sm:text-5xl pr-8' : 'text-5xl'} font-light tracking-widest tabular-nums drop-shadow-md`}>{formatTime(localTimeLeft)}</div>}
+                ) : <div className={`${forceVisible ? 'text-3xl sm:text-4xl leading-none' : 'text-5xl'} font-light tracking-widest tabular-nums drop-shadow-md`}>{formatTime(localTimeLeft)}</div>}
               </div>
+              {forceVisible && !store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
+                <div className="flex items-center justify-center gap-1.5 mt-1">
+                  {[5, 15, 25].map(p => (
+                    <button key={p} onClick={() => startTimer(p * 60)} className="px-2.5 py-0.5 text-[11px] bg-white/10 hover:bg-white/20 rounded-lg transition-colors border border-white/20 font-semibold cursor-pointer">
+                      {p}m
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {isIntervalRinging && (
@@ -311,20 +320,20 @@ export default function Timer({
             )}
 
             {!store.timerEndAt && !store.timerPausedLeft && localTimeLeft === 0 && !isEditingTime && !effectiveAlarmPlaying && (
-              <div className="flex flex-col gap-1.5 pt-1.5 border-t border-white/10">
+              <div className={`flex flex-col gap-1 border-t border-white/10 ${forceVisible ? 'pt-1' : 'pt-1.5'}`}>
                 <div className="flex items-center gap-1.5">
                   {!isOverlayMode && (
                     <>
                       <Tooltip text="Set target end clock time" position="top" className="flex-1">
-                        <button onClick={() => setIsClockModalOpen(true)} className={`w-full border rounded-xl px-2 py-1.5 text-xs font-black flex items-center justify-center gap-1.5 transition-all shadow-inner shrink-0 truncate cursor-pointer ${highlightedField === 'clock' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 hover:bg-white/20 border-white/20 hover:border-sky-400/60 text-sky-200'}`}>
-                          <Clock size={13} className={highlightedField === 'clock' ? 'text-white shrink-0' : 'text-sky-300 shrink-0'} />
+                        <button onClick={() => setIsClockModalOpen(true)} className={`w-full border rounded-xl px-2 ${forceVisible ? 'py-1 text-[11px]' : 'py-1.5 text-xs'} font-black flex items-center justify-center gap-1 transition-all shadow-inner shrink-0 truncate cursor-pointer ${highlightedField === 'clock' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 hover:bg-white/20 border-white/20 hover:border-sky-400/60 text-sky-200'}`}>
+                          <Clock size={forceVisible ? 12 : 13} className={highlightedField === 'clock' ? 'text-white shrink-0' : 'text-sky-300 shrink-0'} />
                           <span className="truncate tracking-wide">{selectedHr}:{selectedMin} {selectedAmPm}</span>
                         </button>
                       </Tooltip>
                       <span className="text-[10px] font-black text-white/70 uppercase px-0.5 shrink-0 select-none tracking-wider">OR</span>
                     </>
                   )}
-                  <input type="number" placeholder="Mins" value={customMins} onChange={e => handleCustomMinsChange(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleCustomStart()} className={`${isOverlayMode ? 'flex-1' : 'w-16'} border rounded-xl px-1.5 py-1.5 text-xs font-black text-center outline-none transition-all placeholder:text-white/40 text-white shadow-inner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ${highlightedField === 'minutes' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 border-white/20 focus:border-sky-400'}`} min="1" />
+                  <input type="number" placeholder="Mins" value={customMins} onChange={e => handleCustomMinsChange(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleCustomStart()} className={`${isOverlayMode ? 'flex-1' : 'w-14 sm:w-16'} border rounded-xl px-1.5 ${forceVisible ? 'py-1' : 'py-1.5'} text-xs font-black text-center outline-none transition-all placeholder:text-white/40 text-white shadow-inner [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none ${highlightedField === 'minutes' ? 'ring-2 ring-sky-400 border-sky-400 bg-sky-500/40 text-white shadow-[0_0_15px_rgba(56,189,248,0.8)] animate-pulse' : 'bg-white/10 border-white/20 focus:border-sky-400'}`} min="1" />
                   <Tooltip text="Start timer" position="top">
                     <button onClick={handleCustomStart} className="p-1.5 bg-sky-500 hover:bg-sky-400 rounded-lg text-white transition-all active:scale-95 shadow-md shrink-0 flex items-center justify-center border border-sky-400/30"><Play className="w-3.5 h-3.5 fill-current" /></button>
                   </Tooltip>
@@ -333,7 +342,7 @@ export default function Timer({
             )}
 
             {!store.activeTaskId && !isEditingTime && !effectiveAlarmPlaying && !isIntervalRinging && (
-              <div className={`flex items-center justify-between gap-1 mt-1 pt-1.5 pb-1.5 px-3 bg-black/40 border-t border-white/10 ${forceVisible ? '-mx-3 -mb-3 rounded-b-2xl' : '-mx-3 -mb-3'}`}>
+              <div className={`flex items-center justify-between gap-1 bg-black/40 border-t border-white/10 ${forceVisible ? 'pt-1 pb-1 px-2.5 mt-0.5 -mx-2 sm:-mx-2.5 -mb-2 sm:-mb-2.5 rounded-b-2xl' : 'pt-1 pb-1 px-3 mt-1 -mx-3 -mb-3'}`}>
                 <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => {
                   if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_TIMER_INTERVAL' });
                   else store.setIsTimerIntervalEnabled(!store.isTimerIntervalEnabled);
@@ -427,7 +436,7 @@ function TargetClockModal({ isOpen, onClose, initialHr, initialMin, initialAmPm,
   const diff = Math.min(720, Math.floor((t.getTime() - Date.now()) / 60000));
 
   return createPortal(
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fadeIn select-none">
+    <div data-pill-keep-open="true" className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fadeIn select-none">
       <div className="bg-[#121218] border border-sky-500/30 w-full max-w-xs rounded-2xl p-4 shadow-2xl text-white flex flex-col gap-3">
         <div className="flex items-center justify-between border-b border-white/10 pb-2">
           <div className="flex items-center gap-2"><Clock size={18} className="text-sky-400" /><h3 className="text-sm font-black uppercase tracking-wider text-white">Set Target End Time</h3></div>

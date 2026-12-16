@@ -21,6 +21,7 @@ import {
   readOverlayWidgetsConfig,
   saveOverlayWidgetsConfig,
   setIdleNudgeActiveState,
+  startFreshAppLocalSession,
   tauriInvoke,
   writeIdleLastFocusAt,
   writeOverlaySnapshot,
@@ -138,6 +139,7 @@ export default function OverlaySyncBridge({
   // Listen to control actions sent from floating overlay window & keep Rust state synced
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    startFreshAppLocalSession();
     attachGlobalAudioUnlockListeners();
 
     if (isTauriDesktop()) {

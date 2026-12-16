@@ -119,6 +119,7 @@ export default function OverlayPage() {
   const [isLeaderboardModalOpen, setIsLeaderboardModalOpen] = useState(false);
 
   const isNotesOpen = useDashboardStore((s) => s.isNotesOpen);
+  const isPlansOpen = useDashboardStore((s) => s.isPlansOpen);
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
 
@@ -231,6 +232,7 @@ export default function OverlayPage() {
   const isAnyDragging = isPillDragging || isCompanionDragging;
   const isAnyFullModalOpen =
     isCompanionFullscreen ||
+    isPlansOpen ||
     isStatsOpen ||
     isSettingsOpen ||
     isTasksModalOpen ||
@@ -239,6 +241,7 @@ export default function OverlayPage() {
   const isFloatingNotesOnly = isNotesOpen && !isAnyFullModalOpen;
   const isScrollableDialogOpen =
     isNotesOpen ||
+    isPlansOpen ||
     isStatsOpen ||
     isSettingsOpen ||
     isTasksModalOpen ||
@@ -364,6 +367,7 @@ export default function OverlayPage() {
     }
 
     if (!Number.isFinite(minX)) {
+      emitLayoutIfChanged(workAreaPhys.x, workAreaPhys.y, 1, 1, [], []);
       return;
     }
 
@@ -466,7 +470,9 @@ export default function OverlayPage() {
       scheduleSync();
     };
     const onOutsideClick = () => {
-      // Close all Companion menus/modals except floating Notes when clicking outside onto background/other apps
+      // Close all Companion menus/modals and Top Pill drawer except floating Notes when clicking outside onto background/other apps
+      setIsPillExpanded(false);
+      setIsCompanionRadialMenuOpen(false);
       setIsTasksModalOpen(false);
       setIsTimetableModalOpen(false);
       setIsLeaderboardModalOpen(false);
@@ -603,7 +609,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {(isScrollableDialogOpen || isNotesOpen || isStatsOpen || isSettingsOpen) && (
+      {(isScrollableDialogOpen || isNotesOpen || isPlansOpen || isStatsOpen || isSettingsOpen) && (
         <DynamicOverlayFullModals
           isTasksOpen={isTasksModalOpen}
           onCloseTasks={() => {

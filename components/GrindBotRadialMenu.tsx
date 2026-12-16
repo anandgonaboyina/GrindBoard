@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Play, Trophy, Palette, Lock, Unlock, RotateCcw, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
+import { Play, Trophy, Palette, Lock, Unlock, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -21,7 +21,7 @@ interface GrindBotRadialMenuProps {
   isOverlayMode?: boolean;
   isHiddenMode: boolean;
   isDesktopLocked: boolean;
-  hasCustomDesktopPos: boolean;
+  isPlansOpen?: boolean;
   hasPendingFocus: boolean;
   onClose: () => void;
   onStartFocus: () => void;
@@ -35,7 +35,7 @@ interface GrindBotRadialMenuProps {
   onOpenTimetable?: () => void;
   onOpenSettings?: () => void;
   onToggleDesktopLock: () => void;
-  onResetDesktopPos: () => void;
+  onToggleRoadmapNotes?: () => void;
 }
 
 export default function GrindBotRadialMenu({
@@ -47,7 +47,7 @@ export default function GrindBotRadialMenu({
   isOverlayMode = false,
   isHiddenMode,
   isDesktopLocked,
-  hasCustomDesktopPos,
+  isPlansOpen = false,
   hasPendingFocus,
   onClose,
   onStartFocus,
@@ -61,7 +61,7 @@ export default function GrindBotRadialMenu({
   onOpenTimetable,
   onOpenSettings,
   onToggleDesktopLock,
-  onResetDesktopPos,
+  onToggleRoadmapNotes,
 }: GrindBotRadialMenuProps) {
   const items: RadialMenuItem[] = !isMobile
     ? [
@@ -124,14 +124,15 @@ export default function GrindBotRadialMenu({
           accent: isDesktopLocked ? '#38bdf8' : '#34d399',
           onSelect: onToggleDesktopLock,
         },
-        ...(hasCustomDesktopPos
+        ...(onToggleRoadmapNotes
           ? [
               {
-                id: 'reset-pos',
-                label: 'Reset Pos',
-                icon: <RotateCcw className="w-4 h-4" />,
-                accent: '#fb7185',
-                onSelect: onResetDesktopPos,
+                id: 'roadmap-notes',
+                label: 'Roadmap',
+                icon: <GitBranch className="w-4 h-4" />,
+                active: isPlansOpen,
+                accent: '#a78bfa',
+                onSelect: onToggleRoadmapNotes,
               },
             ]
           : []),

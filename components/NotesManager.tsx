@@ -682,6 +682,10 @@ function NotepadModal({
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
   const [showLatexPanel, setShowLatexPanel] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [snapMaximizeHint, setSnapMaximizeHint] = useState(false);
+  const snapMaximizeHintRef = useRef(false);
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
   const [windowRect, setWindowRect] = useState<NotesWindowRect>(() => {
     const isOverlay =
       typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
@@ -703,6 +707,7 @@ function NotepadModal({
     startClientX: number;
     startClientY: number;
     startRect: NotesWindowRect;
+    startedFullscreen: boolean;
     capturedEl: HTMLElement | null;
     pointerId: number;
   } | null>(null);
@@ -758,6 +763,39 @@ function NotepadModal({
       const dy = isStandaloneWindow ? e.screenY - act.startScreenY : e.clientY - act.startClientY;
       const s = act.startRect;
       if (act.mode === 'drag') {
+        if (act.startedFullscreen) {
+          if (dy <= 12) return;
+          const { w, h } = getBoundsContainer();
+          const curX = isStandaloneWindow ? e.screenX : e.clientX;
+          const curY = isStandaloneWindow ? e.screenY : e.clientY;
+          const restoredRect = clampNotesRect(
+            {
+              width: s.width,
+              height: s.height,
+              x: curX - Math.round(s.width / 2),
+              y: Math.max(8, curY - 12),
+            },
+            w,
+            h,
+          );
+          act.startedFullscreen = false;
+          act.startRect = restoredRect;
+          act.startScreenX = e.screenX;
+          act.startScreenY = e.screenY;
+          act.startClientX = e.clientX;
+          act.startClientY = e.clientY;
+          setIsFullscreen(false);
+          setSnapMaximizeHint(false);
+          snapMaximizeHintRef.current = false;
+          applyFloatingRect(restoredRect, false, false);
+          return;
+        }
+        const topEdgeY = isStandaloneWindow ? e.screenY : e.clientY;
+        const nearTop = topEdgeY <= 12;
+        if (snapMaximizeHintRef.current !== nearTop) {
+          snapMaximizeHintRef.current = nearTop;
+          setSnapMaximizeHint(nearTop);
+        }
         applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false, false);
       } else {
         const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
@@ -774,7 +812,13 @@ function NotepadModal({
           act.capturedEl.releasePointerCapture(act.pointerId);
         } catch {}
       }
-      saveNotesRect(windowRectRef.current);
+      if (snapMaximizeHintRef.current) {
+        snapMaximizeHintRef.current = false;
+        setSnapMaximizeHint(false);
+        setIsFullscreen(true);
+      } else {
+        saveNotesRect(windowRectRef.current);
+      }
       emitDragState(false);
     };
     window.addEventListener('pointermove', onPointerMove);
@@ -793,7 +837,8 @@ function NotepadModal({
     mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
     e: React.PointerEvent<HTMLElement>,
   ) => {
-    if (isFullscreen || isMobileModal) return;
+    if (isMobileModal) return;
+    if (isFullscreenRef.current && mode !== 'drag') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (mode === 'drag') {
       const target = e.target as HTMLElement | null;
@@ -814,6 +859,7 @@ function NotepadModal({
       startClientX: e.clientX,
       startClientY: e.clientY,
       startRect: windowRectRef.current,
+      startedFullscreen: isFullscreenRef.current,
       capturedEl: el,
       pointerId: e.pointerId,
     };
@@ -1458,24 +1504,35 @@ function NotepadModal({
             : isMobileModal
               ? 'relative w-full max-w-2xl h-[90dvh]'
               : 'fixed'
-        } flex flex-col rounded-2xl border ${
-          isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
-        } shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
+        } flex flex-col ${isFullscreen && !isMobileModal ? 'rounded-none' : 'rounded-2xl'} border ${
+          snapMaximizeHint
+            ? 'border-sky-400 ring-2 ring-sky-400/60'
+            : isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
+        } ${isLight ? 'bg-white' : 'bg-[#0f172a]'} shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
       >
-        {/* Top Horizontal Drag Handle Bar (desktop / overlay only) */}
-        {!isFullscreen && !isMobileModal && (
+        {/* Top Horizontal Drag Handle Bar (desktop / overlay only — supports drag-up maximize & drag-down restore) */}
+        {!isMobileModal && (
           <div
             onPointerDown={(e) => startWindowInteraction('drag', e)}
-            title="Drag horizontally/vertically to move Notes"
+            onDoubleClick={() => setIsFullscreen((f) => !f)}
+            title={
+              isFullscreen
+                ? 'Drag down to restore floating window (or double-click)'
+                : 'Drag to move • Drag to top edge to maximize'
+            }
             className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
-              isLight
-                ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
-                : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
+              snapMaximizeHint
+                ? 'bg-sky-500/20 border-sky-400/60'
+                : isLight
+                  ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
+                  : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
             }`}
           >
             <div
               className={`w-14 h-1.5 rounded-full transition-all group-hover:w-20 ${
-                isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
+                snapMaximizeHint
+                  ? 'bg-sky-400 w-24'
+                  : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
               }`}
             />
           </div>

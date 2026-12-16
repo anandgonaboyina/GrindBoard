@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { ChevronUp, ChevronDown } from 'lucide-react';
+import { useIsLivelyWallpaper } from '@/lib/desktopOverlay';
 
 interface ScrollableWithArrowsProps {
   children: React.ReactNode;
@@ -14,6 +15,7 @@ interface ScrollableWithArrowsProps {
 }
 
 export default function ScrollableWithArrows({ children, className = '', hideArrows = false, downArrowOffset = 'bottom-0', persistKey, dragScrollMode = false, enableRightClickDrag = false }: ScrollableWithArrowsProps) {
+  const isLivelyHost = useIsLivelyWallpaper();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
@@ -142,6 +144,7 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
   }, [children]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (!isLivelyHost) return;
     stopArrowScroll();
     const target = e.target as HTMLElement;
     const currentTarget = e.currentTarget as HTMLElement;
@@ -242,28 +245,36 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
         ref={scrollRef}
         data-scroll-container="true"
         onScroll={checkScroll}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUpOrLeave}
-        onPointerLeave={handlePointerUpOrLeave}
-        onPointerCancel={handlePointerUpOrLeave}
+        onPointerDown={isLivelyHost ? handlePointerDown : undefined}
+        onPointerMove={isLivelyHost ? handlePointerMove : undefined}
+        onPointerUp={isLivelyHost ? handlePointerUpOrLeave : undefined}
+        onPointerLeave={isLivelyHost ? handlePointerUpOrLeave : undefined}
+        onPointerCancel={isLivelyHost ? handlePointerUpOrLeave : undefined}
         onContextMenu={(e) => {
-          if (suppressContextMenu.current) {
+          if (isLivelyHost && suppressContextMenu.current) {
             e.preventDefault();
             suppressContextMenu.current = false;
           }
         }}
-        onWheel={(e) => {
-          e.stopPropagation();
-          e.currentTarget.scrollTop += e.deltaY;
-          checkScroll();
-        }}
-        className={`flex-1 min-h-0 overflow-y-auto hidden-scrollbar ${dragScrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${className}`}
+        onWheel={
+          isLivelyHost
+            ? (e) => {
+                e.stopPropagation();
+                e.currentTarget.scrollTop += e.deltaY;
+                checkScroll();
+              }
+            : undefined
+        }
+        className={`flex-1 min-h-0 overflow-y-auto ${
+          isLivelyHost
+            ? `hidden-scrollbar ${dragScrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''}`
+            : ''
+        } ${className}`}
       >
         {children}
       </div>
 
-      {!hideArrows && canScrollUp && (
+      {isLivelyHost && !hideArrows && canScrollUp && (
         <button
           onPointerDown={(e) => handleArrowPointerDown('up', e)}
           onPointerUp={handleArrowPointerUpOrLeave}
@@ -275,7 +286,7 @@ export default function ScrollableWithArrows({ children, className = '', hideArr
         </button>
       )}
 
-      {!hideArrows && canScrollDown && (
+      {isLivelyHost && !hideArrows && canScrollDown && (
         <button
           onPointerDown={(e) => handleArrowPointerDown('down', e)}
           onPointerUp={handleArrowPointerUpOrLeave}

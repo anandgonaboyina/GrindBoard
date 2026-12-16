@@ -11,9 +11,11 @@ import TaskItem from './TaskItem';
 export default function TaskManager({
     isOverlayModal = false,
     onClose,
+    onDragHandlePointerDown,
 }: {
     isOverlayModal?: boolean;
     onClose?: () => void;
+    onDragHandlePointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
 } = {}) {
     const {
         newTaskTitle, setNewTaskTitle, newTaskDuration, setNewTaskDuration,
@@ -43,10 +45,19 @@ export default function TaskManager({
                     <>
                         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.12),transparent_55%)] pointer-events-none" />
                         <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400 to-transparent opacity-80 pointer-events-none" />
+                        {onDragHandlePointerDown && (
+                            <div
+                                onPointerDown={onDragHandlePointerDown}
+                                title="Drag to move floating Tasks widget"
+                                className="relative z-20 w-full h-5 flex items-center justify-center border-b border-sky-400/20 bg-[#040d20]/90 cursor-grab active:cursor-grabbing select-none touch-none group"
+                            >
+                                <div className="w-12 h-1 rounded-full bg-sky-400/45 group-hover:bg-sky-300 group-hover:w-16 transition-all" />
+                            </div>
+                        )}
                     </>
                 )}
                 <div className={`relative z-10 border-b flex flex-col pb-2 px-3 gap-1.5 ${
-                    isOverlayModal ? 'border-sky-400/20 bg-[#051026]/80 pt-3' : 'border-white/5 bg-black/20 pt-3 pb-1'
+                    isOverlayModal ? `border-sky-400/20 bg-[#051026]/80 ${onDragHandlePointerDown ? 'pt-2' : 'pt-3'}` : 'border-white/5 bg-black/20 pt-3 pb-1'
                 }`}>
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1">

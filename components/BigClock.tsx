@@ -14,6 +14,7 @@ import {
   Lock,
   Unlock,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import {
   broadcastOverlayMessage,
@@ -165,26 +166,31 @@ export function TopFloatingPill({
     onExpandChange?.(isExpanded);
   }, [isExpanded, onExpandChange]);
 
-  // Collapse on click-outside or Escape when expanded
+  // Collapse on click-outside or Escape
   useEffect(() => {
     if (!isExpanded) return;
     const handlePointerDown = (e: PointerEvent) => {
-      if (pillContainerRef.current && !pillContainerRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-pill-keep-open="true"]')) return;
+      if (pillContainerRef.current && !pillContainerRef.current.contains(target)) {
         setIsExpanded(false);
       }
     };
+    const handleOverlayOutside = () => setIsExpanded(false);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsExpanded(false);
     };
-    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('grindboard-overlay-outside-click', handleOverlayOutside);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('grindboard-overlay-outside-click', handleOverlayOutside);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isExpanded]);
 
-  // Drag-to-move when unlocked (works identically in browser, desktop wallpaper, and overlay)
+  // Drag-to-move when unlocked
   const dragSessionRef = useRef<{
     pointerId: number;
     startScreenX: number;
@@ -212,7 +218,7 @@ export function TopFloatingPill({
     if ((e.target as HTMLElement).closest('button[data-no-pill-drag="true"]')) return;
     wasDraggedRef.current = false;
 
-    if (pillLayout.locked) return;
+    if (pillLayout.locked || (isMobile && !isOverlayMode)) return;
 
     e.stopPropagation();
     dragSessionRef.current = {
@@ -295,7 +301,7 @@ export function TopFloatingPill({
     swipeStartX.current = null;
   };
 
-  // Hide desktop Top Pill while overlay Top Pill is active on screen (prevents duplicates)
+  // Hide desktop Top Pill while overlay Top Pill is active on screen
   if (!isOverlayMode && isOverlayActiveFor('topPill')) {
     return null;
   }
@@ -333,11 +339,19 @@ export function TopFloatingPill({
   const activeDx = dragPreview ? dragPreview.dx : pillLayout.dx;
   const activeY = dragPreview ? dragPreview.y : pillLayout.y;
   const isCompactMobile = isMobile && !isOverlayMode;
-  const effectiveDx = isCompactMobile ? 0 : activeDx;
+  const vw = workAreaWidthCss || viewportSize.w;
+  const safeExpandedMaxDx = Math.max(0, Math.floor(vw / 2) - 150);
+  const effectiveDx = isCompactMobile
+    ? 0
+    : isExpanded
+      ? Math.max(-safeExpandedMaxDx, Math.min(safeExpandedMaxDx, activeDx))
+      : activeDx;
   const effectiveY = isCompactMobile
-    ? Math.max(8, Math.min(activeY, Math.max(16, viewportSize.h - (isExpanded ? 420 : 72))))
-    : activeY;
-  const hasMoved = activeDx !== 0 || activeY !== 10;
+    ? 10
+    : isExpanded
+      ? Math.max(4, Math.min(activeY, Math.max(12, viewportSize.h - 300)))
+      : activeY;
+  const hasMoved = !isCompactMobile && (activeDx !== 0 || activeY !== 10);
 
   const handleTogglePillDrawer = () => {
     if (wasDraggedRef.current) {
@@ -348,23 +362,34 @@ export function TopFloatingPill({
       wasSwiped.current = false;
       return;
     }
-    if (activeStopwatchSecs !== null && activeTimerSecs === null) {
-      setDrawerTab('stopwatch');
-    } else if (activeTimerSecs !== null) {
-      setDrawerTab('timer');
+    if (!isExpanded) {
+      if (activeStopwatchSecs !== null && activeTimerSecs === null) {
+        setDrawerTab('stopwatch');
+      } else if (activeTimerSecs !== null) {
+        setDrawerTab('timer');
+      }
     }
     setIsExpanded((prev) => !prev);
+  };
+
+  const handleStopAlarm = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'STOP_ALARM' });
+    } else {
+      useDashboardStore.getState().setIsAlarmPlaying(false);
+    }
   };
 
   const pillContent = (
     <div
       ref={pillContainerRef}
       data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-      className="flex flex-col items-center max-w-[calc(100vw-16px)] pointer-events-auto select-none"
+      className="flex flex-col items-center w-max max-w-[calc(100vw-12px)] pointer-events-auto select-none"
     >
-      {/* Unlocked Move Bar Indicator */}
-      {!pillLayout.locked && (
-        <div className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/90 text-slate-950 text-[9.5px] font-black shadow-[0_0_12px_rgba(245,158,11,0.75)]">
+      {/* Unlocked Move Bar Indicator (desktop/overlay only) */}
+      {!isCompactMobile && !pillLayout.locked && (
+        <div className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black">
           <span>Drag Pill</span>
           {hasMoved && (
             <button
@@ -374,7 +399,7 @@ export function TopFloatingPill({
                 e.stopPropagation();
                 setPillLayout({ dx: 0, y: 10, locked: false });
               }}
-              className="px-1.5 py-0.2 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
+              className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
               title="Reset to Top Center"
             >
               <RotateCcw className="w-2.5 h-2.5" />
@@ -388,7 +413,7 @@ export function TopFloatingPill({
               e.stopPropagation();
               setPillLayout({ ...pillLayout, locked: true });
             }}
-            className="px-1.5 py-0.2 rounded bg-slate-950 text-amber-300 hover:bg-slate-900 cursor-pointer flex items-center gap-0.5"
+            className="px-1.5 py-0.5 rounded bg-black text-amber-300 hover:bg-neutral-900 cursor-pointer flex items-center gap-0.5"
           >
             <Lock className="w-2.5 h-2.5" />
             <span>Lock</span>
@@ -396,8 +421,9 @@ export function TopFloatingPill({
         </div>
       )}
 
+      {/* Always-Visible Solid Opaque Black Top Floating Pill Bar */}
       <div
-        className="flex flex-row items-center justify-center gap-1.5 md:gap-2 px-2"
+        className="flex flex-row items-center justify-center gap-1.5 md:gap-2 px-1 max-w-full"
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={handlePillPointerDown}
         onTouchStart={handlePillTouchStart}
@@ -409,44 +435,46 @@ export function TopFloatingPill({
         onMouseLeave={handlePillTouchEnd}
         onContextMenu={(e) => {
           e.preventDefault();
+          if (isCompactMobile) return;
           setPillLayout({ ...pillLayout, locked: !pillLayout.locked });
         }}
       >
-        <div className={`${!isOverlayMode && isPanicHidden ? 'hidden' : 'flex'} items-center justify-center gap-1.5 relative`}>
+        <div className={`${!isOverlayMode && isPanicHidden ? 'hidden' : 'flex'} items-center justify-center gap-1.5 relative max-w-full`}>
           {focusPillVisible && (
             <div
               data-tour="focus-pill"
               onClick={handleTogglePillDrawer}
+              aria-expanded={isExpanded}
               title={
                 pillLayout.locked
-                  ? 'Click to open Timer & Stopwatch • Right-click to unlock & move'
+                  ? 'Click to toggle Timer & Stopwatch dropdown • Right-click to unlock & move'
                   : 'Drag to reposition • Click Lock when done'
               }
-              className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-[13px] px-3 sm:px-4 py-1.5 shadow-[0_5px_20px_rgba(59,130,246,0.3)] rounded-full backdrop-blur-xl text-white border pointer-events-auto shrink-0 max-w-full transition-all active:scale-95 group ${
+              className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-[13px] px-3 sm:px-4 py-1.5 rounded-full bg-black text-white border pointer-events-auto shrink-0 max-w-full transition-all duration-200 active:scale-95 group ${
                 !pillLayout.locked
-                  ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400/80 border-amber-300/60 bg-black/85'
+                  ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400 border-amber-300'
                   : effectiveAlarmPlaying
-                    ? 'cursor-pointer bg-red-950/90 border-red-400/70 shadow-[0_0_24px_rgba(239,68,68,0.55)] animate-pulse'
+                    ? 'cursor-pointer border-red-500 ring-1 ring-red-500 animate-pulse'
                     : idlePointingNow
-                      ? 'cursor-pointer bg-slate-950/90 border-amber-400/75 ring-2 ring-sky-400/50 shadow-[0_0_26px_rgba(251,191,36,0.45)] animate-pulse'
+                      ? 'cursor-pointer border-amber-400 ring-1 ring-sky-400 animate-pulse'
                       : isExpanded
-                        ? 'cursor-pointer bg-black/90 border-sky-400/50'
-                        : 'cursor-pointer bg-black/80 border-white/10 hover:bg-black/90'
+                        ? 'cursor-pointer border-sky-400/80'
+                        : 'cursor-pointer border-white/20 hover:border-white/40'
               }`}
             >
-              <div className="flex items-center justify-center bg-orange-500/20 w-5 h-5 md:w-6 md:h-6 rounded-full border-blue-500 shadow-[0_0_10px_rgba(249,115,22,0.3)] shrink-0">
+              <div className="flex items-center justify-center bg-orange-500/20 w-5 h-5 md:w-6 md:h-6 rounded-full border border-orange-400/40 shrink-0">
                 <Flame className="text-orange-400 w-3 h-3 md:w-3.5 md:h-3.5 shrink-0" />
               </div>
               <div className="flex items-center whitespace-nowrap">
-                <span>
-                  Today: <span className="text-white/90 font-bold ml-1">{focusText}</span>
+                <span className="text-white/85">
+                  Today: <span className="text-white font-bold ml-0.5">{focusText}</span>
                 </span>
                 <span className="text-white/30 mx-1.5 md:mx-2">|</span>
-                <span className="text-white/80">{timeLeftText}</span>
+                <span className="text-white/85 font-medium">{timeLeftText}</span>
               </div>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-white/60 transition-transform duration-300 ${
-                  isExpanded ? 'rotate-180 text-sky-300' : ''
+                className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  isExpanded ? 'rotate-180 text-sky-300' : 'text-white/70 group-hover:text-white'
                 }`}
               />
             </div>
@@ -456,15 +484,8 @@ export function TopFloatingPill({
             <button
               type="button"
               data-no-pill-drag="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (isOverlayMode) {
-                  broadcastOverlayMessage({ type: 'STOP_ALARM' });
-                } else {
-                  useDashboardStore.getState().setIsAlarmPlaying(false);
-                }
-              }}
-              className="px-2.5 py-1.5 rounded-full bg-red-500 hover:bg-red-400 text-white font-bold text-[11px] flex items-center gap-1 shadow-lg active:scale-95 transition-all cursor-pointer animate-pulse"
+              onClick={handleStopAlarm}
+              className="px-2.5 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition-all cursor-pointer animate-pulse shrink-0"
             >
               <VolumeX className="w-3.5 h-3.5" />
               <span>Stop</span>
@@ -474,7 +495,7 @@ export function TopFloatingPill({
           {timerPillVisible && !effectiveAlarmPlaying && (activeTimerSecs !== null || activeStopwatchSecs !== null) && (
             <div
               onClick={handleTogglePillDrawer}
-              className={`relative flex items-center gap-1.5 text-[12px] md:text-sm font-bold tracking-widest bg-black/80 border border-blue-500/40 backdrop-blur-xl px-2.5 py-1.5 rounded-full shadow-[0_5px_20px_rgba(59,130,246,0.3)] cursor-pointer pointer-events-auto active:scale-95 transition-transform shrink-0 hover:bg-black/90 ${
+              className={`relative flex items-center gap-1.5 text-[11px] md:text-sm font-bold tracking-wider bg-black border border-sky-400/50 px-2.5 py-1.5 rounded-full cursor-pointer pointer-events-auto active:scale-95 transition-all shrink-0 hover:border-sky-400 ${
                 activeTimerSecs !== null ? 'text-timer-pill' : 'text-stopwatch-pill'
               }`}
             >
@@ -493,85 +514,114 @@ export function TopFloatingPill({
         </div>
       </div>
 
-      {/* Smooth Expandable Timer & Stopwatch Drawer below Top Pill (Always available in Browser, Desktop & Overlay) */}
+      {/* Snug High-Contrast Drop-Down (Centers Timer, Stopwatch & Session Track cleanly) */}
       <div
-        className={`grid transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`grid transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] origin-top ${
           isExpanded
-            ? 'grid-rows-[1fr] opacity-100 mt-2 translate-y-0 pointer-events-auto'
-            : 'grid-rows-[0fr] opacity-0 mt-0 -translate-y-2 pointer-events-none'
+            ? 'grid-rows-[1fr] opacity-100 mt-1.5 translate-y-0 scale-100 pointer-events-auto'
+            : 'grid-rows-[0fr] opacity-0 mt-0 -translate-y-1.5 scale-[0.97] pointer-events-none'
         }`}
       >
-        <div className={`min-h-0 overflow-hidden ${isExpanded ? 'p-1 -m-1' : ''}`}>
-          {isExpanded && (
-            <div className="w-[min(calc(100vw-24px),300px)] md:w-[276px] max-h-[calc(100dvh-96px)] rounded-2xl bg-[#070b14]/95 border border-white/15 backdrop-blur-2xl shadow-[0_16px_42px_rgba(0,0,0,0.72)] overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between gap-1 p-1.5 bg-black/50 border-b border-white/10">
+        <div className="min-h-0 overflow-hidden flex justify-center">
+          <div
+            role="region"
+            aria-label="Timer and Stopwatch Dropdown"
+            className="w-fit min-w-[230px] max-w-[calc(100vw-12px)] max-h-[calc(100dvh-64px)] rounded-2xl bg-[#09090b] text-white border border-white/25 ring-1 ring-black/80 overflow-hidden flex flex-col items-center box-border"
+          >
+            {/* Compact Tab & Action Bar */}
+            <div className="w-full flex items-center justify-between gap-1 px-1.5 py-1 bg-[#111216] border-b border-white/15 shrink-0 min-w-0">
+              <div
+                role="tablist"
+                aria-label="Select timer or stopwatch"
+                className="flex-1 flex items-center gap-1 min-w-0"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'timer'}
                   data-no-pill-drag="true"
                   onClick={() => setDrawerTab('timer')}
-                  className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  className={`flex-1 h-7 px-2 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                     drawerTab === 'timer'
-                      ? 'bg-sky-500/25 border border-sky-400/45 text-sky-200 shadow-sm'
-                      : 'text-white/55 hover:text-white border border-transparent'
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-400/60'
+                      : 'text-neutral-300 hover:text-white border border-transparent'
                   }`}
                 >
-                  <TimerIcon className="w-3.5 h-3.5" />
+                  <TimerIcon className={`w-3 h-3 shrink-0 ${activeTimerSecs !== null ? 'text-sky-300' : ''}`} />
                   <span>Timer</span>
                 </button>
+
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={drawerTab === 'stopwatch'}
                   data-no-pill-drag="true"
                   onClick={() => setDrawerTab('stopwatch')}
-                  className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  className={`flex-1 h-7 px-2 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                     drawerTab === 'stopwatch'
-                      ? 'bg-emerald-500/25 border border-emerald-400/45 text-emerald-200 shadow-sm'
-                      : 'text-white/55 hover:text-white border border-transparent'
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/60'
+                      : 'text-neutral-300 hover:text-white border border-transparent'
                   }`}
                 >
-                  <Clock className="w-3.5 h-3.5" />
+                  <Clock className={`w-3 h-3 shrink-0 ${activeStopwatchSecs !== null ? 'text-emerald-300' : ''}`} />
                   <span>Stopwatch</span>
                 </button>
+              </div>
 
-                {/* Lock / Unlock & Reset Position Controls */}
-                <button
-                  type="button"
-                  data-no-pill-drag="true"
-                  onClick={() => setPillLayout({ ...pillLayout, locked: !pillLayout.locked })}
-                  title={pillLayout.locked ? 'Unlock & move Top Pill' : 'Lock Top Pill position'}
-                  className={`p-1.5 rounded-xl border transition-all cursor-pointer shrink-0 ${
-                    pillLayout.locked
-                      ? 'bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/15'
-                      : 'bg-amber-500/25 border-amber-400/50 text-amber-200'
-                  }`}
-                >
-                  {pillLayout.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                </button>
-                {hasMoved && (
+              {!isCompactMobile && (
+                <>
                   <button
                     type="button"
                     data-no-pill-drag="true"
-                    onClick={() => setPillLayout({ dx: 0, y: 10, locked: true })}
-                    title="Reset Top Pill to top center"
-                    className="p-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-white/60 hover:text-white transition-all cursor-pointer shrink-0"
+                    onClick={() => setPillLayout({ ...pillLayout, locked: !pillLayout.locked })}
+                    title={pillLayout.locked ? 'Unlock & move Top Pill' : 'Lock Top Pill position'}
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                      pillLayout.locked
+                        ? 'text-neutral-300 hover:text-white hover:bg-white/10'
+                        : 'bg-amber-400/25 text-amber-200'
+                    }`}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    {pillLayout.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                   </button>
-                )}
-              </div>
+                  {hasMoved && (
+                    <button
+                      type="button"
+                      data-no-pill-drag="true"
+                      onClick={() => setPillLayout({ dx: 0, y: 10, locked: true })}
+                      title="Reset Top Pill to top center"
+                      className="w-6 h-6 rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-all cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  )}
+                </>
+              )}
 
-              <div className="flex justify-center min-h-0 overflow-y-auto overflow-x-hidden">
-                {drawerTab === 'timer' ? (
-                  <DynamicTimer
-                    isOverlayMode={isOverlayMode}
-                    forceVisible={true}
-                    overlayAlarmPlaying={effectiveAlarmPlaying}
-                  />
-                ) : (
-                  <DynamicStopwatch isOverlayMode={isOverlayMode} forceVisible={true} />
-                )}
-              </div>
+              <button
+                type="button"
+                data-no-pill-drag="true"
+                onClick={() => setIsExpanded(false)}
+                title="Close dropdown"
+                aria-label="Close dropdown"
+                className="w-6 h-6 rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-all active:scale-90 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-          )}
+
+            {/* Centered Widget Stage (Guarantees Timer & Stopwatch sit centered inside dropdown) */}
+            <div className="w-full min-w-0 min-h-0 overflow-y-auto overflow-x-hidden bg-[#09090b] flex flex-col items-center justify-center [&>*]:mx-auto [&>*]:max-w-full [&_.glass-panel]:!max-w-full [&_.glass-panel]:!bg-[#09090b] [&_.glass-panel]:!border-0 [&_.glass-panel]:!shadow-none [&_.glass-panel]:!rounded-none">
+              {drawerTab === 'timer' ? (
+                <DynamicTimer
+                  isOverlayMode={isOverlayMode}
+                  forceVisible={true}
+                  overlayAlarmPlaying={effectiveAlarmPlaying}
+                />
+              ) : (
+                <DynamicStopwatch isOverlayMode={isOverlayMode} forceVisible={true} />
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -593,7 +643,7 @@ export function TopFloatingPill({
             top: `${effectiveY}px`,
             transform: `translateX(calc(-50% + ${effectiveDx}px))`,
           }}
-          className={`no-drag fixed z-[40] flex flex-col items-center pointer-events-none ${
+          className={`no-drag fixed z-[110] flex flex-col items-center pointer-events-none ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
           }`}
         >

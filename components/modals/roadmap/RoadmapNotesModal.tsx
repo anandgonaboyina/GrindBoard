@@ -24,6 +24,7 @@ import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
+import { ROADMAP_NOTES_RECT_STORAGE_KEY, useFloatingNotesWindow } from '@/lib/notesWindow';
 
 interface RoadmapNotesModalProps {
   note: RoadmapItem;
@@ -122,7 +123,16 @@ export default function RoadmapNotesModal({
   const [mathPanel, setMathPanel] = useState(false);
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
   const [showLatexPanel, setShowLatexPanel] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const {
+    isMobileModal,
+    isFullscreen,
+    setIsFullscreen,
+    snapMaximizeHint,
+    windowRect,
+    startWindowInteraction,
+    applyQuickSize,
+    saveCurrentRect,
+  } = useFloatingNotesWindow(ROADMAP_NOTES_RECT_STORAGE_KEY, false);
   const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [noteTheme, setNoteTheme] = useState<'dark' | 'light'>('dark');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
@@ -894,7 +904,13 @@ export default function RoadmapNotesModal({
   );
 
   return (
-    <div className={`fixed inset-0 z-[3000] flex items-center justify-center ${isFullscreen ? 'p-0' : 'p-0 sm:p-4'} pointer-events-none animate-in fade-in zoom-in-95 duration-200`}>
+    <div
+      className={
+        isMobileModal
+          ? 'fixed inset-0 z-[9999] bg-black/65 backdrop-blur-sm p-2 sm:p-4 flex items-center justify-center pointer-events-auto animate-in fade-in duration-200'
+          : 'fixed inset-0 z-[9999] pointer-events-none animate-in fade-in zoom-in-95 duration-200'
+      }
+    >
       <style>{`
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -902,11 +918,57 @@ export default function RoadmapNotesModal({
         .notes-scope .katex { font-size: 1.08em; }
       `}</style>
 
-      <div className={`pointer-events-auto relative flex flex-col md:flex-row shadow-2xl overflow-hidden ${
-        isFullscreen
-          ? 'w-screen h-screen max-w-none sm:h-screen sm:rounded-none border-0'
-          : 'w-full h-full sm:h-[90vh] max-w-7xl sm:rounded-2xl sm:border'
-      } ${isLight ? 'bg-white sm:border-slate-200' : 'bg-[#0f172a] sm:border-slate-700'}`}>
+      <div
+        data-overlay-interactive="true"
+        style={
+          isMobileModal
+            ? undefined
+            : isFullscreen
+              ? { left: 0, top: 0, width: '100vw', height: '100vh' }
+              : {
+                  left: windowRect.x,
+                  top: windowRect.y,
+                  width: windowRect.width,
+                  height: windowRect.height,
+                }
+        }
+        className={`pointer-events-auto ${
+          isMobileModal ? 'relative w-full max-w-2xl h-[90dvh]' : 'fixed'
+        } flex flex-col ${isFullscreen && !isMobileModal ? 'rounded-none' : 'rounded-2xl'} border ${
+          snapMaximizeHint
+            ? 'border-sky-400 ring-2 ring-sky-400/60'
+            : isLight ? 'border-slate-300/90' : 'border-slate-700/90'
+        } ${isLight ? 'bg-white' : 'bg-[#0f172a]'} shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
+      >
+        {/* Top Horizontal Drag Handle Bar (desktop / overlay only — supports drag-up maximize & drag-down restore) */}
+        {!isMobileModal && (
+          <div
+            onPointerDown={(e) => startWindowInteraction('drag', e)}
+            onDoubleClick={() => setIsFullscreen((f) => !f)}
+            title={
+              isFullscreen
+                ? 'Drag down to restore floating window (or double-click)'
+                : 'Drag to move • Drag to top edge to maximize'
+            }
+            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
+              snapMaximizeHint
+                ? 'bg-sky-500/20 border-sky-400/60'
+                : isLight
+                  ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
+                  : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
+            }`}
+          >
+            <div
+              className={`w-14 h-1.5 rounded-full transition-all group-hover:w-20 ${
+                snapMaximizeHint
+                  ? 'bg-sky-400 w-24'
+                  : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
+              }`}
+            />
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex flex-col md:flex-row relative overflow-hidden">
         {/* Desktop Collapsible Tree Sidebar */}
         {hasSidebarTree && (
           <div
@@ -992,11 +1054,28 @@ export default function RoadmapNotesModal({
             >
               {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
+            <div className={`hidden md:flex items-center rounded-lg border p-0.5 ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-700/70 bg-slate-900'}`}>
+              {(['S', 'M', 'L'] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => applyQuickSize(sz)}
+                  title={sz === 'S' ? 'Compact (540×460)' : sz === 'M' ? 'Medium (840×600)' : 'Large (1080×740)'}
+                  className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors cursor-pointer ${
+                    isLight
+                      ? 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  {sz}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setIsFullscreen(f => !f)}
               title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
-              className={`p-1.5 rounded-lg transition-colors ${
+              className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors ${
                 isFullscreen
                   ? isLight ? 'bg-blue-50 text-blue-600' : 'bg-blue-500/20 text-blue-300'
                   : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
@@ -1005,8 +1084,12 @@ export default function RoadmapNotesModal({
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
             <button
+              type="button"
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 flushAutoSave();
+                saveCurrentRect();
                 onClose();
               }}
               className={`p-1.5 rounded-lg transition-colors ${isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'}`}
@@ -1375,6 +1458,7 @@ export default function RoadmapNotesModal({
           <button
             onClick={() => {
               if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+              saveCurrentRect();
               onClose();
             }}
             className={`px-4 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-colors ${isLight ? 'text-slate-600 hover:bg-slate-200' : 'text-slate-300 hover:bg-slate-800'}`}
@@ -1386,6 +1470,7 @@ export default function RoadmapNotesModal({
               if (view === 'read' && isVisualEdit) visualHandleRef.current?.flushSave();
               if (autoSaveTimerRef.current) { clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
               lastSavedTextRef.current = contentRef.current;
+              saveCurrentRect();
               onSave({ ...liveNote, description: contentRef.current });
             }}
             className="px-5 py-1.5 sm:py-2 bg-blue-600 text-white text-xs font-black rounded-xl hover:bg-blue-500 transition-colors shadow-lg shadow-blue-500/20 active:scale-95 flex items-center gap-1.5"
@@ -1394,6 +1479,30 @@ export default function RoadmapNotesModal({
           </button>
         </div>
         </div>
+        </div>
+
+        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner — desktop / overlay only) */}
+        {!isFullscreen && !isMobileModal && (
+          <>
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
+              title="Drag to resize width"
+              className="block absolute top-10 bottom-5 right-0 w-2.5 cursor-ew-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
+              title="Drag to resize height"
+              className="block absolute left-4 right-5 bottom-0 h-2.5 cursor-ns-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            <div
+              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
+              title="Drag corner to resize Roadmap Notes"
+              className="flex items-end justify-end p-1 absolute right-0 bottom-0 w-6 h-6 cursor-nwse-resize z-40 touch-none group"
+            >
+              <span className={`w-3 h-3 border-r-2 border-b-2 rounded-br-sm transition-colors ${isLight ? 'border-slate-400/80 group-hover:border-blue-500' : 'border-slate-500/80 group-hover:border-blue-400'}`} />
+            </div>
+          </>
+        )}
       </div>
 
       <NoteExportModal

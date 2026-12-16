@@ -26,6 +26,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WEBVIEW_BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
 const NO_CONTEXTMENU_SCRIPT: &str =
     "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);";
+const OVERLAY_INIT_SCRIPT: &str =
+    "window.addEventListener('contextmenu', function(e) { e.preventDefault(); }, true);try{var s=document.createElement('style');s.textContent='html,body{background:transparent!important;background-color:transparent!important;margin:0!important;overflow:hidden!important;}';(document.head||document.documentElement).appendChild(s);}catch(e){}";
 
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
@@ -627,13 +629,14 @@ mod win_wallpaper {
     use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
-        DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
-        DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+        DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
+        DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
         CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
     };
+    use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, SetFocus,
         ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
@@ -641,6 +644,7 @@ mod win_wallpaper {
         VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
         VK_RWIN, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
     };
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, EnumChildWindows, EnumWindows, FindWindowExW,
         FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
@@ -652,8 +656,9 @@ mod win_wallpaper {
         LLKHF_UP, MSG,
         MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_LBUTTONDOWN,
+        WH_MOUSE_LL, WM_ERASEBKGND, WM_LBUTTONDOWN,
         WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
         WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
         WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
         WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -675,6 +680,8 @@ mod win_wallpaper {
     static LAST_OVERLAY_BOUNDS: OnceLock<Mutex<Option<(i32, i32, i32, i32, bool)>>> =
         OnceLock::new();
     static LAST_OVERLAY_REGION_SIG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    static LAST_OVERLAY_REGION_DATA: OnceLock<Mutex<Option<(i32, i32, i32, i32, Vec<OverlayInteractiveRect>)>>> =
+        OnceLock::new();
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -767,6 +774,10 @@ mod win_wallpaper {
         LAST_OVERLAY_REGION_SIG.get_or_init(|| Mutex::new(None))
     }
 
+    fn last_overlay_region_data_store() -> &'static Mutex<Option<(i32, i32, i32, i32, Vec<OverlayInteractiveRect>)>> {
+        LAST_OVERLAY_REGION_DATA.get_or_init(|| Mutex::new(None))
+    }
+
     fn point_in_overlay_rects(pt: POINT) -> bool {
         let Ok(guard) = overlay_rects_store().lock() else {
             return false;
@@ -851,7 +862,10 @@ mod win_wallpaper {
         }
         let inside = point_in_overlay_rects(pt);
         let want_transparent = !inside;
-        if OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent {
+        let actual_ex = unsafe { GetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE) };
+        let actual_transparent = (actual_ex & (WS_EX_TRANSPARENT.0 as isize)) != 0;
+        let cached_changed = OVERLAY_CLICK_THROUGH.swap(want_transparent, Ordering::AcqRel) != want_transparent;
+        if cached_changed || actual_transparent != want_transparent {
             let raw = ov_hwnd.0 as isize;
             if let Some(app) = HOOK_APP_HANDLE.get() {
                 let _ = app.run_on_main_thread(move || {
@@ -868,7 +882,9 @@ mod win_wallpaper {
                             } else {
                                 ex & !(WS_EX_TRANSPARENT.0 as isize)
                             };
-                            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                            if next_ex != ex {
+                                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                            }
                         }
                     }
                 });
@@ -895,6 +911,9 @@ mod win_wallpaper {
         }
         if let Ok(mut reg_guard) = last_overlay_region_sig_store().lock() {
             *reg_guard = None;
+        }
+        if let Ok(mut data_guard) = last_overlay_region_data_store().lock() {
+            *data_guard = None;
         }
     }
 
@@ -2044,13 +2063,13 @@ mod win_wallpaper {
                     && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0;
                 if ov_active {
                     sync_overlay_hit_test_at_cursor();
-                    std::thread::sleep(Duration::from_millis(28));
+                    std::thread::sleep(Duration::from_millis(16));
                 } else {
                     std::thread::sleep(Duration::from_millis(350));
                 }
 
                 tick_count = tick_count.wrapping_add(1);
-                if ov_active && (tick_count % 12 != 0) {
+                if ov_active && (tick_count % 20 != 0) {
                     continue;
                 }
 
@@ -2380,7 +2399,31 @@ mod win_wallpaper {
         Ok(())
     }
 
+    unsafe extern "system" fn overlay_nc_subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        uid_subclass: usize,
+        _dw_ref_data: usize,
+    ) -> LRESULT {
+        match msg {
+            // Eliminate 100% of Win32 non-client caption / border area (prevents white top titlebar strip on show/switch)
+            WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
+            WM_NCPAINT => LRESULT(0),
+            WM_NCACTIVATE => LRESULT(1),
+            WM_ERASEBKGND => LRESULT(1),
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(overlay_nc_subclass_proc), uid_subclass);
+                DefSubclassProc(hwnd, msg, wparam, lparam)
+            }
+            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+        }
+    }
+
     unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
+        let _ = SetWindowSubclass(hwnd, Some(overlay_nc_subclass_proc), 0x4742_4F56, 0);
+
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let strip = (WS_CAPTION.0
             | WS_THICKFRAME.0
@@ -2396,8 +2439,16 @@ mod win_wallpaper {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
         }
 
-        // Remove Windows 11 DWM border/corner rounding so overlay has zero OS chrome
-        let nc_policy = DWMNCRP_DISABLED.0;
+        // Extend DWM glass margins across full client rect + keep DWM compositing enabled so zero white titlebar ever paints
+        let glass = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &glass);
+
+        let nc_policy = DWMNCRP_ENABLED.0;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_NCRENDERING_POLICY,
@@ -2497,7 +2548,6 @@ mod win_wallpaper {
             unsafe {
                 let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 if visible {
-                    let _ = SetWindowRgn(hwnd, None, true);
                     let _ = ShowWindow(hwnd, SW_SHOWNA);
                     let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
                     if frame_changed {
@@ -2526,6 +2576,19 @@ mod win_wallpaper {
         if !visible {
             let _ = window.hide();
         } else {
+            let saved_region = last_overlay_region_data_store()
+                .lock()
+                .ok()
+                .and_then(|g| g.clone());
+            if let Some((rx, ry, rw, rh, rects)) = saved_region {
+                apply_overlay_region(window, rx, ry, rw, rh, &rects);
+            } else {
+                // Keep empty region clipped 0x0 until /overlay mounts and pushes real widget bounds
+                apply_overlay_region(window, 0, 0, 1, 1, &[]);
+            }
+            let _ = window.eval(
+                "try{window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));}catch(e){}",
+            );
             sync_overlay_hit_test_at_cursor();
         }
     }
@@ -2608,13 +2671,12 @@ mod win_wallpaper {
     ) {
         let clamped_w = win_w.max(1);
         let clamped_h = win_h.max(1);
-        let full_cover = visual_rects.is_empty()
-            || visual_rects.iter().any(|r| {
-                r.x <= win_x
-                    && r.y <= win_y
-                    && r.x + r.width >= win_x + clamped_w
-                    && r.y + r.height >= win_y + clamped_h
-            });
+        let full_cover = visual_rects.iter().any(|r| {
+            r.x <= win_x
+                && r.y <= win_y
+                && r.x + r.width >= win_x + clamped_w
+                && r.y + r.height >= win_y + clamped_h
+        });
         let sig = if full_cover {
             format!("FULL:{win_x},{win_y},{clamped_w},{clamped_h}")
         } else {
@@ -2629,6 +2691,9 @@ mod win_wallpaper {
                 return;
             }
             *reg_guard = Some(sig);
+        }
+        if let Ok(mut data_guard) = last_overlay_region_data_store().lock() {
+            *data_guard = Some((win_x, win_y, clamped_w, clamped_h, visual_rects.to_vec()));
         }
 
         if let Ok(raw_hwnd) = window.hwnd() {
@@ -2822,7 +2887,12 @@ fn load_saved_overlay_config(app: &AppHandle) -> OverlayWidgetsConfig {
             return cfg;
         }
     }
-    OverlayWidgetsConfig::default()
+    // Floating Widgets enabled by default on fresh install unless unchecked in installer or toggled off
+    OverlayWidgetsConfig {
+        top_pill: true,
+        companion: true,
+        quick_toggles: false,
+    }
 }
 
 fn persist_overlay_config(app: &AppHandle, cfg: &OverlayWidgetsConfig) {
@@ -2840,7 +2910,7 @@ fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), S
 
     let url = resolve_overlay_url(app);
     let data_dir = resolve_webview_data_dir_handle(app);
-    let (wx, wy, ww, wh) = get_primary_work_area(app);
+    let (wx, wy, _ww, _wh) = get_primary_work_area(app);
 
     let win = WebviewWindowBuilder::new(app, OVERLAY_WINDOW_LABEL, WebviewUrl::External(url))
         .title("")
@@ -2853,24 +2923,21 @@ fn ensure_single_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), S
         .resizable(false)
         .focused(false)
         .visible(false)
-        .inner_size(480.0, 120.0)
+        .inner_size(1.0, 1.0)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-        .initialization_script(NO_CONTEXTMENU_SCRIPT)
+        .initialization_script(OVERLAY_INIT_SCRIPT)
         .build()
         .map_err(|e| format!("Failed creating overlay window: {e}"))?;
 
-    let _ = win.set_decorations(false);
-    let _ = win.set_shadow(false);
-    let _ = win.set_resizable(false);
-    let _ = win.set_skip_taskbar(true);
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_overlay_win32_styles(
         &win,
-        (wx + (ww - 480) / 2, wy + 10),
-        (480.min(ww), 120.min(wh)),
+        (wx, wy),
+        (1, 1),
         show_now,
     );
+    win_wallpaper::apply_overlay_region(&win, wx, wy, 1, 1, &[]);
     win_wallpaper::set_overlay_visible(&win, show_now);
 
     Ok(())
@@ -2934,14 +3001,10 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         .inner_size(logical_w, logical_h)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-        .initialization_script(NO_CONTEXTMENU_SCRIPT)
+        .initialization_script(OVERLAY_INIT_SCRIPT)
         .build()
         .map_err(|e| format!("Failed creating idle overlay window: {e}"))?;
 
-    let _ = win.set_decorations(false);
-    let _ = win.set_shadow(false);
-    let _ = win.set_resizable(false);
-    let _ = win.set_skip_taskbar(true);
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_idle_overlay_win32_styles(&win, (pos_x, pos_y), (phys_w, phys_h));
 
@@ -3325,6 +3388,7 @@ pub fn run() {
             .checked(true)
             .build(app)?;
 
+            let has_scroll_helper = resolve_scroll_helper_path(app_handle).is_some();
             let scroll_helper_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
                 "toggle_scroll_helper",
                 "Enable Legacy Scroll Helper",
@@ -3342,11 +3406,14 @@ pub fn run() {
             let reload_item = MenuItemBuilder::with_id("reload", "Reload GrindBoard").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
-            let tray_menu = MenuBuilder::new(app)
+            let mut menu_builder = MenuBuilder::new(app)
                 .item(&toggle_wallpaper_item)
                 .item(&floating_widgets_item)
-                .item(&interactive_item)
-                .item(&scroll_helper_item)
+                .item(&interactive_item);
+            if has_scroll_helper {
+                menu_builder = menu_builder.item(&scroll_helper_item);
+            }
+            let tray_menu = menu_builder
                 .item(&autostart_item)
                 .separator()
                 .item(&reload_item)

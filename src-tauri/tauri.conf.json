@@ -31,6 +31,9 @@
       "../public/ringtones/*.mp3"
     ],
     "windows": {
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }
