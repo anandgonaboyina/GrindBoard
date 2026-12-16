@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import {
   Check, Plus, Play, Clock, Flame, Trash2, Edit3, Pause, PlayCircle,
   SkipForward, CalendarDays, Trophy, Save, X, Lock, Unlock,
-  Timer, Calendar, Settings2, Palette,
+  Timer, Calendar, Settings2, Palette, ArrowRight, CheckCircle2, Target,
 } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import type {
@@ -47,18 +47,18 @@ const WEEKDAY_BUTTONS = [
 const CATEGORIES = ['Study', 'Revision', 'DSA', 'Work', 'Habit'];
 
 const FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950';
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/90 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950';
 
-const SURFACE_CARD =
-  'rounded-2xl border border-slate-800/90 bg-slate-900/75 backdrop-blur-md shadow-lg shadow-black/25';
+const MODAL_SHELL =
+  'pointer-events-auto relative flex flex-col rounded-2xl sm:rounded-3xl border border-slate-800 bg-[#060b16]/98 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden';
 
-const BTN_GHOST = `min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-800/75 hover:bg-slate-800 border border-slate-700/80 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`;
+const BTN_GHOST = `min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`;
 
-const BTN_PRIMARY = `min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] shadow-sm shadow-sky-500/20 ${FOCUS_RING}`;
+const BTN_PRIMARY = `min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`;
 
-const ICON_BTN = `min-w-[36px] min-h-[36px] p-1.5 rounded-xl bg-slate-800/75 hover:bg-slate-700/80 border border-slate-700/70 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors ${FOCUS_RING}`;
+const ICON_BTN = `min-w-[36px] min-h-[36px] p-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors ${FOCUS_RING}`;
 
-const INPUT_BASE = `bg-slate-950/85 border border-slate-700/80 focus:border-sky-400 rounded-xl text-slate-100 placeholder:text-slate-500 outline-none transition-colors ${FOCUS_RING}`;
+const INPUT_BASE = `bg-slate-950 border border-slate-800 focus:border-sky-400 rounded-xl text-slate-100 placeholder:text-slate-500 outline-none transition-colors ${FOCUS_RING}`;
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -145,49 +145,20 @@ function DeadlineChip({ view }: { view: DeadlineView }) {
   const text = view.isOverdue
     ? `Overdue${view.countdown ? ` · ${view.countdown}` : ''}`
     : view.countdown
-      ? `${view.label} · ${view.countdown} left`
+      ? `${view.label} · ${view.countdown}`
       : view.label;
 
   return (
     <span
       className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${
         view.isOverdue
-          ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
-          : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+          ? 'bg-rose-500/12 border-rose-400/30 text-rose-200'
+          : 'bg-amber-500/10 border-amber-400/25 text-amber-200/95'
       }`}
     >
-      <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <Calendar className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
       <span>{text}</span>
     </span>
-  );
-}
-
-function StatTile({
-  title,
-  value,
-  sub,
-  tone = 'sky',
-}: {
-  title: string;
-  value: string;
-  sub?: string;
-  tone?: 'sky' | 'amber' | 'rose';
-}) {
-  const valueColor =
-    tone === 'amber'
-      ? 'text-amber-200'
-      : tone === 'rose'
-        ? 'text-rose-200'
-        : 'text-sky-200';
-
-  return (
-    <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 min-w-0 flex flex-col gap-0.5">
-      <p className="text-[11px] font-medium text-slate-400">{title}</p>
-      <p className={`text-base sm:text-lg font-bold font-mono tabular-nums leading-tight truncate ${valueColor}`}>
-        {value}
-      </p>
-      {sub && <p className="text-[11px] text-slate-400 truncate">{sub}</p>}
-    </div>
   );
 }
 
@@ -196,13 +167,19 @@ function StatTile({
 export interface HeaderDayCountdownProps {
   openCount?: number;
   focusLeftMins?: number;
+  todayMins?: number;
+  dailyGoalMins?: number;
+  variant?: 'card' | 'strip';
   className?: string;
 }
 
-/** Compact live day-left bar designed to sit inside the modal header or as a slim strip. */
+/** Sleek live day-left telemetry strip designed for the modal header or top of Today view. */
 export function HeaderDayCountdown({
   openCount,
   focusLeftMins,
+  todayMins,
+  dailyGoalMins,
+  variant = 'card',
   className = '',
 }: HeaderDayCountdownProps) {
   const now = useNow(1000);
@@ -225,56 +202,128 @@ export function HeaderDayCountdown({
     urgent = diffSec < 2 * 3600;
   }
 
+  const pctLeft = Math.max(0, 100 - Math.round(pctGone));
+  const hasFocusGoal = typeof todayMins === 'number' && typeof dailyGoalMins === 'number' && dailyGoalMins > 0;
+  const focusPct = hasFocusGoal ? Math.min(100, Math.round((todayMins / dailyGoalMins) * 100)) : 0;
+
+  if (variant === 'strip') {
+    return (
+      <div
+        role="timer"
+        aria-label={`${hh} hours ${mm} minutes left today`}
+        className={`border-b border-slate-800/80 bg-slate-900/35 px-4 sm:px-6 py-2.5 shrink-0 ${className}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {/* Time left today */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  urgent ? 'bg-rose-400 animate-pulse' : 'bg-sky-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                Time left today
+              </span>
+            </div>
+            <span
+              className={`font-mono font-bold tabular-nums text-sm sm:text-base tracking-tight ${
+                urgent ? 'text-rose-300' : 'text-white'
+              }`}
+            >
+              {hh}:{mm}:{ss}
+            </span>
+            <div className="hidden sm:flex items-center gap-2">
+              <div
+                role="progressbar"
+                aria-label="Share of today remaining"
+                aria-valuenow={pctLeft}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="w-20 h-1 rounded-full bg-slate-800 overflow-hidden"
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-1000 ${
+                    urgent ? 'bg-rose-400' : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${pctLeft}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                {pctLeft}%
+              </span>
+            </div>
+          </div>
+
+          {/* Focus progress + queue count */}
+          <div className="flex items-center gap-3 sm:gap-4 text-xs shrink-0">
+            {hasFocusGoal && (
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 hidden sm:inline">Focus</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-100">
+                  {formatDurationHrsMin(todayMins)}
+                  <span className="text-slate-500 font-normal"> / {formatDurationHrsMin(dailyGoalMins)}</span>
+                </span>
+                <span className="text-[11px] font-mono font-semibold tabular-nums text-emerald-400">
+                  {focusPct}%
+                </span>
+              </div>
+            )}
+
+            {typeof openCount === 'number' && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                {openCount} open
+                {focusLeftMins && focusLeftMins > 0 ? ` · ${formatDurationHrsMin(focusLeftMins)}` : ''}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       role="timer"
       aria-label={`${hh} hours ${mm} minutes left today`}
-      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 shrink-0 ${
-        urgent
-          ? 'border-rose-500/35 bg-rose-950/30'
-          : 'border-slate-800/90 bg-slate-900/75'
-      } ${className}`}
+      className={`rounded-2xl border border-slate-800 bg-slate-900/65 px-4 py-2.5 shrink-0 ${className}`}
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <Timer
-          className={`w-4 h-4 shrink-0 ${urgent ? 'text-rose-400' : 'text-amber-400'}`}
-          aria-hidden="true"
-        />
-        <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">
-          Left today
-        </span>
-        <span
-          className={`font-mono font-extrabold text-sm sm:text-base tabular-nums tracking-tight ${
-            urgent ? 'text-rose-200' : 'text-amber-200'
-          }`}
-        >
-          {hh}:{mm}:{ss}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-2.5 min-w-0">
-        {typeof openCount === 'number' && (
-          <span className="hidden sm:inline text-xs text-slate-400 truncate">
-            {openCount} open
-            {focusLeftMins && focusLeftMins > 0
-              ? ` · ${formatDurationHrsMin(focusLeftMins)} focus`
-              : ''}
-          </span>
-        )}
-        <div
-          role="progressbar"
-          aria-label="Share of today already gone"
-          aria-valuenow={Math.round(pctGone)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          className="w-16 sm:w-24 h-1.5 rounded-full bg-slate-800 overflow-hidden shrink-0"
-        >
-          <div
-            className={`h-full rounded-full transition-all duration-1000 ${
-              urgent ? 'bg-rose-400' : 'bg-amber-400'
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Timer className={`w-4 h-4 shrink-0 ${urgent ? 'text-rose-400' : 'text-sky-400'}`} aria-hidden="true" />
+          <span className="text-[11px] font-medium text-slate-400">Time left today</span>
+          <span
+            className={`font-mono font-bold tabular-nums text-sm sm:text-base tracking-tight ${
+              urgent ? 'text-rose-300' : 'text-white'
             }`}
-            style={{ width: `${pctGone}%` }}
-          />
+          >
+            {hh}:{mm}:{ss}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {typeof openCount === 'number' && (
+            <span className="hidden sm:inline text-xs font-mono tabular-nums text-slate-400">
+              {openCount} open{focusLeftMins && focusLeftMins > 0 ? ` · ${formatDurationHrsMin(focusLeftMins)}` : ''}
+            </span>
+          )}
+          <div
+            role="progressbar"
+            aria-label="Share of today remaining"
+            aria-valuenow={pctLeft}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="w-16 sm:w-20 h-1 rounded-full bg-slate-800 overflow-hidden"
+          >
+            <div
+              className={`h-full rounded-full transition-all duration-1000 ${urgent ? 'bg-rose-400' : 'bg-sky-400'}`}
+              style={{ width: `${pctLeft}%` }}
+            />
+          </div>
+          <span className={`text-[11px] font-mono font-semibold tabular-nums ${urgent ? 'text-rose-300' : 'text-slate-400'}`}>
+            {pctLeft}%
+          </span>
         </div>
       </div>
     </div>
@@ -358,8 +407,8 @@ export function QuickAddTargetForm({
       aria-label="Create new quest"
       className={
         hideInternalHeader
-          ? 'flex flex-col gap-3.5'
-          : `${SURFACE_CARD} border-sky-500/30 p-4 flex flex-col gap-3.5 shrink-0`
+          ? 'flex flex-col gap-4'
+          : 'rounded-2xl border border-slate-800 bg-slate-900/65 p-4 flex flex-col gap-4 shrink-0'
       }
     >
       {!hideInternalHeader && (
@@ -377,8 +426,11 @@ export function QuickAddTargetForm({
       )}
 
       <div>
-        <label htmlFor={titleInputId} className="block text-xs font-semibold text-slate-300 mb-1.5">
-          Quest title
+        <label
+          htmlFor={titleInputId}
+          className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5"
+        >
+          Quest objective
         </label>
         <textarea
           id={titleInputId}
@@ -392,14 +444,20 @@ export function QuickAddTargetForm({
               handleSubmit(e);
             }
           }}
-          placeholder="What do you want to finish? (e.g. Solve 3 Graph problems)"
+          placeholder="What will you ship today? (e.g. Solve 3 Graph problems)"
           className={`w-full px-3.5 py-2.5 text-sm resize-none leading-snug ${INPUT_BASE}`}
         />
       </div>
 
       <div>
-        <span className="block text-xs font-semibold text-slate-300 mb-1.5">Repeat cadence</span>
-        <div role="radiogroup" aria-label="Quest cadence" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+          Repeat cadence
+        </span>
+        <div
+          role="radiogroup"
+          aria-label="Quest cadence"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
+        >
           {(
             [
               { id: 'daily', label: 'Daily' },
@@ -416,10 +474,10 @@ export function QuickAddTargetForm({
                 role="radio"
                 aria-checked={selected}
                 onClick={() => setCadence(opt.id)}
-                className={`min-h-[40px] px-2.5 py-1.5 rounded-xl font-semibold text-xs border transition-colors cursor-pointer ${FOCUS_RING} ${
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl font-semibold text-xs border transition-colors cursor-pointer ${FOCUS_RING} ${
                   selected
-                    ? 'bg-sky-500/20 border-sky-400/80 text-sky-100'
-                    : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+                    ? 'bg-sky-400/15 border-sky-400 text-sky-200'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
                 }`}
               >
                 {opt.label}
@@ -442,8 +500,8 @@ export function QuickAddTargetForm({
                 onClick={() => toggleWeekday(w.day)}
                 className={`min-h-[38px] rounded-xl font-bold border text-xs cursor-pointer transition-colors ${FOCUS_RING} ${
                   active
-                    ? 'bg-sky-500 text-slate-950 border-sky-400'
-                    : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
+                    ? 'bg-sky-400 text-slate-950 border-sky-300'
+                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:text-white hover:border-slate-700'
                 }`}
               >
                 {w.medium}
@@ -454,7 +512,7 @@ export function QuickAddTargetForm({
       )}
 
       {cadence === 'interval' && (
-        <div className="flex items-center gap-2.5 min-h-[42px] bg-slate-900/70 border border-slate-800 rounded-xl px-3.5 py-2 text-xs">
+        <div className="flex items-center gap-2.5 min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-800 bg-slate-900/60 text-xs">
           <label htmlFor={`${formId}-interval`} className="text-slate-300 font-medium">
             Repeat every
           </label>
@@ -475,42 +533,42 @@ export function QuickAddTargetForm({
         <div
           role="group"
           aria-label="Target focus duration"
-          className="flex items-center justify-between gap-2 min-h-[42px] bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-1.5"
+          className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/60"
         >
           <span className="text-xs text-slate-300 font-medium flex items-center gap-1.5 shrink-0">
-            <Clock className="w-4 h-4 text-sky-400" aria-hidden="true" />
+            <Clock className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
             Focus time
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <input
               type="text"
               inputMode="numeric"
               aria-label="Target hours"
               value={hrsStr}
               onChange={(e) => setHrsStr(sanitizeDigits(e.target.value, 2))}
-              className={`w-9 py-1 text-center text-white font-bold ${INPUT_BASE}`}
+              className={`w-9 py-1 text-center text-white font-mono font-bold ${INPUT_BASE}`}
               placeholder="0"
             />
-            <span className="text-slate-400">h</span>
+            <span className="text-slate-500">h</span>
             <input
               type="text"
               inputMode="numeric"
               aria-label="Target minutes"
               value={minsStr}
               onChange={(e) => setMinsStr(sanitizeDigits(e.target.value, 3))}
-              className={`w-10 py-1 text-center text-white font-bold ${INPUT_BASE}`}
+              className={`w-10 py-1 text-center text-white font-mono font-bold ${INPUT_BASE}`}
               placeholder="25"
             />
-            <span className="text-slate-400">m</span>
+            <span className="text-slate-500">m</span>
           </div>
         </div>
 
         <label
           htmlFor={`${formId}-deadline`}
-          className="flex items-center justify-between gap-2 min-h-[42px] bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-1.5 cursor-pointer"
+          className="flex items-center justify-between gap-2 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-900/60 cursor-pointer"
         >
           <span className="text-xs text-slate-300 font-medium flex items-center gap-1.5 shrink-0">
-            <Calendar className="w-4 h-4 text-amber-400" aria-hidden="true" />
+            <Calendar className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
             Deadline
           </span>
           <input
@@ -543,8 +601,8 @@ export function QuickAddTargetForm({
           onClick={() => setPriority((p) => (p === 'high' ? 'normal' : 'high'))}
           className={`min-h-[42px] px-3 py-1.5 rounded-xl font-semibold text-xs border cursor-pointer transition-colors ${FOCUS_RING} ${
             priority === 'high'
-              ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
-              : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+              ? 'bg-amber-500/15 border-amber-400/55 text-amber-200'
+              : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
           }`}
         >
           {priority === 'high' ? '★ High priority' : '☆ Normal priority'}
@@ -606,14 +664,12 @@ export function AddQuestModal({
     >
       <div
         data-overlay-interactive="true"
-        className="pointer-events-auto relative w-full max-w-lg max-h-[90dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden"
+        className={`${MODAL_SHELL} w-full max-w-lg max-h-[90dvh]`}
       >
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800 shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800/80 shrink-0">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center">
-              <Plus className="w-4 h-4 text-sky-400" aria-hidden="true" />
-            </span>
-            <h3 className="text-sm sm:text-base font-bold text-white">New quest</h3>
+            <Plus className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <h3 className="text-sm sm:text-base font-bold text-white leading-tight">New quest</h3>
           </div>
           <button type="button" onClick={onClose} aria-label="Close add quest modal" className={ICON_BTN}>
             <X className="w-4 h-4" aria-hidden="true" />
@@ -633,7 +689,7 @@ export function AddQuestModal({
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3.5 border-t border-slate-800 bg-slate-950 shrink-0">
+        <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3.5 border-t border-slate-800/80 bg-slate-950 shrink-0">
           <button type="button" onClick={onClose} className={BTN_GHOST}>
             Cancel
           </button>
@@ -696,14 +752,17 @@ function CompletedQuestsModal({
     >
       <div
         data-overlay-interactive="true"
-        className="pointer-events-auto relative w-full max-w-lg max-h-[85dvh] flex flex-col rounded-3xl border border-emerald-500/30 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden"
+        className={`${MODAL_SHELL} w-full max-w-lg max-h-[85dvh]`}
       >
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-2">
-            <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <h3 className="text-sm sm:text-base font-bold text-white">
-              Completed today ({completedToday.length})
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-800/80 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <h3 className="text-sm sm:text-base font-bold text-white leading-tight">
+              Completed today
             </h3>
+            <span className="text-xs font-mono tabular-nums text-slate-400">
+              {completedToday.length}
+            </span>
           </div>
           <button type="button" onClick={onClose} aria-label="Close completed quests" className={ICON_BTN}>
             <X className="w-4 h-4" aria-hidden="true" />
@@ -714,32 +773,34 @@ function CompletedQuestsModal({
           {completedToday.length === 0 ? (
             <p className="text-center py-8 text-xs text-slate-400">No quests completed yet today.</p>
           ) : (
-            <ul className="flex flex-col gap-2">
+            <ul className="rounded-2xl border border-slate-800 bg-slate-900/50 divide-y divide-slate-800/70">
               {completedToday.map((item) => (
                 <li
                   key={item.id}
-                  className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs"
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <button
                       type="button"
                       aria-label={`Undo completion for "${item.title}"`}
                       onClick={() => onUndo(item.id, todayKey)}
-                      className={`w-7 h-7 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
-                      title="Undo completion"
+                      className={`w-6 h-6 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${FOCUS_RING}`}
+                      title="Reopen quest"
                     >
                       <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />
                     </button>
-                    <span className="text-slate-200 line-through truncate">{item.title}</span>
+                    <span className="text-slate-300 line-through truncate">{item.title}</span>
                   </div>
-                  <span className="text-xs text-emerald-300 shrink-0">{formatCadenceLabel(item)}</span>
+                  <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                    {formatDurationHrsMin(item.durationMins || 25)}
+                  </span>
                 </li>
               ))}
             </ul>
           )}
         </div>
 
-        <div className="flex items-center justify-end px-4 sm:px-5 py-3 border-t border-slate-800 shrink-0">
+        <div className="flex items-center justify-end px-4 sm:px-5 py-3 border-t border-slate-800/80 bg-slate-950 shrink-0">
           <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-5`}>
             Done
           </button>
@@ -791,107 +852,131 @@ export function TodaySystemView({
   const spotlightPct = Math.min(100, Math.round((spotlightSpent / spotlightBase) * 100));
   const spotlightDeadline = spotlight ? getDeadlineView(spotlight.nextDueDate, todayKey, now) : null;
   const spotlightStreak = spotlight ? getTargetStreak(spotlight, todayKey) : 0;
+  const spotlightIndex = spotlight
+    ? Math.max(1, pendingToday.findIndex((t) => t.id === spotlight.id) + 1)
+    : 1;
 
   return (
-    <div className="flex-1 min-h-0 h-full overflow-y-auto overscroll-contain md:overflow-hidden custom-scrollbar flex flex-col gap-3">
+    <div className="flex-1 min-h-0 h-full overflow-y-auto overscroll-contain md:overflow-hidden custom-scrollbar flex flex-col gap-4">
       {!hideCountdown && (
         <HeaderDayCountdown openCount={pendingToday.length} focusLeftMins={focusLeftMins} />
       )}
 
       {spotlight && spotlightDeadline ? (
-        <div className="flex flex-col gap-3 md:grid md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:flex-1 md:min-h-0 md:overflow-hidden">
-          {/* ── Active quest (compact, zero internal scroll) ── */}
+        <div className="flex flex-col gap-4 md:grid md:grid-cols-12 md:grid-rows-[minmax(0,1fr)] md:flex-1 md:min-h-0 md:overflow-hidden">
+          {/* ── Active quest Hero card (7 cols, clean hierarchy, zero internal scroll) ── */}
           <section
             aria-label="Active priority quest"
-            className="flex flex-col justify-between gap-3 rounded-2xl border border-sky-500/35 bg-gradient-to-br from-sky-950/45 via-slate-900/90 to-slate-950 p-3.5 sm:p-4 lg:p-5 shadow-lg shadow-black/30 shrink-0 md:shrink md:h-full"
+            className="md:col-span-7 flex flex-col justify-between gap-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 sm:p-6 shrink-0 md:shrink md:h-full"
           >
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+            <div className="flex flex-col gap-4">
+              {/* Quiet eyebrow row: signal state + counter */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-sky-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" aria-hidden="true" />
                     Active quest
                   </span>
                   {spotlight.priority === 'high' && (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200">
-                      ★ High
-                    </span>
+                    <span className="font-semibold text-amber-300">★ High</span>
                   )}
-                  {spotlight.category && (
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200">
-                      {spotlight.category}
-                    </span>
-                  )}
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-200">
-                    {formatCadenceLabel(spotlight)}
-                  </span>
                   {spotlightStreak > 0 && (
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-200 flex items-center gap-0.5">
-                      <Flame className="w-3 h-3" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-0.5 font-mono font-semibold text-slate-400 tabular-nums">
+                      <Flame className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
                       {spotlightStreak}d
                     </span>
                   )}
                 </div>
-                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-slate-800/80 border border-slate-700 text-slate-300 shrink-0">
-                  1 / {pendingToday.length}
+
+                <span className="text-xs font-mono font-semibold text-slate-500 shrink-0 tabular-nums">
+                  {spotlightIndex} / {pendingToday.length}
                 </span>
               </div>
 
-              <h3 className="text-lg sm:text-xl lg:text-2xl font-extrabold tracking-tight text-white break-words leading-snug line-clamp-3">
+              {/* Hero title */}
+              <h3 className="text-xl sm:text-2xl lg:text-[26px] font-bold tracking-tight text-white break-words leading-snug line-clamp-3">
                 {spotlight.title}
               </h3>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <StatTile
-                  title="Focus left"
-                  value={spotlightRemaining > 0 ? formatDurationHrsMin(spotlightRemaining) : 'Target met'}
-                  sub={`Goal ${formatDurationHrsMin(spotlightBase)}`}
-                />
-                <StatTile
-                  title="Deadline"
-                  value={spotlightDeadline.countdown || 'Today'}
-                  sub={spotlightDeadline.hasDate ? spotlightDeadline.label : 'No date set'}
-                  tone={spotlightDeadline.isOverdue ? 'rose' : 'amber'}
-                />
-              </div>
-
-              {spotlightSpent > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-slate-300 font-medium">
-                    <span>Logged {formatDurationHrsMin(spotlightSpent)}</span>
-                    <span className="font-mono text-sky-300">{spotlightPct}%</span>
+              {/* Direct focus & conditional deadline metrics (no nested boxes) */}
+              <div className="flex flex-col gap-2.5 pt-1">
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <span
+                      className={`text-lg sm:text-xl font-mono font-bold tabular-nums ${
+                        spotlightRemaining === 0 ? 'text-emerald-400' : 'text-white'
+                      }`}
+                    >
+                      {spotlightRemaining > 0 ? formatDurationHrsMin(spotlightRemaining) : 'Target met'}
+                    </span>
+                    <span className="text-xs font-mono text-slate-400 tabular-nums">
+                      {spotlightRemaining > 0
+                        ? `left of ${formatDurationHrsMin(spotlightBase)}`
+                        : `${formatDurationHrsMin(spotlightSpent)} logged`}
+                    </span>
                   </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Quest focus progress today"
-                    aria-valuenow={spotlightPct}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    className="h-1.5 rounded-full bg-slate-800 overflow-hidden"
-                  >
-                    <div
-                      className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
-                      style={{ width: `${spotlightPct}%` }}
-                    />
-                  </div>
+                  <span className="text-xs font-mono font-semibold text-sky-300 tabular-nums shrink-0">
+                    {spotlightPct}%
+                  </span>
                 </div>
-              )}
+
+                <div
+                  role="progressbar"
+                  aria-label="Quest focus progress today"
+                  aria-valuenow={spotlightPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      spotlightPct >= 100 ? 'bg-emerald-400' : 'bg-sky-400'
+                    }`}
+                    style={{ width: `${Math.max(spotlightPct, spotlightSpent > 0 ? 4 : 0)}%` }}
+                  />
+                </div>
+
+                {(spotlightDeadline.hasDate || spotlightDeadline.isOverdue) && (
+                  <div className="flex items-center gap-2 text-xs pt-0.5">
+                    <Calendar
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        spotlightDeadline.isOverdue ? 'text-rose-400' : 'text-amber-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className={spotlightDeadline.isOverdue ? 'text-rose-300 font-medium' : 'text-slate-300'}>
+                      {spotlightDeadline.label}
+                    </span>
+                    {spotlightDeadline.countdown && (
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          spotlightDeadline.isOverdue ? 'text-rose-400' : 'text-amber-300'
+                        }`}
+                      >
+                        · {spotlightDeadline.countdown}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800/90">
+            {/* Decisive action bar */}
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-4 border-t border-slate-800/80">
               <button
                 type="button"
                 onClick={() => toggleGrindTargetToday(spotlight.id, todayKey)}
-                className={`col-span-2 min-h-[42px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-sm shadow-emerald-500/25 transition-all active:scale-[0.98] cursor-pointer ${FOCUS_RING}`}
+                className={`col-span-2 sm:flex-1 min-h-[42px] px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${FOCUS_RING}`}
               >
-                <Check className="w-4 h-4 stroke-[3]" aria-hidden="true" />
-                <span>Complete quest</span>
+                <Check className="w-4 h-4 stroke-[2.75]" aria-hidden="true" />
+                <span>Complete</span>
               </button>
               <button
                 type="button"
                 onClick={() => onStartFocus(spotlight)}
-                className={`min-h-[40px] rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-100 font-semibold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer ${FOCUS_RING}`}
+                className={`min-h-[42px] sm:flex-1 px-4 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${FOCUS_RING}`}
               >
-                <Play className="w-3.5 h-3.5 fill-sky-300 text-sky-300 shrink-0" aria-hidden="true" />
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   Focus {formatDurationHrsMin(spotlightRemaining > 0 ? spotlightRemaining : spotlightBase)}
                 </span>
@@ -899,53 +984,61 @@ export function TodaySystemView({
               <button
                 type="button"
                 onClick={() => snoozeGrindTargetToDate(spotlight.id, addDaysToDateKey(todayKey, 1))}
-                className={`min-h-[40px] ${BTN_GHOST}`}
+                className={`min-h-[42px] px-3.5 ${BTN_GHOST}`}
                 title="Move to tomorrow"
               >
                 <SkipForward className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">Tomorrow</span>
+                <span>Tomorrow</span>
               </button>
             </div>
           </section>
 
-          {/* ── Up next (independent scrollable queue on desktop, natural flow on mobile) ── */}
+          {/* ── Up next queue (5 cols, scannable hairline rows, smooth inner scroll) ── */}
           <section
             aria-label="Up next"
-            className={`${SURFACE_CARD} flex flex-col p-3.5 sm:p-4 md:min-h-0 md:h-full md:overflow-hidden`}
+            className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/45 flex flex-col md:min-h-0 md:h-full md:overflow-hidden"
           >
-            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-800 shrink-0">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200 truncate">
-                Up next ({sideQueue.length})
-              </h3>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-800/80 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 truncate">
+                  Up next
+                </h3>
+                <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                  {sideQueue.length}
+                </span>
+              </div>
+
               <div className="flex items-center gap-1.5 shrink-0">
                 {completedToday.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setCompletedModalOpen(true)}
-                    className={`min-h-[32px] px-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors ${FOCUS_RING}`}
+                    title="View completed quests today"
+                    className={`min-h-[32px] px-2.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-emerald-400 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors ${FOCUS_RING}`}
                   >
                     <Check className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
-                    <span>{completedToday.length}</span>
+                    <span className="font-mono tabular-nums">{completedToday.length}</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setAddModalOpen(true)}
-                  className={`min-h-[32px] px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-[0.98] ${FOCUS_RING}`}
+                  className={`min-h-[32px] px-2.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${FOCUS_RING}`}
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
-                  <span>Add quest</span>
+                  <span>Add</span>
                 </button>
               </div>
             </div>
 
-            <div className="md:flex-1 md:min-h-0 md:overflow-y-auto overscroll-contain custom-scrollbar pr-0.5">
+            <div className="md:flex-1 md:min-h-0 md:overflow-y-auto overscroll-contain custom-scrollbar">
               {sideQueue.length === 0 ? (
-                <p className="text-center py-8 text-xs text-slate-400">
-                  This is the last quest for today.
-                </p>
+                <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-4 py-8">
+                  <CheckCircle2 className="w-5 h-5 text-slate-600 mb-2" aria-hidden="true" />
+                  <p className="text-xs text-slate-400">Final quest for today.</p>
+                </div>
               ) : (
-                <ul className="flex flex-col gap-2 pb-1">
+                <ul className="divide-y divide-slate-800/70">
                   {sideQueue.map((item) => {
                     const rem = getTargetRemainingToday(item, todayKey);
                     const dl = getDeadlineView(item.nextDueDate, todayKey, now);
@@ -962,7 +1055,7 @@ export function TodaySystemView({
                               onSelectSpotlight(item.id);
                             }
                           }}
-                          className={`group flex items-start gap-2.5 p-3 rounded-xl bg-slate-950/65 hover:bg-slate-800/75 border border-slate-800 hover:border-sky-500/40 cursor-pointer transition-colors ${FOCUS_RING}`}
+                          className={`group flex items-center gap-3 px-4 py-3 hover:bg-slate-800/45 cursor-pointer transition-colors ${FOCUS_RING}`}
                         >
                           <button
                             type="button"
@@ -972,27 +1065,26 @@ export function TodaySystemView({
                               e.stopPropagation();
                               toggleGrindTargetToday(item.id, todayKey);
                             }}
-                            className={`mt-0.5 w-7 h-7 rounded-lg border border-slate-600 bg-slate-900 hover:bg-emerald-500/20 hover:border-emerald-400 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${FOCUS_RING}`}
+                            className={`w-6 h-6 rounded-lg border border-slate-700 bg-slate-950 hover:bg-emerald-500/20 hover:border-emerald-400 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${FOCUS_RING}`}
                           >
                             <Check
-                              className="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-300"
+                              className="w-3.5 h-3.5 text-transparent group-hover:text-emerald-300 transition-colors"
                               aria-hidden="true"
                             />
                           </button>
 
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs sm:text-sm font-semibold text-white leading-snug break-words line-clamp-2">
+                            <p className="text-xs sm:text-[13px] font-medium text-slate-100 group-hover:text-white leading-snug break-words line-clamp-2">
                               {item.priority === 'high' && (
                                 <span className="text-amber-400 mr-1">★</span>
                               )}
                               {item.title}
                             </p>
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium text-sky-200 bg-sky-500/15 px-2 py-0.5 rounded-md">
-                                <Clock className="w-3 h-3" aria-hidden="true" />
-                                {rem > 0 ? `${formatDurationHrsMin(rem)} left` : 'Target met'}
-                              </span>
-                              <DeadlineChip view={dl} />
+                            <div className="flex items-center gap-2 mt-1 text-[11px] font-mono tabular-nums text-slate-400">
+                              <span>{rem > 0 ? formatDurationHrsMin(rem) : 'Met'}</span>
+                              {item.nextDueDate && (
+                                <DeadlineChip view={dl} />
+                              )}
                             </div>
                           </div>
 
@@ -1004,9 +1096,9 @@ export function TodaySystemView({
                               e.stopPropagation();
                               onStartFocus(item);
                             }}
-                            className={`mt-0.5 min-w-[34px] min-h-[34px] rounded-xl bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/30 text-sky-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${FOCUS_RING}`}
+                            className={`w-8 h-8 rounded-lg bg-sky-400/10 hover:bg-sky-400 text-sky-300 hover:text-slate-950 flex items-center justify-center shrink-0 cursor-pointer transition-colors ${FOCUS_RING}`}
                           >
-                            <Play className="w-3.5 h-3.5 fill-sky-300" aria-hidden="true" />
+                            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                           </button>
                         </div>
                       </li>
@@ -1020,26 +1112,19 @@ export function TodaySystemView({
       ) : (
         <section
           aria-label="All quests completed"
-          className="rounded-2xl border border-emerald-500/35 bg-gradient-to-br from-emerald-950/40 via-slate-900/90 to-slate-950 p-6 sm:p-8 text-center shadow-lg shadow-black/25 flex flex-col items-center gap-3 shrink-0"
+          className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 sm:p-10 text-center flex flex-col items-center justify-center gap-3 md:flex-1 shrink-0"
         >
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-bold">
-            <Trophy className="w-4 h-4" aria-hidden="true" /> Daily quest cleared
-          </div>
-          <h3 className="text-lg sm:text-2xl font-extrabold text-white">
+          <Trophy className="w-7 h-7 text-emerald-400" aria-hidden="true" />
+          <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">
             {completedToday.length > 0
               ? `All ${completedToday.length} quests for today are done.`
               : 'No quests scheduled for today.'}
           </h3>
-          <p className="text-xs sm:text-sm text-slate-300 max-w-md">
-            {completedToday.length > 0
-              ? 'Small wins every day compound into rank and skill gains.'
-              : 'Add your first quest to lock in today’s focus.'}
-          </p>
-          <div className="flex items-center gap-2 mt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
             {completedToday.length > 0 && (
               <button type="button" onClick={() => setCompletedModalOpen(true)} className={BTN_GHOST}>
                 <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                <span>View completed ({completedToday.length})</span>
+                <span>Completed ({completedToday.length})</span>
               </button>
             )}
             <button type="button" onClick={() => setAddModalOpen(true)} className={BTN_PRIMARY}>
@@ -1082,11 +1167,14 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
   const repeatingCount = dailyTargets.length + repeatingTargets.length;
 
   return (
-    <div className="flex flex-col gap-3 flex-1 min-h-0 h-full overflow-hidden">
-      <div className={`${SURFACE_CARD} flex items-center justify-between gap-3 px-4 py-2.5 shrink-0`}>
-        <div className="flex items-center gap-2 min-w-0">
-          <CalendarDays className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
-          <h2 className="text-sm font-bold text-white truncate">Week plan</h2>
+    <div className="flex flex-col gap-3.5 flex-1 min-h-0 h-full overflow-hidden">
+      {/* Unboxed header strip */}
+      <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-800/80 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <h2 className="text-sm sm:text-base font-bold text-white truncate">Week plan</h2>
+          <span className="text-xs font-mono tabular-nums text-slate-400 shrink-0">
+            {repeatingCount} repeating · {selectedItems.length} on {selectedMeta.medium}
+          </span>
         </div>
         <button type="button" onClick={() => setAddModalOpen(true)} className={`${BTN_PRIMARY} shrink-0`}>
           <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
@@ -1094,37 +1182,37 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
         </button>
       </div>
 
+      {/* Repeating quests strip (only when present, no nested card box) */}
       {repeatingCount > 0 && (
-        <section aria-label="Repeating quests" className={`${SURFACE_CARD} px-4 py-3 shrink-0`}>
-          <p className="text-[11px] font-semibold text-slate-400 mb-2">
-            Repeats daily or on cycle ({repeatingCount})
-          </p>
-          <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto overscroll-contain custom-scrollbar">
-            {dailyTargets.map((t) => (
-              <span
-                key={t.id}
-                className="text-xs px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-100 font-medium"
-              >
-                {t.title} · Daily
-              </span>
-            ))}
-            {repeatingTargets.map((t) => (
-              <span
-                key={t.id}
-                className="text-xs px-2.5 py-0.5 rounded-full bg-purple-500/15 border border-purple-400/30 text-purple-100 font-medium"
-              >
-                {t.title} · {formatCadenceLabel(t)}
-              </span>
-            ))}
-          </div>
-        </section>
+        <div
+          aria-label="Repeating quests"
+          className="flex items-center gap-1.5 flex-wrap max-h-16 overflow-y-auto overscroll-contain custom-scrollbar shrink-0"
+        >
+          <span className="text-[11px] font-medium text-slate-500 mr-1">Repeating:</span>
+          {dailyTargets.map((t) => (
+            <span
+              key={t.id}
+              className="text-[11px] px-2.5 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 font-medium"
+            >
+              {t.title} · Daily
+            </span>
+          ))}
+          {repeatingTargets.map((t) => (
+            <span
+              key={t.id}
+              className="text-[11px] px-2.5 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 font-medium"
+            >
+              {t.title} · {formatCadenceLabel(t)}
+            </span>
+          ))}
+        </div>
       )}
 
-      <div className="flex flex-col md:flex-row gap-3 flex-1 min-h-0 overflow-hidden">
+      <div className="flex flex-col md:grid md:grid-cols-12 gap-3.5 flex-1 min-h-0 overflow-hidden">
         <div
           role="tablist"
           aria-label="Select weekday"
-          className="grid grid-cols-7 gap-1 md:flex md:flex-col md:gap-1.5 md:w-48 lg:w-52 shrink-0"
+          className="grid grid-cols-7 gap-1 md:col-span-4 lg:col-span-3 md:flex md:flex-col md:gap-1.5 shrink-0"
         >
           {WEEKDAY_BUTTONS.map((w) => {
             const isSelected = w.day === selectedDay;
@@ -1140,19 +1228,19 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
                 onClick={() => setSelectedDay(w.day)}
                 className={`min-h-[44px] md:min-h-[40px] md:px-3 py-1 rounded-xl border cursor-pointer transition-colors flex flex-col md:flex-row items-center justify-center md:justify-between gap-0.5 ${FOCUS_RING} ${
                   isSelected
-                    ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
+                    ? 'bg-sky-400 text-slate-950 border-sky-300 font-bold'
                     : isToday
-                      ? 'bg-sky-950/60 text-sky-100 border-sky-500/45 font-semibold'
-                      : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:text-white hover:border-slate-700 font-medium'
+                      ? 'bg-slate-900 text-sky-300 border-sky-400/35 font-semibold'
+                      : 'bg-slate-900/50 text-slate-300 border-slate-800 hover:text-white hover:border-slate-700 font-medium'
                 }`}
               >
-                <span className="text-xs">
+                <span className="text-xs flex items-center gap-1.5">
                   <span className="md:hidden">{w.medium}</span>
                   <span className="hidden md:inline">{w.label}</span>
                   {isToday && (
                     <span
-                      className={`hidden md:inline ml-2 text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                        isSelected ? 'bg-slate-950/20 text-slate-950' : 'bg-sky-500 text-slate-950'
+                      className={`hidden md:inline text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                        isSelected ? 'bg-slate-950/20 text-slate-950' : 'bg-sky-400/15 text-sky-300'
                       }`}
                     >
                       Today
@@ -1160,8 +1248,8 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
                   )}
                 </span>
                 <span
-                  className={`font-mono text-[11px] font-semibold ${
-                    isSelected ? 'text-slate-950' : 'text-slate-400'
+                  className={`font-mono text-[11px] font-bold tabular-nums ${
+                    isSelected ? 'text-slate-950/80' : count > 0 ? 'text-slate-300' : 'text-slate-600'
                   }`}
                 >
                   {count}
@@ -1173,62 +1261,59 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
 
         <section
           aria-label={`${selectedMeta.label} quests`}
-          className={`${SURFACE_CARD} flex-1 min-w-0 min-h-0 flex flex-col p-3.5 sm:p-4 overflow-hidden`}
+          className="md:col-span-8 lg:col-span-9 rounded-2xl border border-slate-800 bg-slate-900/45 flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
         >
-          <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-800 shrink-0">
-            <h3 className="text-sm font-bold text-white">
-              {selectedMeta.label}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800/80 shrink-0">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <span>{selectedMeta.label}</span>
               {selectedDay === todayWd && (
-                <span className="ml-2 text-xs font-semibold text-sky-400">Today</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                  Today
+                </span>
               )}
             </h3>
-            <span className="text-xs text-slate-400">{selectedItems.length} scheduled</span>
+            <span className="text-xs font-mono tabular-nums text-slate-400">{selectedItems.length} scheduled</span>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pr-0.5">
-            <div className="flex flex-col gap-2 pb-2">
-              {selectedItems.length === 0 ? (
-                <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-8 text-center text-xs text-slate-400">
-                  Nothing specific on {selectedMeta.label}.
-                  {repeatingCount > 0 ? ' Your repeating quests still apply.' : ''}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar">
+            {selectedItems.length === 0 ? (
+              <div className="h-full min-h-[140px] flex items-center justify-center p-8 text-center">
+                <p className="text-xs text-slate-400">
+                  No weekday quests on {selectedMeta.label}.
+                  {repeatingCount > 0 ? ' Repeating quests still run.' : ''}
                 </p>
-              ) : (
-                selectedItems.map((t) => {
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-800/70">
+                {selectedItems.map((t) => {
                   const doneToday = selectedDay === todayWd && isTargetCompletedOn(t, todayKey);
                   const dl = getDeadlineView(t.nextDueDate, todayKey, now);
                   return (
-                    <div
+                    <li
                       key={`${selectedDay}-${t.id}`}
-                      className={`p-3 rounded-xl border flex items-start gap-2.5 ${
-                        doneToday
-                          ? 'bg-emerald-500/10 border-emerald-500/30'
-                          : 'bg-slate-950/60 border-slate-800'
-                      }`}
+                      className="px-4 py-3 flex items-center justify-between gap-3"
                     >
-                      {doneToday && (
-                        <Check className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-sm font-semibold break-words leading-snug ${
-                            doneToday ? 'text-emerald-200 line-through' : 'text-white'
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {doneToday && (
+                          <Check className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                        )}
+                        <span
+                          className={`text-xs sm:text-sm font-medium break-words leading-snug ${
+                            doneToday ? 'text-slate-400 line-through' : 'text-slate-100'
                           }`}
                         >
                           {t.title}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-medium text-sky-200 bg-sky-500/15 px-2 py-0.5 rounded-md">
-                            <Clock className="w-3 h-3" aria-hidden="true" />
-                            {formatDurationHrsMin(t.durationMins || 25)}
-                          </span>
-                          {t.nextDueDate && <DeadlineChip view={dl} />}
-                        </div>
+                        </span>
                       </div>
-                    </div>
+                      <div className="flex items-center gap-2 shrink-0 text-xs font-mono tabular-nums text-slate-400">
+                        <span>{formatDurationHrsMin(t.durationMins || 25)}</span>
+                        {t.nextDueDate && <DeadlineChip view={dl} />}
+                      </div>
+                    </li>
                   );
-                })
-              )}
-            </div>
+                })}
+              </ul>
+            )}
           </div>
         </section>
       </div>
@@ -1340,50 +1425,14 @@ export function ManageAndStyleView({
   };
 
   return (
-    <div className="flex flex-col gap-3 flex-1 min-h-0 h-full overflow-hidden">
-      <div className={`${SURFACE_CARD} p-3.5 flex flex-col gap-2.5 shrink-0`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs sm:text-sm text-slate-300 min-w-0">
-            <span className="font-extrabold font-mono text-white text-base tabular-nums">
-              {totalRemainingTodayMins > 0 ? formatDurationHrsMin(totalRemainingTodayMins) : '0m'}
-            </span>{' '}
-            left · {openTodayCount} open
-          </p>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onOpenHeroPicker && (
-              <button
-                type="button"
-                onClick={onOpenHeroPicker}
-                className={BTN_GHOST}
-                title="Change companion hero"
-              >
-                <Palette className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-                <span className="truncate max-w-[110px]">{activeHero.name}</span>
-              </button>
-            )}
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className={BTN_GHOST}
-                title="Companion size, rules and daily goal"
-              >
-                <Settings2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-                <span>Settings</span>
-                <span className="hidden sm:inline text-xs font-mono text-slate-400">
-                  {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800">
+    <div className="flex flex-col gap-3.5 flex-1 min-h-0 h-full overflow-hidden">
+      {/* Unboxed toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80 shrink-0">
+        <div className="flex items-center gap-3 flex-wrap">
           <div
             role="tablist"
             aria-label="Filter quest list"
-            className="inline-flex items-center gap-1 bg-slate-950/75 p-1 rounded-xl border border-slate-800"
+            className="inline-flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800"
           >
             {(
               [
@@ -1397,9 +1446,9 @@ export function ManageAndStyleView({
                 role="tab"
                 aria-selected={questFilter === tab.id}
                 onClick={() => setQuestFilter(tab.id)}
-                className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
+                className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
                   questFilter === tab.id
-                    ? 'bg-sky-500 text-slate-950 font-bold'
+                    ? 'bg-sky-400 text-slate-950 font-bold'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -1408,10 +1457,41 @@ export function ManageAndStyleView({
             ))}
           </div>
 
+          <span className="text-xs font-mono tabular-nums text-slate-400">
+            {totalRemainingTodayMins > 0 ? `${formatDurationHrsMin(totalRemainingTodayMins)} left` : '0m left'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {onOpenHeroPicker && (
+            <button
+              type="button"
+              onClick={onOpenHeroPicker}
+              className={BTN_GHOST}
+              title="Change companion hero"
+            >
+              <Palette className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[100px]">{activeHero.name}</span>
+            </button>
+          )}
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className={BTN_GHOST}
+              title="Companion size, rules and daily goal"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Settings</span>
+              <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className={`${BTN_PRIMARY} min-h-[34px]`}
+            className={BTN_PRIMARY}
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
             <span>New quest</span>
@@ -1419,14 +1499,15 @@ export function ManageAndStyleView({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pr-0.5">
-        <section aria-label="Quests" className="flex flex-col gap-2.5 pb-4">
+      {/* Scrollable quest catalog */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar rounded-2xl border border-slate-800 bg-slate-900/45">
+        <section aria-label="Quests" className="divide-y divide-slate-800/70">
           {displayedTargets.length === 0 ? (
-            <div className={`${SURFACE_CARD} p-8 text-center flex flex-col items-center gap-3`}>
+            <div className="p-10 text-center flex flex-col items-center gap-3">
               <p className="text-xs sm:text-sm text-slate-400">
                 {questFilter === 'open' && (grindTargets || []).length > 0
-                  ? 'Nothing left to do on today’s scheduled quests.'
-                  : 'No quests yet. Create your first one above.'}
+                  ? 'All quests scheduled for today are done.'
+                  : 'No quests yet.'}
               </p>
               {questFilter === 'open' && (grindTargets || []).length > 0 && (
                 <button type="button" onClick={() => setQuestFilter('all')} className={BTN_GHOST}>
@@ -1448,16 +1529,12 @@ export function ManageAndStyleView({
               return (
                 <div
                   key={t.id}
-                  className={`rounded-2xl border p-3.5 flex flex-col gap-2.5 transition-opacity ${
-                    t.paused
-                      ? 'bg-slate-900/40 border-slate-800/70 opacity-65'
-                      : isScheduledToday && !isDoneToday
-                        ? 'bg-slate-900/80 border-sky-500/30'
-                        : 'bg-slate-900/60 border-slate-800'
+                  className={`p-3.5 sm:px-4 sm:py-3.5 flex flex-col gap-2.5 transition-colors ${
+                    t.paused ? 'opacity-60' : 'hover:bg-slate-800/35'
                   }`}
                 >
                   {editingId === t.id ? (
-                    <div className="flex flex-col gap-2.5">
+                    <div className="flex flex-col gap-3">
                       <textarea
                         rows={2}
                         aria-label="Edit quest title"
@@ -1486,10 +1563,10 @@ export function ManageAndStyleView({
                               role="radio"
                               aria-checked={selected}
                               onClick={() => setEditCadence(c)}
-                              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-semibold capitalize cursor-pointer ${FOCUS_RING} ${
+                              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-semibold capitalize cursor-pointer transition-colors ${FOCUS_RING} ${
                                 selected
-                                  ? 'bg-sky-500/20 border-sky-400 text-sky-100'
-                                  : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white'
+                                  ? 'bg-sky-400/15 border-sky-400 text-sky-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
                               }`}
                             >
                               {c}
@@ -1523,8 +1600,8 @@ export function ManageAndStyleView({
                                 }
                                 className={`min-h-[36px] rounded-xl border text-xs font-bold cursor-pointer ${FOCUS_RING} ${
                                   active
-                                    ? 'bg-sky-500 text-slate-950 border-sky-400'
-                                    : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white'
+                                    ? 'bg-sky-400 text-slate-950 border-sky-300'
+                                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
                                 }`}
                               >
                                 {w.medium}
@@ -1536,8 +1613,8 @@ export function ManageAndStyleView({
 
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         {editCadence === 'interval' && (
-                          <div className="flex items-center gap-1.5 min-h-[38px] bg-slate-950/60 border border-slate-800 rounded-xl px-2.5 py-1">
-                            <span className="text-slate-300">Every</span>
+                          <div className="flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border border-slate-800 bg-slate-950">
+                            <span className="text-slate-400">Every</span>
                             <input
                               type="text"
                               inputMode="numeric"
@@ -1546,14 +1623,14 @@ export function ManageAndStyleView({
                               onChange={(e) => setEditIntervalStr(sanitizeDigits(e.target.value, 2))}
                               className={`w-10 py-0.5 text-center font-bold ${INPUT_BASE}`}
                             />
-                            <span className="text-slate-300">days</span>
+                            <span className="text-slate-400">days</span>
                           </div>
                         )}
 
                         <div
                           role="group"
                           aria-label="Edit target duration"
-                          className="flex items-center gap-1.5 min-h-[38px] bg-slate-950/60 border border-slate-800 rounded-xl px-2.5 py-1"
+                          className="flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border border-slate-800 bg-slate-950"
                         >
                           <Clock className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                           <input
@@ -1562,7 +1639,7 @@ export function ManageAndStyleView({
                             aria-label="Edit target hours"
                             value={editHrsStr}
                             onChange={(e) => setEditHrsStr(sanitizeDigits(e.target.value, 2))}
-                            className={`w-8 py-0.5 text-center font-bold ${INPUT_BASE}`}
+                            className={`w-8 py-0.5 text-center font-mono font-bold ${INPUT_BASE}`}
                           />
                           <span className="text-slate-400">h</span>
                           <input
@@ -1571,12 +1648,12 @@ export function ManageAndStyleView({
                             aria-label="Edit target minutes"
                             value={editMinsStr}
                             onChange={(e) => setEditMinsStr(sanitizeDigits(e.target.value, 3))}
-                            className={`w-9 py-0.5 text-center font-bold ${INPUT_BASE}`}
+                            className={`w-9 py-0.5 text-center font-mono font-bold ${INPUT_BASE}`}
                           />
                           <span className="text-slate-400">m</span>
                         </div>
 
-                        <label className="flex items-center gap-1.5 min-h-[38px] bg-slate-950/60 border border-slate-800 rounded-xl px-2.5 py-1 cursor-pointer">
+                        <label className="flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border border-slate-800 bg-slate-950 cursor-pointer">
                           <Calendar className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
                           <input
                             type="date"
@@ -1588,14 +1665,14 @@ export function ManageAndStyleView({
                         </label>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800/80">
                         <button type="button" onClick={() => setEditingId(null)} className={BTN_GHOST}>
                           Cancel
                         </button>
                         <button
                           type="button"
                           onClick={() => saveEdit(t.id)}
-                          className={`min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+                          className={`min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
                         >
                           <Save className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Save</span>
@@ -1604,31 +1681,28 @@ export function ManageAndStyleView({
                     </div>
                   ) : (
                     <>
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-white break-words leading-snug">
+                          <p className="text-sm font-medium text-white break-words leading-snug">
+                            {t.priority === 'high' && (
+                              <span className="text-amber-400 mr-1.5">★</span>
+                            )}
                             {t.title}
                           </p>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-slate-400">
                             {t.paused ? (
-                              <span className="font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/35 text-amber-200">
-                                Paused
-                              </span>
+                              <span className="font-medium text-amber-300">Paused</span>
                             ) : isDoneToday ? (
-                              <span className="font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
-                                Completed
-                              </span>
+                              <span className="font-medium text-emerald-400">Completed</span>
                             ) : isScheduledToday ? (
-                              <span className="font-mono font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                              <span className="font-mono font-medium tabular-nums text-sky-300">
                                 {formatDurationHrsMin(remainingMins)} left
                               </span>
                             ) : null}
-                            <span className="text-slate-300 bg-slate-800/80 px-2 py-0.5 rounded-md">
-                              {formatCadenceLabel(t)}
-                            </span>
+                            <span>· {formatCadenceLabel(t)}</span>
                             {t.nextDueDate && (
-                              <span className="text-amber-200 bg-amber-500/10 px-2 py-0.5 rounded-md font-medium">
-                                Due {t.nextDueDate}
+                              <span className="font-mono tabular-nums text-amber-300/90">
+                                · Due {t.nextDueDate}
                               </span>
                             )}
                           </div>
@@ -1640,7 +1714,7 @@ export function ManageAndStyleView({
                               type="button"
                               aria-label={`Start focus timer for "${t.title}"`}
                               onClick={() => onStartFocus(t)}
-                              className={`min-h-[36px] px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-[0.98] ${FOCUS_RING}`}
+                              className={`min-h-[36px] px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer ${FOCUS_RING}`}
                               title="Start focus timer"
                             >
                               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -1681,19 +1755,17 @@ export function ManageAndStyleView({
                         </div>
                       </div>
 
-                      {isScheduledToday && (
+                      {isScheduledToday && spentMins > 0 && (
                         <div className="flex items-center gap-2.5">
-                          <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div className="flex-1 h-1 rounded-full bg-slate-800 overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-300 ${
-                                isDoneToday
-                                  ? 'bg-emerald-400'
-                                  : 'bg-gradient-to-r from-sky-400 to-cyan-300'
+                                isDoneToday ? 'bg-emerald-400' : 'bg-sky-400'
                               }`}
                               style={{ width: `${progressPct}%` }}
                             />
                           </div>
-                          <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                          <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
                             {spentMins}/{targetMins}m
                           </span>
                         </div>
@@ -1778,21 +1850,15 @@ export function CompanionPickerModal({
       <div
         ref={cardRef}
         data-overlay-interactive="true"
-        className="pointer-events-auto relative w-full max-w-4xl h-[90dvh] sm:h-[85dvh] max-h-[760px] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4"
+        className={`${MODAL_SHELL} w-full max-w-4xl h-[90dvh] sm:h-[85dvh] max-h-[760px]`}
       >
-        <div className="flex items-start justify-between gap-3 shrink-0 pb-3.5 border-b border-slate-800">
+        <div className="flex items-center justify-between gap-3 shrink-0 px-4 sm:px-6 py-4 border-b border-slate-800/80">
           <div className="flex items-center gap-3 min-w-0">
-            <GrindBotAvatar skin={activeHero.id} mood="focused" size={48} showEmote={false} />
+            <GrindBotAvatar skin={activeHero.id} mood="focused" size={40} showEmote={false} />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-white">Choose companion hero</h3>
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200">
-                  {AVAILABLE_GRINDBOT_CHARACTERS.length} sprites
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                Active: <span className="font-semibold text-slate-200">{activeHero.name}</span> ·{' '}
-                {activeHero.series}
+              <h3 className="text-sm sm:text-base font-bold text-white truncate">Choose companion</h3>
+              <p className="text-xs text-slate-400 truncate">
+                {activeHero.name} · {activeHero.series}
               </p>
             </div>
           </div>
@@ -1807,37 +1873,39 @@ export function CompanionPickerModal({
           </button>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Filter companion heroes by series"
-          className="flex items-center gap-1.5 flex-wrap shrink-0"
-        >
-          {seriesOptions.map((series) => {
-            const active = seriesFilter === series;
-            return (
-              <button
-                key={series}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSeriesFilter(series)}
-                className={`min-h-[34px] px-3 py-1 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
-                  active
-                    ? 'bg-sky-500 border-sky-400 text-slate-950 font-bold'
-                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
-                }`}
-              >
-                {series}
-              </button>
-            );
-          })}
+        <div className="px-4 sm:px-6 pt-3 pb-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Filter companion heroes by series"
+            className="flex items-center gap-1.5 flex-wrap"
+          >
+            {seriesOptions.map((series) => {
+              const active = seriesFilter === series;
+              return (
+                <button
+                  key={series}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSeriesFilter(series)}
+                  className={`min-h-[32px] px-3 py-1 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
+                    active
+                      ? 'bg-sky-400 border-sky-300 text-slate-950 font-bold'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'
+                  }`}
+                >
+                  {series}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pr-1">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-2">
           <div
             role="radiogroup"
             aria-label="Companion characters"
-            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 pb-3"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 pb-4"
           >
             {filteredChars.map((s) => {
               const active = grindBotSkin === s.id;
@@ -1853,40 +1921,39 @@ export function CompanionPickerModal({
                       ? { borderColor: s.accentHex, boxShadow: `0 0 20px ${s.glowRgba}` }
                       : undefined
                   }
-                  className={`relative flex flex-col items-center gap-2 p-3 rounded-2xl border transition-colors cursor-pointer ${FOCUS_RING} ${
+                  className={`relative flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all cursor-pointer ${FOCUS_RING} ${
                     active
-                      ? 'bg-sky-500/15 text-white'
-                      : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/80'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/70 hover:border-slate-700'
                   }`}
                 >
                   {active && (
                     <span
                       aria-hidden="true"
-                      className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center shadow"
+                      className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center"
                     >
                       <Check className="w-3 h-3 stroke-[3]" />
                     </span>
                   )}
-                  <GrindBotAvatar skin={s.id} mood="focused" size={62} showEmote={false} />
-                  <span className="text-xs font-bold text-center leading-tight mt-0.5">
+                  <GrindBotAvatar skin={s.id} mood="focused" size={60} showEmote={false} />
+                  <span className="text-xs font-semibold text-center leading-tight mt-0.5">
                     {s.name}
                   </span>
-                  <span className="text-[11px] text-sky-300 font-semibold">{s.tag}</span>
+                  <span className="text-[11px] text-slate-400">{s.tag}</span>
                 </button>
               );
             })}
           </div>
           {PENDING_QUOTA_CHARACTERS.length > 0 && (
-            <p className="text-xs text-slate-400 leading-relaxed pt-3 border-t border-slate-800">
-              Queued for next image quota reset:{' '}
-              {PENDING_QUOTA_CHARACTERS.map((c) => c.name).join(', ')}.
+            <p className="text-xs text-slate-500 leading-relaxed pt-3 border-t border-slate-800/80">
+              Queued: {PENDING_QUOTA_CHARACTERS.map((c) => c.name).join(', ')}.
             </p>
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-slate-800 shrink-0">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-t border-slate-800/80 bg-slate-950 shrink-0">
           <span className="text-xs text-slate-400 truncate">
-            Selected: <strong className="text-white">{activeHero.name}</strong>
+            Active: <strong className="text-white">{activeHero.name}</strong>
           </span>
           <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
             Done
@@ -1930,6 +1997,7 @@ export function GrindBotSettingsModal({
   const [goalMinsStr, setGoalMinsStr] = useState<string>(
     String((grindBotDailyFocusGoalMins || 240) % 60)
   );
+  const cardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -1949,8 +2017,19 @@ export function GrindBotSettingsModal({
         onClose();
       }
     };
+    const onPointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || cardRef.current?.contains(target)) return;
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('grindboard-overlay-outside-click', onClose);
+    document.addEventListener('pointerdown', onPointerDownOutside, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('grindboard-overlay-outside-click', onClose);
+      document.removeEventListener('pointerdown', onPointerDownOutside, true);
+    };
   }, [isOpen, onClose]);
 
   const applyCustomGoal = () => {
@@ -1959,23 +2038,6 @@ export function GrindBotSettingsModal({
     const clamped = Math.max(30, Math.min(960, h * 60 + m || 240));
     setGrindBotDailyFocusGoalMins(clamped);
   };
-
-  const cardRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onPointerDownOutside = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target || cardRef.current?.contains(target)) return;
-      onClose();
-    };
-    window.addEventListener('grindboard-overlay-outside-click', onClose);
-    document.addEventListener('pointerdown', onPointerDownOutside, true);
-    return () => {
-      window.removeEventListener('grindboard-overlay-outside-click', onClose);
-      document.removeEventListener('pointerdown', onPointerDownOutside, true);
-    };
-  }, [isOpen, onClose]);
 
   if (!mounted || !isOpen) return null;
 
@@ -1990,19 +2052,12 @@ export function GrindBotSettingsModal({
       <div
         ref={cardRef}
         data-overlay-interactive="true"
-        className="pointer-events-auto relative w-full max-w-xl max-h-[90dvh] sm:max-h-[85dvh] flex flex-col rounded-3xl border border-slate-800 bg-slate-950 shadow-2xl shadow-black/80 overflow-hidden p-4 sm:p-6 gap-4"
+        className={`${MODAL_SHELL} w-full max-w-xl max-h-[90dvh] sm:max-h-[85dvh]`}
       >
-        <div className="flex items-center justify-between gap-3 shrink-0 pb-3.5 border-b border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-              <Settings2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-bold text-white">GrindBot settings</h3>
-              <p className="text-xs text-slate-400 truncate">
-                Daily goal, auto-popup, companion size and lock
-              </p>
-            </div>
+        <div className="flex items-center justify-between gap-3 shrink-0 px-4 sm:px-6 py-4 border-b border-slate-800/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Settings2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            <h3 className="text-sm sm:text-base font-bold text-white truncate">GrindBot settings</h3>
           </div>
           <button
             type="button"
@@ -2014,15 +2069,12 @@ export function GrindBotSettingsModal({
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pr-1">
-          <div className="flex flex-col gap-3.5 pb-2">
-            <section
-              aria-label="Daily focus goal"
-              className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3"
-            >
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 sm:px-6 py-4">
+          <div className="flex flex-col gap-5 pb-2">
+            <section aria-label="Daily focus goal" className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-200">Daily focus goal</span>
-                <span className="font-mono font-bold text-emerald-300">
+                <span className="font-semibold text-slate-200">Daily focus goal</span>
+                <span className="font-mono font-bold tabular-nums text-emerald-400">
                   {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
                 </span>
               </div>
@@ -2038,8 +2090,8 @@ export function GrindBotSettingsModal({
                       onClick={() => setGrindBotDailyFocusGoalMins(m)}
                       className={`min-h-[38px] py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
                         active
-                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-bold'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white'
+                          ? 'bg-emerald-400 border-emerald-300 text-slate-950 font-bold'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
                       }`}
                     >
                       {m / 60}h
@@ -2049,8 +2101,8 @@ export function GrindBotSettingsModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-slate-300 font-medium">Custom</span>
-                <div className="flex items-center gap-1.5 min-h-[38px] bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-1">
+                <span className="text-slate-400">Custom</span>
+                <div className="flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-xl border border-slate-800 bg-slate-950">
                   <input
                     type="text"
                     inputMode="numeric"
@@ -2058,10 +2110,10 @@ export function GrindBotSettingsModal({
                     value={goalHrsStr}
                     onChange={(e) => setGoalHrsStr(sanitizeDigits(e.target.value, 2))}
                     onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
-                    className={`w-8 py-0.5 text-center font-bold ${INPUT_BASE}`}
+                    className={`w-8 py-0.5 text-center font-mono font-bold ${INPUT_BASE}`}
                     placeholder="4"
                   />
-                  <span className="text-slate-400">h</span>
+                  <span className="text-slate-500">h</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -2069,32 +2121,29 @@ export function GrindBotSettingsModal({
                     value={goalMinsStr}
                     onChange={(e) => setGoalMinsStr(sanitizeDigits(e.target.value, 2))}
                     onKeyDown={(e) => e.key === 'Enter' && applyCustomGoal()}
-                    className={`w-8 py-0.5 text-center font-bold ${INPUT_BASE}`}
+                    className={`w-8 py-0.5 text-center font-mono font-bold ${INPUT_BASE}`}
                     placeholder="0"
                   />
-                  <span className="text-slate-400">m</span>
+                  <span className="text-slate-500">m</span>
                 </div>
                 <button
                   type="button"
                   onClick={applyCustomGoal}
-                  className={`min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-semibold cursor-pointer ${FOCUS_RING}`}
+                  className={BTN_GHOST}
                 >
                   Set goal
                 </button>
               </div>
             </section>
 
-            <section
-              aria-label="Auto-popup rule"
-              className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex flex-col gap-2.5"
-            >
-              <span id={`${ids}-auto-popup-label`} className="text-xs font-bold text-slate-200">
+            <section aria-label="Auto-popup rule" className="pt-4 border-t border-slate-800/80 flex flex-col gap-2.5">
+              <span id={`${ids}-auto-popup-label`} className="text-xs font-semibold text-slate-200">
                 Auto-popup after wake-up log
               </span>
               <div
                 role="radiogroup"
                 aria-labelledby={`${ids}-auto-popup-label`}
-                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-1.5"
               >
                 {(
                   [
@@ -2111,10 +2160,10 @@ export function GrindBotSettingsModal({
                       role="radio"
                       aria-checked={selected}
                       onClick={() => setGrindBotAutoOpen(m.id)}
-                      className={`min-h-[40px] py-1.5 px-3 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
+                      className={`min-h-[38px] py-1.5 px-3 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
                         selected
-                          ? 'bg-sky-500/20 border-sky-400 text-sky-100 font-bold'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:text-white'
+                          ? 'bg-sky-400/15 border-sky-400 text-sky-200 font-bold'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
                       }`}
                     >
                       {m.label}
@@ -2124,27 +2173,24 @@ export function GrindBotSettingsModal({
               </div>
             </section>
 
-            <section
-              aria-label="Companion size and position"
-              className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3"
-            >
-              <span className="text-xs font-bold text-slate-200">Companion size</span>
+            <section aria-label="Companion size and position" className="pt-4 border-t border-slate-800/80 flex flex-col gap-3">
+              <span className="text-xs font-semibold text-slate-200">Companion size</span>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex flex-col gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${ids}-desktop-size`} className="font-semibold text-slate-200">
+                    <label htmlFor={`${ids}-desktop-size`} className="text-slate-300">
                       Desktop
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-sky-300">
+                      <span className="font-mono font-semibold tabular-nums text-sky-300">
                         {grindBotDesktopSize || 96}px
                       </span>
                       {(grindBotDesktopSize || 96) !== 96 && (
                         <button
                           type="button"
                           onClick={() => setGrindBotDesktopSize(96)}
-                          className={`text-xs px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer ${FOCUS_RING}`}
+                          className={`text-[11px] text-slate-400 hover:text-white cursor-pointer ${FOCUS_RING}`}
                         >
                           Reset
                         </button>
@@ -2159,24 +2205,24 @@ export function GrindBotSettingsModal({
                     step={2}
                     value={grindBotDesktopSize || 96}
                     onChange={(e) => setGrindBotDesktopSize(Number(e.target.value))}
-                    className={`w-full accent-sky-400 cursor-pointer h-2 rounded-lg ${FOCUS_RING}`}
+                    className={`w-full accent-sky-400 cursor-pointer h-1.5 rounded-lg ${FOCUS_RING}`}
                   />
                 </div>
 
-                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex flex-col gap-2">
+                <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between text-xs">
-                    <label htmlFor={`${ids}-mobile-size`} className="font-semibold text-slate-200">
+                    <label htmlFor={`${ids}-mobile-size`} className="text-slate-300">
                       Mobile
                     </label>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-emerald-300">
+                      <span className="font-mono font-semibold tabular-nums text-emerald-400">
                         {grindBotMobileSize || 76}px
                       </span>
                       {(grindBotMobileSize || 76) !== 76 && (
                         <button
                           type="button"
                           onClick={() => setGrindBotMobileSize(76)}
-                          className={`text-xs px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer ${FOCUS_RING}`}
+                          className={`text-[11px] text-slate-400 hover:text-white cursor-pointer ${FOCUS_RING}`}
                         >
                           Reset
                         </button>
@@ -2191,18 +2237,16 @@ export function GrindBotSettingsModal({
                     step={2}
                     value={grindBotMobileSize || 76}
                     onChange={(e) => setGrindBotMobileSize(Number(e.target.value))}
-                    className={`w-full accent-emerald-400 cursor-pointer h-2 rounded-lg ${FOCUS_RING}`}
+                    className={`w-full accent-emerald-400 cursor-pointer h-1.5 rounded-lg ${FOCUS_RING}`}
                   />
                 </div>
               </div>
 
-              <div className="hidden sm:flex items-center justify-between gap-3 pt-3 border-t border-slate-800">
+              <div className="hidden sm:flex items-center justify-between gap-3 pt-3 border-t border-slate-800/60">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-bold text-slate-200">Desktop position</span>
+                  <span className="text-xs font-semibold text-slate-200">Desktop position</span>
                   <span className="text-xs text-slate-400">
-                    {grindBotLocked
-                      ? 'Locked. Hold the companion for the quick wheel.'
-                      : 'Unlocked. Drag the companion anywhere.'}
+                    {grindBotLocked ? 'Locked in place' : 'Unlocked for dragging'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -2224,8 +2268,8 @@ export function GrindBotSettingsModal({
                     onClick={() => setGrindBotLocked(!grindBotLocked)}
                     className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${FOCUS_RING} ${
                       grindBotLocked
-                        ? 'bg-sky-500/15 border-sky-400/50 text-sky-200'
-                        : 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                        ? 'bg-slate-900 border-slate-800 text-slate-200'
+                        : 'bg-amber-500/15 border-amber-400/50 text-amber-200'
                     }`}
                   >
                     {grindBotLocked ? (
@@ -2244,11 +2288,11 @@ export function GrindBotSettingsModal({
               </div>
             </section>
 
-            <section className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <section className="pt-4 border-t border-slate-800/80 flex items-center justify-between gap-3">
               <div className="flex flex-col gap-0.5 min-w-0">
-                <span className="text-xs font-bold text-slate-200">Quote &amp; Idle Overlay</span>
-                <span className="text-xs text-slate-400">
-                  Manage intervals, quote showing duration, squeeze cooldowns &amp; custom quotes in Quote Settings.
+                <span className="text-xs font-semibold text-slate-200">Quote &amp; Idle Overlay</span>
+                <span className="text-xs text-slate-400 truncate">
+                  Trigger interval, squeeze cooldown &amp; quotes
                 </span>
               </div>
               <button
@@ -2263,13 +2307,14 @@ export function GrindBotSettingsModal({
                 }}
                 className={`${BTN_GHOST} shrink-0`}
               >
-                Quote Settings &rarr;
+                <span>Quote Settings</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </section>
           </div>
         </div>
 
-        <div className="flex items-center justify-end pt-3.5 border-t border-slate-800 shrink-0">
+        <div className="flex items-center justify-end px-4 sm:px-6 py-3.5 border-t border-slate-800/80 bg-slate-950 shrink-0">
           <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
             Done
           </button>

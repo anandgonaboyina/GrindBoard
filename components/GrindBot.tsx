@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { X, Trophy, CalendarDays, Sliders, Target, Sparkles, Calendar, Hourglass, Palette } from 'lucide-react';
+import { X, Trophy, CalendarDays, Sliders, Target, Calendar, Hourglass, Palette } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
@@ -28,9 +28,7 @@ import {
   computeGrindBotMood,
   computeTodayRankFromLeaderboard,
   formatCountdownBrief,
-  formatDurationHrsMin,
   getClosestCountdowns,
-  getDynamicSystemQuote,
   getLocalDateStr,
   getTargetRemainingToday,
   getUpcomingCalendarDeadlines,
@@ -40,7 +38,10 @@ import {
 import GrindBotAvatar from './GrindBotAvatar';
 import GrindBotRadialMenu from './GrindBotRadialMenu';
 import { getCompanionMeta } from '@/lib/grindBotCharacters';
-import ScrollableWithArrows from './ScrollableWithArrows';
+const HeaderDayCountdown = dynamic(
+  () => import('./GrindBotSystemViews').then((m) => m.HeaderDayCountdown),
+  { ssr: false },
+);
 const TodaySystemView = dynamic(
   () => import('./GrindBotSystemViews').then((m) => m.TodaySystemView),
   { ssr: false },
@@ -245,13 +246,14 @@ export default function GrindBot({
   const todayMins = history?.[todayKey] || 0;
 
   // Classify targets due today
-  const { scheduledToday, pendingToday, completedToday } = useMemo(() => {
+  const { pendingToday, completedToday, todayFocusLeftMins } = useMemo(() => {
     const scheduled = (grindTargets || []).filter((t) => isTargetScheduledForDate(t, todayKey));
     const completed = scheduled.filter((t) => isTargetCompletedOn(t, todayKey));
     const pending = scheduled
       .filter((t) => !isTargetCompletedOn(t, todayKey))
       .sort((a, b) => (b.priority === 'high' ? 1 : 0) - (a.priority === 'high' ? 1 : 0));
-    return { scheduledToday: scheduled, pendingToday: pending, completedToday: completed };
+    const focusLeft = pending.reduce((sum, t) => sum + getTargetRemainingToday(t, todayKey), 0);
+    return { pendingToday: pending, completedToday: completed, todayFocusLeftMins: focusLeft };
   }, [grindTargets, todayKey]);
 
   const upcomingDeadlines = useMemo(
@@ -296,20 +298,6 @@ export default function GrindBot({
         pendingCount: effectivePendingCount,
         hour: currentHour,
       });
-
-  const companionSpeechLine = companionMeta.moodLines[mood];
-  const systemStatusLine = useMemo(
-    () =>
-      getDynamicSystemQuote({
-        hour: new Date().getHours(),
-        todayMins: effectiveTodayMins,
-        dailyGoalMins: effectiveDailyGoalMins,
-        pendingCount: effectivePendingCount,
-        totalTodayCount: scheduledToday.length,
-        todayRank,
-      }),
-    [effectiveTodayMins, effectiveDailyGoalMins, effectivePendingCount, scheduledToday.length, todayRank],
-  );
 
   // Rotate speech ticker through pending targets when collapsed
   useEffect(() => {
@@ -874,7 +862,6 @@ export default function GrindBot({
   };
 
   const tickerItem = pendingToday[tickerIdx % Math.max(1, pendingToday.length)];
-  const focusProgressPct = Math.min(100, Math.round((effectiveTodayMins / effectiveDailyGoalMins) * 100));
   const hrsText = effectiveTodayMins >= 60 ? `${Math.floor(effectiveTodayMins / 60)}h ${effectiveTodayMins % 60}m` : `${effectiveTodayMins}m`;
 
   const effectiveDesktopPos = !isMobile && !isOverlayMode
@@ -1129,221 +1116,66 @@ export default function GrindBot({
             isModalVisible ? 'opacity-100' : 'opacity-0'
           }`}
         >
-          <div className="w-full max-w-[1160px] flex flex-col items-center justify-center gap-2.5 sm:gap-3.5 pointer-events-none">
-            {/* TRANSPARENT TOP CALLOUT (Two cleanly separated lines outside the modal card) */}
+          <div className="w-full max-w-[1160px] flex items-center justify-center gap-4 lg:gap-7 pointer-events-none">
+            {/* BIG LEFT COMPANION (Outside Modal Card — hidden on mobile) */}
             <div
               data-overlay-visual={isOverlayMode ? 'true' : undefined}
-              className={`w-full max-w-3xl px-3 flex flex-col items-center text-center gap-1 bg-transparent pointer-events-none select-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                isModalVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
+              className={`hidden md:flex flex-col items-center justify-center shrink-0 w-[170px] lg:w-[200px] bg-transparent pointer-events-none select-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isModalVisible ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 -translate-x-6 scale-95'
               }`}
             >
-              <p className="inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-sky-100 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-                <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span className="text-sky-300 font-extrabold">{companionMeta.name}:</span>
-                <span>&ldquo;{companionSpeechLine}&rdquo;</span>
-              </p>
-              <p className="text-[11px] sm:text-xs font-medium text-slate-200/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
-                {systemStatusLine}
-              </p>
+              <div className="relative flex items-center justify-center drop-shadow-[0_18px_36px_rgba(14,165,233,0.28)]">
+                <GrindBotAvatar skin={activeSkin} mood={mood} size={172} showEmote={true} />
+              </div>
+              <span className="mt-2 text-xs font-semibold tracking-wide text-slate-300 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+                {companionMeta.name}
+              </span>
             </div>
 
-            {/* UNIFIED STAGE: BIG LEFT COMPANION OUTSIDE CARD (Desktop md+) + MAIN QUESTS CARD */}
-            <div className="w-full flex items-center justify-center gap-4 lg:gap-7 pointer-events-none">
-              {/* BIG LEFT COMPANION (Outside Modal Card — hidden on mobile due to limited width) */}
-              <div
-                data-overlay-visual={isOverlayMode ? 'true' : undefined}
-                className={`hidden md:flex flex-col items-center justify-center shrink-0 w-[180px] lg:w-[215px] bg-transparent pointer-events-none select-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  isModalVisible ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 -translate-x-8 scale-90'
-                }`}
-              >
-                <div className="relative flex items-center justify-center drop-shadow-[0_18px_36px_rgba(14,165,233,0.35)]">
-                  <GrindBotAvatar skin={activeSkin} mood={mood} size={190} showEmote={true} />
-                </div>
-                <div className="mt-2 flex flex-col items-center gap-1 text-center bg-transparent">
-                  <span className="text-sm font-extrabold tracking-wide text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
-                    {companionMeta.name}
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-950/75 border border-amber-400/40 text-amber-200 text-[10.5px] font-bold shadow-md">
-                    <Trophy className="w-3 h-3 text-amber-400 shrink-0" />
-                    {todayRank !== null
-                      ? `Rank #${todayRank} / ${totalRankedPlayers}`
-                      : totalRankedPlayers > 0
-                        ? `>1m (${totalRankedPlayers} active)`
-                        : 'No active ranks'}
-                  </span>
-                </div>
-              </div>
+            {/* MAIN SYSTEM QUESTS CARD (Only this card captures clicks & stays interactive) */}
+            <div
+              ref={questModalCardRef}
+              data-overlay-interactive={isOverlayMode ? 'true' : undefined}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Quests System Overview"
+              className={`pointer-events-auto relative flex-1 min-w-0 w-full max-w-[920px] h-[88dvh] sm:h-[84dvh] max-h-[750px] rounded-2xl sm:rounded-3xl border border-slate-800 bg-[#060b16]/95 backdrop-blur-2xl text-white shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isModalVisible
+                  ? 'opacity-100 scale-100 translate-y-0'
+                  : 'opacity-0 scale-95 translate-y-3'
+              }`}
+            >
+              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.08),transparent_60%)] pointer-events-none" />
 
-              {/* MAIN SYSTEM QUESTS CARD (Only this card captures clicks & stays interactive) */}
-              <div
-                ref={questModalCardRef}
-                data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-                onClick={(e) => e.stopPropagation()}
-                role="dialog"
-                aria-modal="true"
-                aria-label="Quests System Overview"
-                className={`pointer-events-auto relative flex-1 min-w-0 w-full max-w-[900px] h-[84dvh] max-h-[740px] rounded-2xl border border-sky-400/35 bg-[#060d1f]/95 backdrop-blur-xl text-white shadow-[0_24px_80px_rgba(0,0,0,0.78)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  isModalVisible
-                    ? 'opacity-100 scale-100 translate-y-0'
-                    : 'opacity-0 scale-95 translate-y-3'
-                }`}
-              >
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.1),transparent_55%)] pointer-events-none" />
-                <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/80 to-transparent" />
-
-                <div className="relative z-10 p-3 sm:p-4 lg:p-5 flex flex-col gap-3 flex-1 min-h-0">
-                  {/* CRISP HEADER */}
-                  <div className="flex items-center justify-between gap-2.5 border-b border-white/10 pb-3 shrink-0">
+              <div className="relative z-10 flex flex-col flex-1 min-h-0">
+                {/* COMPACT SINGLE-LINE HEADER */}
+                <header className="px-4 sm:px-6 py-3.5 border-b border-slate-800/80 shrink-0">
+                  <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {/* Mobile-only compact avatar button (big companion outside is desktop-only) */}
                       <button
                         type="button"
                         onClick={() => setIsHeroPickerOpen(true)}
-                        className="md:hidden shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform focus:outline-none"
+                        className="md:hidden shrink-0 cursor-pointer active:scale-95 transition-transform focus:outline-none"
                         title="Change Companion Hero"
                       >
-                        <GrindBotAvatar skin={activeSkin} mood={mood} size={42} showEmote={false} />
+                        <GrindBotAvatar skin={activeSkin} mood={mood} size={34} showEmote={false} />
                       </button>
-
-                      <div className="min-w-0 flex flex-col gap-0.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs sm:text-sm font-black uppercase tracking-[0.16em] text-sky-400">
-                            Quests Overview
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setIsHeroPickerOpen(true)}
-                            className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10.5px] font-semibold text-slate-300 hover:text-white cursor-pointer transition-colors"
-                            title="Switch Companion Hero"
-                          >
-                            <Palette className="w-3 h-3 text-sky-400" />
-                            <span>Hero</span>
-                          </button>
-                          <span className="md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold">
-                            <Trophy className="w-3 h-3 text-amber-400 shrink-0" />
-                            {todayRank !== null ? `#${todayRank}` : `${totalRankedPlayers} active`}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {pendingToday.length} pending quest{pendingToday.length === 1 ? '' : 's'} today · {todayOrTomorrowDeadlines.length} urgent deadline{todayOrTomorrowDeadlines.length === 1 ? '' : 's'}
-                        </p>
-                      </div>
+                      <h2 className="text-base sm:text-lg font-bold tracking-tight text-white truncate">
+                        Quests
+                      </h2>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {/* Desktop inline tabs */}
-                      <div className="hidden lg:flex items-center gap-1 bg-slate-950/75 p-1 rounded-xl border border-white/10">
-                        {([
-                          { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
-                          { id: 'weekly', label: 'Weekly', icon: CalendarDays },
-                          { id: 'manage', label: 'Manage & Style', icon: Sliders },
-                        ] as const).map((tab) => {
-                          const Icon = tab.icon;
-                          const active = activeTab === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => setActiveTab(tab.id)}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                                active
-                                  ? 'bg-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
-                                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                              <span>{tab.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setEffectiveGrindBotOpen(false)}
-                        aria-label="Close Quests Overview"
-                        className="p-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 hover:text-white cursor-pointer transition-all active:scale-95 shrink-0"
-                        title="Close"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* FOCUS TODAY PROGRESS STRIP */}
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 bg-slate-900/75 border border-white/10 rounded-xl px-3 py-2 shrink-0">
-                    <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                        Focus Today
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs sm:text-sm font-black font-mono text-white">
-                          {hrsText} <span className="text-slate-400 font-semibold">/ {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}</span>
-                        </span>
-                        <span className="text-[10.5px] font-black px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/35 text-sky-200 font-mono">
-                          {focusProgressPct}%
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex-1 h-2 rounded-full bg-slate-800 border border-white/5 overflow-hidden p-[1px]">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-400 shadow-[0_0_12px_rgba(56,189,248,0.5)] transition-all duration-500"
-                        style={{ width: `${focusProgressPct}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* MOBILE & TABLET (< lg): COMPACT TODAY/TOMORROW DEADLINES + NEAREST 2 COUNTDOWNS + TABS */}
-                  <div className="flex flex-col gap-2 lg:hidden shrink-0">
-                    {activeTab === 'today' && (todayOrTomorrowDeadlines.length > 0 || closestCountdowns.length > 0) && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="rounded-xl border border-rose-400/25 bg-rose-950/20 px-2.5 py-2 flex flex-col gap-1 min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1 shrink-0">
-                            <Calendar className="w-3 h-3 text-rose-400 shrink-0" /> Today &amp; Tomorrow
-                          </span>
-                          {todayOrTomorrowDeadlines.length === 0 ? (
-                            <span className="text-[10.5px] text-slate-400 italic">None due soon</span>
-                          ) : (
-                            <div className="flex flex-col gap-1 max-h-[60px] overflow-y-auto custom-scrollbar pr-0.5">
-                              {todayOrTomorrowDeadlines.map((d) => (
-                                <div key={d.id} className="flex items-center justify-between gap-1 text-[10.5px] bg-slate-950/55 rounded px-1.5 py-0.5">
-                                  <span className="text-slate-100 font-medium truncate">{d.text}</span>
-                                  <span className={`text-[9.5px] font-mono font-bold shrink-0 ${d.daysLeft === 0 ? 'text-rose-300' : 'text-amber-300'}`}>
-                                    {d.daysLeft === 0 ? 'Today' : 'Tomorrow'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/20 px-2.5 py-2 flex flex-col gap-1 min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1 shrink-0">
-                            <Hourglass className="w-3 h-3 text-cyan-400 shrink-0" /> Nearest Countdowns
-                          </span>
-                          {closestCountdowns.length === 0 ? (
-                            <span className="text-[10.5px] text-slate-400 italic">None active</span>
-                          ) : (
-                            <div className="flex flex-col gap-1">
-                              {closestCountdowns.map((c, idx) => (
-                                <div key={c.id} className="flex items-center justify-between gap-1 text-[10.5px] bg-slate-950/55 rounded px-1.5 py-0.5">
-                                  <span className="text-slate-100 font-medium truncate">{c.title || 'Target'}</span>
-                                  <span className={`text-[9.5px] font-mono font-bold shrink-0 ${idx === 0 ? 'text-cyan-300' : 'text-slate-300'}`}>
-                                    {formatCountdownBrief(c.remainingMs)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-3 gap-1.5 bg-slate-950/75 p-1 rounded-xl border border-white/10">
+                    {/* Desktop/tablet single-line tab control */}
+                    <div
+                      role="tablist"
+                      aria-label="Quests views"
+                      className="hidden sm:inline-flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800"
+                    >
                       {([
                         { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
-                        { id: 'weekly', label: 'Weekly', icon: CalendarDays },
-                        { id: 'manage', label: 'Manage & Style', icon: Sliders },
+                        { id: 'weekly', label: 'Week', icon: CalendarDays },
+                        { id: 'manage', label: 'Manage', icon: Sliders },
                       ] as const).map((tab) => {
                         const Icon = tab.icon;
                         const active = activeTab === tab.id;
@@ -1351,129 +1183,152 @@ export default function GrindBot({
                           <button
                             key={tab.id}
                             type="button"
+                            role="tab"
+                            aria-selected={active}
                             onClick={() => setActiveTab(tab.id)}
-                            className={`py-2 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                               active
-                                ? 'bg-sky-500 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
+                                ? 'bg-sky-400 text-slate-950 font-bold'
                                 : 'text-slate-300 hover:text-white'
                             }`}
                           >
-                            <Icon className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{tab.label}</span>
+                            <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{tab.label}</span>
                           </button>
                         );
                       })}
                     </div>
-                  </div>
 
-                  {/* MAIN CONTENT AREA */}
-                  <div className="flex flex-col lg:flex-row gap-3.5 flex-1 min-h-0">
-                    {/* DESKTOP LEFT RAIL FOR TODAY TAB ONLY: TODAY/TOMORROW DEADLINES + NEAREST 2 COUNTDOWNS */}
-                    {activeTab === 'today' && (
-                      <div className="hidden lg:flex flex-col w-[265px] xl:w-[285px] shrink-0 h-full min-h-0">
-                        <ScrollableWithArrows className="pr-1">
-                          <div className="flex flex-col gap-3 pb-2">
-                            <div className="rounded-xl border border-rose-400/25 bg-rose-950/15 p-3 flex flex-col gap-2">
-                              <div className="flex items-center justify-between border-b border-rose-400/15 pb-1.5">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
-                                  <Calendar className="w-3.5 h-3.5 text-rose-400" /> Today &amp; Tomorrow
-                                </span>
-                                <span className="text-[10px] font-mono text-rose-200/80">
-                                  {todayOrTomorrowDeadlines.length}
-                                </span>
-                              </div>
-                              {todayOrTomorrowDeadlines.length === 0 ? (
-                                <p className="text-[11px] text-slate-400 italic py-1.5">
-                                  No deadlines due today or tomorrow.
-                                </p>
-                              ) : (
-                                <div className="flex flex-col gap-1.5">
-                                  {todayOrTomorrowDeadlines.map((d) => (
-                                    <div key={d.id} className="flex items-start justify-between gap-2 text-xs bg-slate-950/60 border border-white/10 rounded-lg px-2.5 py-2">
-                                      <span className="text-slate-100 font-medium break-words whitespace-pre-wrap leading-snug">{d.text}</span>
-                                      <span className={`text-[10px] font-mono font-bold shrink-0 px-1.5 py-0.5 rounded mt-0.5 ${
-                                        d.daysLeft === 0
-                                          ? 'bg-rose-500/25 text-rose-200'
-                                          : 'bg-amber-500/20 text-amber-200'
-                                      }`}>
-                                        {d.daysLeft === 0 ? 'Today' : 'Tomorrow'}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setIsHeroPickerOpen(true)}
+                        className="hidden md:inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-xs font-medium text-slate-300 hover:text-white cursor-pointer transition-colors"
+                        title="Switch Companion Hero"
+                      >
+                        <Palette className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                        <span>Hero</span>
+                      </button>
 
-                            <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/15 p-3 flex flex-col gap-2">
-                              <div className="flex items-center justify-between border-b border-cyan-400/15 pb-1.5">
-                                <span className="text-[10.5px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
-                                  <Hourglass className="w-3.5 h-3.5 text-cyan-400" /> Nearest Countdowns
-                                </span>
-                                <span className="text-[10px] font-mono text-cyan-200/80">
-                                  {closestCountdowns.length}
-                                </span>
-                              </div>
-                              {closestCountdowns.length === 0 ? (
-                                <p className="text-[11px] text-slate-400 italic py-1.5">
-                                  No active countdown targets set.
-                                </p>
-                              ) : (
-                                <div className="flex flex-col gap-1.5">
-                                  {closestCountdowns.map((c, idx) => (
-                                    <div
-                                      key={c.id}
-                                      className={`flex items-start justify-between gap-2 text-xs rounded-lg px-2.5 py-2 border ${
-                                        idx === 0
-                                          ? 'bg-cyan-500/15 border-cyan-400/45 text-white shadow-[0_0_12px_rgba(34,211,238,0.12)]'
-                                          : 'bg-slate-950/60 border-white/10 text-slate-200'
-                                      }`}
-                                    >
-                                      <span className="font-medium break-words whitespace-pre-wrap leading-snug flex items-start gap-1.5 min-w-0">
-                                        {idx === 0 && (
-                                          <span className="text-[8.5px] font-black uppercase px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 shrink-0 mt-0.5">
-                                            Next
-                                          </span>
-                                        )}
-                                        <span className="break-words whitespace-pre-wrap">{c.title || 'Target'}</span>
-                                      </span>
-                                      <span className={`text-[10.5px] font-mono font-bold shrink-0 mt-0.5 ${
-                                        c.remainingMs <= 0 ? 'text-emerald-300' : idx === 0 ? 'text-cyan-300' : 'text-slate-300'
-                                      }`}>
-                                        {formatCountdownBrief(c.remainingMs)}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </ScrollableWithArrows>
-                      </div>
-                    )}
-
-                    {/* RIGHT MAIN WORKSPACE */}
-                    <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col">
-                      {activeTab === 'today' && (
-                        <TodaySystemView
-                          todayKey={todayKey}
-                          pendingToday={pendingToday}
-                          completedToday={completedToday}
-                          spotlightId={spotlightId}
-                          onSelectSpotlight={(id) => setSpotlightId(id)}
-                          onStartFocus={handleStartFocus}
-                        />
-                      )}
-                      {activeTab === 'weekly' && <WeeklyPlannerView todayKey={todayKey} />}
-                      {activeTab === 'manage' && (
-                        <ManageAndStyleView
-                          todayKey={todayKey}
-                          onStartFocus={handleStartFocus}
-                          onOpenHeroPicker={() => setIsHeroPickerOpen(true)}
-                          onOpenSettings={() => setIsSystemSettingsOpen(true)}
-                        />
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEffectiveGrindBotOpen(false)}
+                        aria-label="Close Quests Overview"
+                        className="min-w-[36px] min-h-[36px] p-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                        title="Close"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
+
+                  {/* Mobile single-line 3-col tabs (< sm) */}
+                  <div
+                    role="tablist"
+                    aria-label="Quests views"
+                    className="grid grid-cols-3 gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 mt-2.5 sm:hidden"
+                  >
+                    {([
+                      { id: 'today', label: `Today (${pendingToday.length})`, icon: Target },
+                      { id: 'weekly', label: 'Week', icon: CalendarDays },
+                      { id: 'manage', label: 'Manage', icon: Sliders },
+                    ] as const).map((tab) => {
+                      const Icon = tab.icon;
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-sky-400 text-slate-950 font-bold'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </header>
+
+                {/* INTEGRATED TIME LEFT TODAY + FOCUS STRIP */}
+                <HeaderDayCountdown
+                  variant="strip"
+                  openCount={pendingToday.length}
+                  focusLeftMins={todayFocusLeftMins}
+                  todayMins={effectiveTodayMins}
+                  dailyGoalMins={effectiveDailyGoalMins}
+                />
+
+                {/* URGENT DEADLINES & COUNTDOWNS (Only rendered when non-empty on Today tab) */}
+                {activeTab === 'today' &&
+                  (todayOrTomorrowDeadlines.length > 0 || closestCountdowns.length > 0) && (
+                    <div className="border-b border-slate-800/70 bg-slate-900/20 px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs shrink-0">
+                      {todayOrTomorrowDeadlines.slice(0, 3).map((d) => (
+                        <span key={d.id} className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                          <Calendar
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              d.daysLeft === 0 ? 'text-rose-400' : 'text-amber-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="text-slate-200 font-medium truncate max-w-[180px] sm:max-w-[240px]">
+                            {d.text}
+                          </span>
+                          <span
+                            className={`font-mono font-semibold shrink-0 ${
+                              d.daysLeft === 0 ? 'text-rose-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {d.daysLeft === 0 ? 'Today' : 'Tomorrow'}
+                          </span>
+                        </span>
+                      ))}
+                      {closestCountdowns.map((c) => (
+                        <span key={c.id} className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                          <Hourglass className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+                          <span className="text-slate-300 truncate max-w-[160px]">
+                            {c.title || 'Target'}
+                          </span>
+                          <span
+                            className={`font-mono font-semibold tabular-nums shrink-0 ${
+                              c.remainingMs <= 0 ? 'text-emerald-400' : 'text-sky-300'
+                            }`}
+                          >
+                            {formatCountdownBrief(c.remainingMs)}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                {/* MAIN WORKSPACE */}
+                <div className="flex-1 min-h-0 flex flex-col p-3.5 sm:p-5 overflow-hidden">
+                  {activeTab === 'today' && (
+                    <TodaySystemView
+                      todayKey={todayKey}
+                      pendingToday={pendingToday}
+                      completedToday={completedToday}
+                      spotlightId={spotlightId}
+                      onSelectSpotlight={(id) => setSpotlightId(id)}
+                      onStartFocus={handleStartFocus}
+                      hideCountdown
+                    />
+                  )}
+                  {activeTab === 'weekly' && <WeeklyPlannerView todayKey={todayKey} />}
+                  {activeTab === 'manage' && (
+                    <ManageAndStyleView
+                      todayKey={todayKey}
+                      onStartFocus={handleStartFocus}
+                      onOpenHeroPicker={() => setIsHeroPickerOpen(true)}
+                      onOpenSettings={() => setIsSystemSettingsOpen(true)}
+                    />
+                  )}
                 </div>
               </div>
             </div>

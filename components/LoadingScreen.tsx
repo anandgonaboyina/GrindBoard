@@ -62,7 +62,7 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
     stage: 1,
     badge: 'Live Focus Arena',
     headline: 'Compete Live on Global Leaderboards & Beat Yesterday',
-    subline: 'Real-time Today, Week & Month ranks with 🏆 Daily (6h+), 🌟 Weekly & 👑 Monthly badges',
+    subline: 'Real-time Today, Week & Month ranks with daily streaks, 7-day averages & wake-up logs',
     accent: 'from-amber-400 to-orange-400',
     icon: Trophy,
   },
@@ -377,10 +377,34 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
   return (
     <div
-      className={`fixed inset-0 h-[100dvh] w-screen bg-slate-950 z-[99999] flex flex-col justify-between p-4 sm:p-6 lg:p-10 text-slate-100 font-sans overflow-hidden select-none transition-opacity duration-300 ${
+      className={`fixed inset-0 h-[100dvh] w-screen bg-slate-950 z-[99999] flex flex-col justify-between p-3 sm:p-6 lg:p-10 text-slate-100 font-sans overflow-hidden select-none transition-opacity duration-300 ${
         isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
       }`}
     >
+      <style>{`
+        @keyframes gbHeroFloat {
+          0%, 100% { transform: translateY(0px) scale(1); }
+          50% { transform: translateY(-6px) scale(1.02); }
+        }
+        @keyframes gbOrbitSpin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        @keyframes gbStageSwap {
+          0% { opacity: 0; transform: translateY(8px); }
+          100% { opacity: 1; transform: translateY(0); }
+        }
+        .gb-hero-float {
+          animation: gbHeroFloat 3.6s ease-in-out infinite;
+        }
+        .gb-orbit-slow {
+          animation: gbOrbitSpin 12s linear infinite;
+        }
+        .gb-stage-swap {
+          animation: gbStageSwap 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+      `}</style>
+
       {/* Ambient Radial Lighting + Subtle Grid */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0">
         <div
@@ -394,37 +418,41 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       </div>
 
       {/* 1. TOP STATUS BAR */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-medium text-emerald-300 bg-slate-900/90 border border-slate-800 px-3 py-1.5 rounded-full">
+      <header className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between gap-2 shrink-0">
+        <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-mono font-medium text-emerald-300 bg-slate-900/90 border border-slate-800 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>AES-256 Encrypted Sync</span>
+          <span>AES-256 Encrypted</span>
         </div>
 
         {isOnline ? (
-          <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-semibold text-sky-300 bg-slate-900/90 border border-slate-800 px-3 py-1.5 rounded-full">
+          <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-mono font-semibold text-sky-300 bg-slate-900/90 border border-slate-800 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full">
             <Wifi className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>Cloud Arena Connected</span>
           </div>
         ) : (
-          <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-semibold text-amber-300 bg-slate-900/90 border border-amber-500/30 px-3 py-1.5 rounded-full">
+          <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-mono font-semibold text-amber-300 bg-slate-900/90 border border-amber-500/30 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full">
             <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>Offline Local Mode</span>
           </div>
         )}
       </header>
 
-      {/* 2. CENTER GLASS WORKSPACE SHELL */}
-      <main className="relative z-10 w-full max-w-5xl mx-auto flex-1 min-h-0 flex items-center justify-center py-3 sm:py-6 overflow-y-auto no-scrollbar">
-        <div className="w-full rounded-3xl bg-slate-900/75 border border-slate-800 shadow-[0_28px_90px_rgba(0,0,0,0.75)] backdrop-blur-xl p-5 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
-          {/* Left Identity + Mission */}
-          <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left gap-4">
-            <div className="relative">
-              <div className="pointer-events-none absolute -inset-3 rounded-3xl bg-gradient-to-tr from-sky-500/25 via-transparent to-emerald-500/20 blur-xl" />
-              <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-slate-950 border border-slate-700/80 p-1 shadow-xl overflow-hidden">
+      {/* 2. CENTER GLASS WORKSPACE SHELL (my-auto prevents mobile top clipping when content scales) */}
+      <main className="relative z-10 w-full max-w-5xl mx-auto flex-1 min-h-0 flex flex-col overflow-y-auto no-scrollbar py-2 sm:py-4">
+        <div className="my-auto w-full rounded-2xl sm:rounded-3xl bg-slate-900/75 border border-slate-800 shadow-[0_28px_90px_rgba(0,0,0,0.75)] backdrop-blur-xl p-4 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-center">
+          {/* Left Identity + Big Animated Orbital Logo */}
+          <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left gap-3 sm:gap-4 pt-1 sm:pt-0">
+            <div className="relative group gb-hero-float my-1">
+              <div className="absolute -inset-3.5 sm:-inset-4 rounded-full border border-sky-400/25 border-dashed gb-orbit-slow pointer-events-none">
+                <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.9)]" />
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]" />
+              </div>
+              <div className="pointer-events-none absolute -inset-3 rounded-3xl bg-gradient-to-tr from-sky-500/30 via-transparent to-emerald-500/25 blur-xl opacity-80 animate-pulse" />
+              <div className="relative w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 rounded-3xl bg-slate-950 border border-slate-700/90 p-1 shadow-[0_0_45px_rgba(56,189,248,0.28)] overflow-hidden">
                 <img
                   src="/icon.png"
                   alt="GrindBoard"
-                  className="w-full h-full object-cover rounded-xl"
+                  className="w-full h-full object-cover rounded-[20px]"
                   onError={(e) => {
                     e.currentTarget.src = '/icon-192x192.png';
                   }}
@@ -433,14 +461,14 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
             </div>
 
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-sky-400 uppercase tracking-widest mb-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-sky-400 uppercase tracking-widest mb-1.5 sm:mb-2">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 Booting Focus OS
               </div>
               <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white">
                 GrindBoard
               </h1>
-              <p className="mt-2.5 text-xs sm:text-sm text-slate-400 leading-relaxed">
+              <p className="mt-1.5 sm:mt-2.5 text-xs sm:text-sm text-slate-400 leading-relaxed max-w-md">
                 Grind live with a global community of builders—track wake-up logs, climb real-time
                 leaderboards, and stay locked in across web and Windows desktop.
               </p>
@@ -455,32 +483,34 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
           {/* Right Curated Capabilities */}
           <div
             key={`stage-${currentStage}`}
-            className="lg:col-span-7 flex flex-col gap-2.5 animate-in fade-in duration-300"
+            className="lg:col-span-7 flex flex-col gap-2 gb-stage-swap"
           >
             <div className="flex items-center justify-between px-1 mb-0.5">
-              <span className="text-[11px] font-mono font-semibold uppercase tracking-widest text-sky-400">
+              <span className="text-[10px] sm:text-[11px] font-mono font-semibold uppercase tracking-widest text-sky-400">
                 {currentStage === 1 ? 'Live Accountability Arena' : 'Execution & Privacy Engine'}
               </span>
-              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+              <span className="text-[10px] sm:text-[11px] font-mono text-slate-500 tabular-nums">
                 {currentStage === 1 ? '01 / 02' : '02 / 02'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5">
-              {visibleStageSlides.map((slide) => {
+            <div className="grid grid-cols-1 gap-2">
+              {visibleStageSlides.map((slide, idx) => {
                 const IconComp = slide.icon;
                 return (
                   <div
                     key={slide.id}
-                    className="rounded-2xl bg-slate-950/85 border border-slate-800/90 px-4 py-3 flex items-start gap-3 transition-colors"
+                    className={`${
+                      idx >= 2 ? 'hidden sm:flex' : 'flex'
+                    } rounded-xl sm:rounded-2xl bg-slate-950/85 border border-slate-800/90 px-3 py-2.5 sm:px-4 sm:py-3 items-start gap-2.5 sm:gap-3 transition-colors`}
                   >
-                    <div className="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
-                      <IconComp className="w-4 h-4 text-sky-400" />
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
+                      <IconComp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-400" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`text-[10px] font-mono font-semibold uppercase tracking-wider bg-gradient-to-r ${slide.accent} bg-clip-text text-transparent`}
+                          className={`text-[9.5px] sm:text-[10px] font-mono font-semibold uppercase tracking-wider bg-gradient-to-r ${slide.accent} bg-clip-text text-transparent`}
                         >
                           {slide.badge}
                         </span>
@@ -501,8 +531,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       </main>
 
       {/* 3. SLEEK PROGRESS & OFFLINE BYPASS FOOTER */}
-      <footer className="relative z-10 w-full max-w-2xl mx-auto flex flex-col gap-3">
-        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 px-4 py-3.5 shadow-xl backdrop-blur-md">
+      <footer className="relative z-10 w-full max-w-2xl mx-auto flex flex-col gap-2 shrink-0">
+        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 px-3.5 py-3 sm:px-4 sm:py-3.5 shadow-xl backdrop-blur-md">
           <div className="flex items-center justify-between text-xs font-mono mb-2">
             <div className="flex items-center gap-2 min-w-0">
               <span
@@ -510,7 +540,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
                   isOnline ? 'bg-sky-400 animate-pulse' : 'bg-amber-400'
                 }`}
               />
-              <span className="text-slate-200 truncate">{statusText}</span>
+              <span className="text-slate-200 truncate text-[11px] sm:text-xs">{statusText}</span>
             </div>
             <span className="text-sky-400 font-bold tabular-nums shrink-0 ml-3">{progress}%</span>
           </div>
@@ -526,7 +556,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
             />
           </div>
 
-          <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2 text-slate-400">
               <span>Built by @anandgonaboyina</span>
               <a

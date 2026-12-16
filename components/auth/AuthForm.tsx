@@ -18,7 +18,13 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const [isRegisterMode, setIsRegisterMode] = useState(initialMode === 'register');
+  const [isRegisterMode, setIsRegisterMode] = useState(() => {
+    if (initialMode === 'register') return true;
+    if (typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
+      return true;
+    }
+    return false;
+  });
   const [registerStep, setRegisterStep] = useState(1);
   const [isForgotMode, setIsForgotMode] = useState(false);
   const [forgotStep, setForgotStep] = useState(1);
@@ -33,12 +39,6 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
     setError('');
     setSuccessMsg('');
   }, [initialMode]);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
-      setIsRegisterMode(true);
-    }
-  }, []);
 
   // --- MEGA CLEANUP FUNCTION ---
   // Safely wipes all Grindboard local data before logging in a new user
@@ -222,11 +222,11 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
       <div className="flex flex-col items-center justify-center gap-1 mb-5 text-center relative z-10">
         <h2
           id="auth-modal-title"
-          className="text-xl sm:text-2xl font-bold tracking-tight text-slate-50 transition-all duration-300"
+          className="text-xl sm:text-2xl font-bold tracking-tight text-slate-50"
         >
           {isForgotMode ? 'Recover Account' : (isRegisterMode ? 'Create Your Account' : 'Sign In to GrindBoard')}
         </h2>
-        <p className="text-slate-400 text-xs font-medium">
+        <p className="text-slate-400 text-xs font-medium min-h-[2rem] flex items-center justify-center">
           {isForgotMode
             ? 'Reset your password to regain access.'
             : isRegisterMode
@@ -236,14 +236,14 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
       </div>
 
       {!isForgotMode && (
-        <div className="flex bg-slate-950/90 p-1 rounded-xl w-full mb-5 border border-slate-800 relative z-10">
+        <div className="grid grid-cols-2 gap-1 bg-slate-950/90 p-1 rounded-xl w-full mb-5 border border-slate-800 relative z-10">
           <button
             type="button"
             onClick={() => { setIsRegisterMode(false); setError(''); setSuccessMsg(''); }}
-            className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer ${
+            className={`py-2 rounded-lg text-xs font-semibold border transition-colors duration-150 cursor-pointer ${
               !isRegisterMode
-                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-slate-800 text-white shadow-sm border-slate-700'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             Sign In
@@ -251,10 +251,10 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
           <button
             type="button"
             onClick={() => { setIsRegisterMode(true); setError(''); setSuccessMsg(''); setRegisterStep(1); }}
-            className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer ${
+            className={`py-2 rounded-lg text-xs font-semibold border transition-colors duration-150 cursor-pointer ${
               isRegisterMode
-                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-slate-800 text-white shadow-sm border-slate-700'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
             Create Account
@@ -263,7 +263,7 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
       )}
 
       <form onSubmit={handleLogin} className="flex flex-col gap-3 sm:gap-3.5 relative z-10">
-        <div key={isRegisterMode ? `reg-${registerStep}` : isForgotMode ? `forgot-${forgotStep}` : 'login'} className="animate-form-enter flex flex-col gap-3 sm:gap-3.5">
+        <div className="flex flex-col gap-3 sm:gap-3.5 min-h-[232px]">
 
           {(error || successMsg) && (
             <div className={`p-2.5 border text-[10px] sm:text-xs rounded-lg text-center font-bold shadow-sm animate-in zoom-in-95 ${successMsg ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
