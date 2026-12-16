@@ -3,7 +3,12 @@
 import { useState, useEffect } from 'react';
 import { User as UserIcon, Loader2, Eye, EyeOff, KeyRound, Mail, Lock, ArrowLeft } from 'lucide-react';
 
-export default function AuthForm() {
+interface AuthFormProps {
+  initialMode?: 'login' | 'register';
+  variant?: 'card' | 'modal';
+}
+
+export default function AuthForm({ initialMode = 'login', variant = 'card' }: AuthFormProps = {}) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -12,13 +17,22 @@ export default function AuthForm() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
+
+  const [isRegisterMode, setIsRegisterMode] = useState(initialMode === 'register');
   const [registerStep, setRegisterStep] = useState(1);
   const [isForgotMode, setIsForgotMode] = useState(false);
   const [forgotStep, setForgotStep] = useState(1);
   const [resetCode, setResetCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    setIsRegisterMode(initialMode === 'register');
+    setIsForgotMode(false);
+    setRegisterStep(1);
+    setForgotStep(1);
+    setError('');
+    setSuccessMsg('');
+  }, [initialMode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
@@ -194,34 +208,56 @@ export default function AuthForm() {
   };
 
   return (
-    <div className="w-full bg-white/[0.02] border border-white/10 rounded-3xl p-4 sm:p-6 lg:p-8 backdrop-blur-2xl relative shadow-[0_20px_50px_rgba(0,0,0,0.5)] group/form anim-slide-right delay-300">
-      
-      <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 via-transparent to-purple-500/5 rounded-3xl pointer-events-none" />
+    <div
+      className={
+        variant === 'modal'
+          ? 'w-full relative'
+          : 'w-full bg-slate-900/80 border border-slate-800 rounded-3xl p-5 sm:p-7 backdrop-blur-2xl relative shadow-[0_24px_60px_rgba(0,0,0,0.65)]'
+      }
+    >
+      {variant !== 'modal' && (
+        <div className="absolute inset-0 bg-gradient-to-br from-sky-500/[0.06] via-transparent to-emerald-500/[0.05] rounded-3xl pointer-events-none" />
+      )}
 
-      <div className="flex flex-col items-center justify-center gap-1 mb-4 sm:mb-5 text-center relative z-10 mt-3 sm:mt-1">
-        <h2 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-white drop-shadow-md transition-all duration-300">
-          {isForgotMode ? 'Recover Account' : (isRegisterMode ? 'Create Account' : 'Welcome Back')}
+      <div className="flex flex-col items-center justify-center gap-1 mb-5 text-center relative z-10">
+        <h2
+          id="auth-modal-title"
+          className="text-xl sm:text-2xl font-bold tracking-tight text-slate-50 transition-all duration-300"
+        >
+          {isForgotMode ? 'Recover Account' : (isRegisterMode ? 'Create Your Account' : 'Sign In to GrindBoard')}
         </h2>
-        <p className="text-white/50 text-[10px] sm:text-xs font-medium">
-          {isForgotMode ? "Reset your password to regain access." : (isRegisterMode ? "Register to securely sync your dashboard." : "Sign in to sync your dashboard data.")}
+        <p className="text-slate-400 text-xs font-medium">
+          {isForgotMode
+            ? 'Reset your password to regain access.'
+            : isRegisterMode
+              ? 'Sync quests, notes, and focus timers across Web & Windows.'
+              : 'Welcome back. Pick up right where your focus left off.'}
         </p>
       </div>
 
       {!isForgotMode && (
-        <div className="flex bg-black/40 p-1 rounded-xl w-full mb-5 border border-white/5 relative z-10 shadow-inner">
+        <div className="flex bg-slate-950/90 p-1 rounded-xl w-full mb-5 border border-slate-800 relative z-10">
           <button
             type="button"
             onClick={() => { setIsRegisterMode(false); setError(''); setSuccessMsg(''); }}
-            className={`flex-1 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-all duration-300 ${!isRegisterMode ? 'bg-white/10 text-white shadow-md border border-white/10' : 'text-white/40 hover:text-white/80 hover:bg-white/5'}`}
+            className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              !isRegisterMode
+                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
           >
-            Login
+            Sign In
           </button>
           <button
             type="button"
             onClick={() => { setIsRegisterMode(true); setError(''); setSuccessMsg(''); setRegisterStep(1); }}
-            className={`flex-1 py-1.5 sm:py-2 rounded-lg text-xs font-bold transition-all duration-300 ${isRegisterMode ? 'bg-white/10 text-white shadow-md border border-white/10' : 'text-white/40 hover:text-white/80 hover:bg-white/5'}`}
+            className={`flex-1 py-2 rounded-lg text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              isRegisterMode
+                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
           >
-            Register
+            Create Account
           </button>
         </div>
       )}
@@ -359,9 +395,9 @@ export default function AuthForm() {
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full mt-2 py-3 sm:py-3.5 disabled:opacity-50 text-white font-black tracking-wide rounded-xl text-xs sm:text-sm transition-all shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] bg-blue-600/90 hover:bg-blue-500 border border-blue-500/50 shadow-blue-500/20"
+            className="w-full mt-2 py-3 sm:py-3.5 disabled:opacity-50 text-slate-950 font-bold tracking-tight rounded-xl text-sm transition-all shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] bg-sky-400 hover:bg-sky-300 border border-sky-300/60 shadow-sky-500/20 cursor-pointer"
           >
-            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : (isRegisterMode ? (registerStep === 1 ? 'Verify Email' : 'Complete Registration') : (isForgotMode ? (forgotStep === 1 ? 'Send Reset Code' : 'Update Password') : 'Secure Login'))}
+            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : (isRegisterMode ? (registerStep === 1 ? 'Continue with Email' : 'Complete Registration') : (isForgotMode ? (forgotStep === 1 ? 'Send Reset Code' : 'Update Password') : 'Sign In'))}
           </button>
 
           {isForgotMode && (

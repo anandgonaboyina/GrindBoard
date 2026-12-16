@@ -1,27 +1,31 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Shield,
-  ChevronDown,
-  Maximize,
-  Minimize,
-  X,
-  Download,
-  Monitor,
-  Sparkles,
+  ArrowRight,
+  BellRing,
   CheckCircle2,
-  ArrowUpRight,
+  Cpu,
+  Download,
+  FileText,
+  Flame,
+  Globe,
   Layers,
-  Play,
+  Lock,
+  Menu,
+  Monitor,
+  MousePointerClick,
+  Shield,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
-import FeatureCarousel from '@/components/landing/FeatureCarousel';
-import FeatureShowcase from '@/components/landing/FeatureShowcase';
 import ConfirmationModal from '@/components/ConfirmationModal';
 import AuthForm from '@/components/auth/AuthForm';
-import { useIsMobile, preloadWallpaperSource } from '@/hooks';
+import AuthModal from '@/components/auth/AuthModal';
+import HeroProductPreview from '@/components/landing/HeroProductPreview';
+import { preloadWallpaperSource } from '@/hooks';
 import {
   OVERLAY_DASHBOARD_READY_KEY,
   broadcastOverlayMessage,
@@ -29,9 +33,120 @@ import {
   tauriInvoke,
 } from '@/lib/desktopOverlay';
 
+const WINDOWS_INSTALLER_URL = 'https://github.com/anandgonaboyina';
+
+const BENTO_FEATURES = [
+  {
+    id: 'workerw-engine',
+    span: 'md:col-span-2',
+    eyebrow: 'Windows Desktop Engine',
+    title: 'Native Win32 WorkerW Wallpaper + Auto-Pause',
+    description:
+      'Turns your actual Windows 10/11 desktop into a live, interactive focus canvas directly behind desktop icons. Automatically pauses heavy video & blur loops the instant a full-screen window covers your desktop.',
+    icon: Monitor,
+    accent: 'text-sky-400',
+    pill: 'Zero Lively Host Needed',
+    bullets: ['Clean per-user %LOCALAPPDATA% install', 'Smart GPU/RAM occlusion detection', 'System Tray quick controls & Boot Launch'],
+  },
+  {
+    id: 'floating-overlays',
+    span: 'md:col-span-1',
+    eyebrow: 'Always-On-Top Overlays',
+    title: 'Floats Over VS Code & Chrome',
+    description:
+      'Your centered Focus Pill and GrindBot Companion stay visible over any active app using non-blocking click-through region masks.',
+    icon: MousePointerClick,
+    accent: 'text-indigo-400',
+    pill: 'WS_EX_TOPMOST',
+    bullets: ['Drop-down inline Timer & Stopwatch', 'Right-click radial quick launcher'],
+  },
+  {
+    id: 'idle-squeeze',
+    span: 'md:col-span-1',
+    eyebrow: 'Idle Drift Guard',
+    title: 'Away-From-Focus & Quote Squeeze',
+    description:
+      'Tracks cumulative time away from focus with wall-clock precision, surfaces custom or motivational time quotes, and supports spring-animated Squeeze snoozing.',
+    icon: BellRing,
+    accent: 'text-amber-400',
+    pill: 'Date.now() Drift Clock',
+    bullets: ['Cumulative drift never resets on snooze', 'Configurable interval & cooldown mins'],
+  },
+  {
+    id: 'edge-notes',
+    span: 'md:col-span-1',
+    eyebrow: 'Free-Floating Workspace',
+    title: 'Edge-Bubble LaTeX & Markdown Notes',
+    description:
+      'Write structured notes with live KaTeX math and PDF export. Drag to the top edge to maximize or snap to left/right screen edges into sleek Android-style bubbles.',
+    icon: FileText,
+    accent: 'text-purple-400',
+    pill: 'KaTeX + Edge Snap',
+    bullets: ['Persisted size, position & docked edge', 'Stays interactive over any window'],
+  },
+  {
+    id: 'quests-analytics',
+    span: 'md:col-span-1',
+    eyebrow: 'Planning & Urgency',
+    title: 'Quests, Timetables & Burnout Radar',
+    description:
+      'Organize Today/Tomorrow queues, multi-roadmap milestones, hour-by-hour timetables, consistency heatmaps, and live countdown deadlines in one unified hub.',
+    icon: Layers,
+    accent: 'text-emerald-400',
+    pill: 'Heatmaps & Streaks',
+    bullets: ['Day-Start morning routine check-ins', 'Custom ringtone + native Rust audio chime'],
+  },
+  {
+    id: 'sync-security',
+    span: 'md:col-span-2',
+    eyebrow: 'Cloud, Squads & Privacy',
+    title: 'Local-First Speed with Encrypted Cloud Sync',
+    description:
+      'Zero-latency local storage reconciles automatically with MongoDB across browser, mobile PWA, and Windows desktop. Includes live global leaderboards, shared Group Tasks, and a one-key Panic Wallpaper hotkey.',
+    icon: Lock,
+    accent: 'text-sky-300',
+    pill: 'AES-256 Encrypted',
+    bullets: ['Live GrindBoard rank & consistency streaks', 'Shared daily-reset squad tasks', 'Instant decoy wallpaper privacy hotkey'],
+  },
+];
+
+const CAPABILITY_CHIPS = [
+  'Time Left Today Clock',
+  'Pomodoro + Stopwatch Intervals',
+  'Native Windows Rust Alarm Fallback',
+  'GrindBot Companion Skins',
+  'Multi-Roadmap Builder',
+  'Weekly Master Timetable',
+  'PDF & Raw Note Export',
+  'Burnout Radar & Smoothness Score',
+  'Global Rank Leaderboard',
+  '25-Minute Sandbox Demo',
+];
+
+const WEB_COMPARISON = [
+  'Instant browser & mobile PWA access from anywhere',
+  'Priority quests, Day-Start routines & Master Timetable',
+  'Focus & Pomodoro timers with interval chimes',
+  'LaTeX/Markdown notebooks, roadmaps & heatmaps',
+  'Real-time AES-256 cloud sync, squads & leaderboards',
+];
+
+const DESKTOP_COMPARISON = [
+  'Everything in the Web App, synced in real time',
+  'Native Win32 WorkerW live video & interactive wallpaper',
+  'Always-on-top Focus Pill & Companion over Chrome & VS Code',
+  'System-wide cumulative Idle & Quote overlay alerts',
+  'Edge-dockable floating notes, System Tray & auto-start',
+];
+
 export default function CloudLogin() {
   const router = useRouter();
-  const isMobileView = useIsMobile(769);
+
+  const [isMounted, setIsMounted] = useState(false);
+  const [isDesktopExe, setIsDesktopExe] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
@@ -47,45 +162,13 @@ export default function CloudLogin() {
     };
   } | null>(null);
 
-  // -- Video Expand State & Hydration Fix ---
-  const [isVideoExpanded, setIsVideoExpanded] = useState(false);
-  const [isMounted, setIsMounted] = useState(false);
-
-  // --- Animated Business Taglines ---
-  const taglines = [
-    "The Ultimate Dashboard for Deep Work.",
-    "Outwork Your Rivals in Real-Time.",
-    "Take Absolute Control of Your Schedule.",
-    "Chase Yourself Every Day and Own Your Pace.",
-    "Crush Your Daily Rhythm and Outwork Yesterday.",
-    "Master Your Focus, Month by Month, Day by Day.",
-    "The Ultimate Engine to Measure and Beat Your Best Self.",
-    "Build Relentless Discipline and Dominate Your Schedule.",
-    "Your Personalized Productivity Hub.",
-    "Manifest Your Biggest Ambitions."
-  ];
-
-  const [taglineIndex, setTaglineIndex] = useState(0);
-
-  // Prevent background scrolling when video is expanded
   useEffect(() => {
     setIsMounted(true);
-    if (isVideoExpanded) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
-    }
-    return () => { document.body.style.overflow = 'unset'; };
-  }, [isVideoExpanded]);
+    const inTauri =
+      (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ||
+      isTauriDesktop();
+    setIsDesktopExe(inTauri);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTaglineIndex((prev) => (prev + 1) % taglines.length);
-    }, 3500);
-    return () => clearInterval(interval);
-  }, [taglines.length]);
-
-  useEffect(() => {
     router.prefetch('/dashboard');
     const token = localStorage.getItem('dashboard_token');
     const syncToken = localStorage.getItem('dashboard_sync_token');
@@ -105,25 +188,29 @@ export default function CloudLogin() {
       }
     }
 
-    // Ensure overlay stays hidden/closed while unauthenticated on the login page
+    if (!inTauri && typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
+      setAuthModalMode('register');
+      setAuthModalOpen(true);
+    }
+
+    // Ensure overlay stays hidden/closed while unauthenticated on /
     localStorage.removeItem(OVERLAY_DASHBOARD_READY_KEY);
     broadcastOverlayMessage({ type: 'DASHBOARD_READY_CHANGED', ready: false });
-    if (isTauriDesktop()) {
+    if (inTauri) {
       void tauriInvoke('set_overlay_dashboard_ready', { ready: false });
     }
   }, [router]);
 
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const openAuthModal = (mode: 'login' | 'register') => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+    setMobileNavOpen(false);
+  };
 
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.defaultMuted = true;
-      videoRef.current.muted = true;
-      videoRef.current.play().catch((err) => {
-        console.warn("Autoplay blocked or failed:", err);
-      });
-    }
-  }, [isMounted]);
+  const scrollToSection = (id: string) => {
+    setMobileNavOpen(false);
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   const handleDemoLogin = async () => {
     setShowDemoModal(true);
@@ -135,7 +222,7 @@ export default function CloudLogin() {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isDemo: true })
+        body: JSON.stringify({ isDemo: true }),
       });
       const data = await res.json();
 
@@ -148,620 +235,608 @@ export default function CloudLogin() {
       } else {
         setShowDemoModal(false);
       }
-    } catch (err) {
+    } catch {
       setShowDemoModal(false);
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Visual-only: quick-scan chips under the headline
-  const highlights = ['Task Manager', 'Notes', 'Focus Timer', 'Deadlines', 'Groups & Chat'];
-
-  // Compact mobile clearance (pl-8 pr-2.5) so text gets maximum width while clearing the left scroll rail
-  const container = 'w-full max-w-[1440px] mx-auto pl-8 pr-2.5 sm:pl-11 sm:pr-6 md:pl-14 md:pr-8 lg:pl-16 lg:pr-12 xl:px-20';
-
-  const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  return (
-    <main className="text-white font-sans relative w-full h-[100dvh] overflow-x-hidden overflow-y-auto custom-scrollbar selection:bg-blue-500/40">
-
-      <style dangerouslySetInnerHTML={{
-        __html: `
-        @keyframes text-shimmer {
-          0% { background-position: -200% center; }
-          100% { background-position: 200% center; }
+  const renderDemoModal = () => (
+    <ConfirmationModal
+      isOpen={showDemoModal}
+      onClose={() => {
+        const myAppKeys = ['theme', 'user_session', 'userSettings', 'dashboardLayout'];
+        myAppKeys.forEach((key) => localStorage.removeItem(key));
+        setShowDemoModal(false);
+      }}
+      isLoading={isLoading}
+      confirmDisabled={!demoAuthData}
+      onConfirm={() => {
+        if (demoAuthData) {
+          const seed = demoAuthData.demoSeed;
+          const demoState = {
+            state: {
+              wallpaper: '/wallpapers/naruto.webp',
+              bgIndex: 1,
+              peekModeWallpaper: '/wallpapers/defaultWallpaper2.jpeg',
+              panicWallpaperSwitch: true,
+              customDesktopWallpapers: [
+                '/wallpapers/naruto.webp',
+                '/wallpapers/defaultWallpaper2.jpeg',
+              ],
+              activeDesktopCustomIndex: 0,
+              deadlines: seed?.deadlines || [],
+              countdowns: seed?.countdowns || [],
+              isHidden: false,
+              isPanicHidden: false,
+            },
+            version: 0,
+          };
+          localStorage.setItem('dashboard-storage', JSON.stringify(demoState));
+          if (seed?.tasks) {
+            localStorage.setItem(
+              'tasks-storage',
+              JSON.stringify({
+                state: {
+                  tasks: seed.tasks,
+                  tomorrowTasks: [],
+                  tasksDate: seed.todayStr,
+                  lastModified: Date.now(),
+                },
+                version: 0,
+              }),
+            );
+          }
+          if (seed?.notes) {
+            localStorage.setItem(
+              'notes-storage',
+              JSON.stringify({
+                state: {
+                  notes: seed.notes,
+                  activeNoteId: seed.notes[0]?.id || null,
+                  lastModified: Date.now(),
+                },
+                version: 0,
+              }),
+            );
+          }
+          localStorage.removeItem('dashboard_last_modified');
+          localStorage.setItem('dashboard_token', demoAuthData.token);
+          localStorage.setItem('dashboard_sync_token', demoAuthData.token);
+          localStorage.setItem('dashboard_username', demoAuthData.username);
+          localStorage.setItem('demo_session_start', Date.now().toString());
+          localStorage.removeItem('dashboard_role');
+          try {
+            sessionStorage.setItem('grindboard_instant_demo', '1');
+          } catch {}
+          router.push('/dashboard');
         }
-        @keyframes slide-in-left {
-          0% { opacity: 0; transform: translateX(-28px); }
-          100% { opacity: 1; transform: translateX(0); }
-        }
-        @keyframes slide-in-down {
-          0% { opacity: 0; transform: translateY(-18px); }
-          100% { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes slide-in-up {
-          0% { opacity: 0; transform: translateY(18px); }
-          100% { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes cta-shine {
-          0% { transform: translateX(-120%) skewX(-20deg); }
-          55%, 100% { transform: translateX(260%) skewX(-20deg); }
-        }
-        @keyframes demo-glow {
-          0%, 100% { box-shadow: 0 0 18px rgba(16, 185, 129, 0.32), 0 0 0 0 rgba(16, 185, 129, 0.35); }
-          50% { box-shadow: 0 0 30px rgba(16, 185, 129, 0.58), 0 0 0 5px rgba(16, 185, 129, 0); }
-        }
-        @keyframes win-glow {
-          0%, 100% { box-shadow: 0 0 22px rgba(14, 165, 233, 0.14); border-color: rgba(56, 189, 248, 0.30); }
-          50% { box-shadow: 0 0 36px rgba(56, 189, 248, 0.28); border-color: rgba(56, 189, 248, 0.60); }
-        }
+      }}
+      title="Welcome to the Demo!"
+      message={
+        <div className="flex flex-col gap-4 text-sm mt-2">
+          {isLoading ? (
+            <p className="font-semibold text-emerald-500 animate-pulse">
+              Provisioning your demo environment...
+            </p>
+          ) : (
+            <p className="font-semibold text-emerald-500">Demo environment is ready!</p>
+          )}
+          <p className="opacity-90">
+            You&apos;re about to explore the app using demo credentials. You will be automatically
+            logged out when the <strong>25-minute</strong> demo period expires.
+          </p>
+          <div className="opacity-80">
+            <p className="font-bold mb-2">Here is what you can do:</p>
+            <ul className="list-disc pl-5 space-y-1">
+              <li>
+                Create and complete tasks in the <strong>Task Manager</strong>
+              </li>
+              <li>
+                Write markdown-formatted notes in the <strong>Notes</strong> app
+              </li>
+              <li>
+                Use the <strong>Timer</strong> and <strong>Stopwatch</strong> to track focus time
+              </li>
+              <li>Add countdowns and check deadlines</li>
+              <li>
+                Interact with the <strong>Groups</strong> and <strong>Global Chat</strong>
+              </li>
+              <li>Customize backgrounds and shortcuts in Settings</li>
+            </ul>
+          </div>
+          <p className="text-xs opacity-60 italic mt-2">
+            Note: Changes made in demo mode will not be permanently saved.
+          </p>
+        </div>
+      }
+      hideCancel={true}
+      confirmText={isLoading ? 'Setting up...' : "Understood, Let's Go!"}
+    />
+  );
 
-        .animate-text-shimmer { background-size: 200% auto; animation: text-shimmer 6s linear infinite; }
-        .anim-slide-left { animation: slide-in-left 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-        .anim-slide-down { animation: slide-in-down 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-        .anim-slide-up { animation: slide-in-up 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-        .animate-cta-shine { animation: cta-shine 3.6s ease-in-out infinite; }
-        .animate-demo-glow { animation: demo-glow 2.8s ease-in-out infinite; }
-        .animate-win-glow { animation: win-glow 3.2s ease-in-out infinite; }
-
-        .delay-100 { animation-delay: 100ms; }
-        .delay-200 { animation-delay: 200ms; }
-        .delay-300 { animation-delay: 300ms; }
-        .delay-400 { animation-delay: 400ms; }
-
-        @media (prefers-reduced-motion: reduce) {
-          .animate-text-shimmer, .anim-slide-left,
-          .anim-slide-down, .anim-slide-up,
-          .animate-cta-shine, .animate-demo-glow,
-          .animate-win-glow { animation: none !important; }
-        }
-        `
-      }} />
-
-      {/* --- AMBIENT BACKGROUND --- */}
-      <div className="fixed inset-0 pointer-events-none z-0 bg-[#050811]">
+  // Inside installed Tauri Windows .exe: render centered Auth card only (no marketing page or Download CTAs)
+  if (isMounted && isDesktopExe) {
+    return (
+      <main className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
         <div
-          className="absolute inset-0 opacity-90"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0"
           style={{
             background:
-              'radial-gradient(850px circle at 12% 10%, rgba(37, 99, 235, 0.20), transparent 60%), radial-gradient(750px circle at 92% 25%, rgba(99, 102, 241, 0.16), transparent 60%), radial-gradient(700px circle at 50% 90%, rgba(16, 185, 129, 0.10), transparent 65%)',
+              'radial-gradient(680px circle at 25% 20%, rgba(56, 189, 248, 0.14), transparent 60%), radial-gradient(640px circle at 80% 80%, rgba(16, 185, 129, 0.10), transparent 60%)',
           }}
         />
-        <div className="hidden sm:block absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.02)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.02)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black_55%,transparent_90%)]" />
-      </div>
-
-      {/* --- ALWAYS-VISIBLE LEFT-SIDE VERTICAL SCROLL RAIL (SLIM ON MOBILE) --- */}
-      <aside
-        aria-label="Page navigation and scroll control"
-        className="fixed left-1 sm:left-2.5 lg:left-4 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center gap-1.5 md:gap-3 py-1.5 px-0.5 md:py-3 md:px-1.5 rounded-full bg-[#070d1c]/85 backdrop-blur-xl border border-white/15 shadow-[0_8px_28px_rgba(0,0,0,0.75)]"
-      >
-        {/* Top / Hero */}
-        <button
-          type="button"
-          onClick={() => scrollToSection('hero-section')}
-          title="Top / Sign In"
-          className="group relative w-5 h-5 md:w-7 md:h-7 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-all"
-        >
-          <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-blue-400 group-hover:scale-125 transition-transform" />
-          <span className="hidden md:block pointer-events-none absolute left-10 px-2.5 py-1 rounded-md bg-slate-900 border border-white/10 text-[11px] font-bold text-white whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-xl">
-            Overview & Login
-          </span>
-        </button>
-
-        <div className="w-px h-3 md:h-5 bg-gradient-to-b from-blue-400/50 to-emerald-400/50" />
-
-        {/* Video Preview */}
-        <button
-          type="button"
-          onClick={() => scrollToSection('preview-section')}
-          title="Live Preview"
-          className="group relative w-5 h-5 md:w-7 md:h-7 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-all"
-        >
-          <Play className="w-2.5 h-2.5 md:w-3 md:h-3 text-emerald-400" />
-          <span className="hidden md:block pointer-events-none absolute left-10 px-2.5 py-1 rounded-md bg-slate-900 border border-white/10 text-[11px] font-bold text-white whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-xl">
-            Mobile Preview
-          </span>
-        </button>
-
-        <div className="w-px h-3 md:h-5 bg-gradient-to-b from-emerald-400/50 to-indigo-400/50" />
-
-        {/* All Features */}
-        <button
-          type="button"
-          onClick={() => scrollToSection('features-section')}
-          title="All Features"
-          className="group relative w-5 h-5 md:w-7 md:h-7 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-all"
-        >
-          <Layers className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 text-indigo-400" />
-          <span className="hidden md:block pointer-events-none absolute left-10 px-2.5 py-1 rounded-md bg-slate-900 border border-white/10 text-[11px] font-bold text-white whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-xl">
-            Core Features
-          </span>
-        </button>
-
-        {/* Vertical Scroll Down Trigger */}
-        <button
-          type="button"
-          onClick={() => scrollToSection('preview-section')}
-          aria-label="Scroll down"
-          className="mt-0.5 pt-1.5 md:pt-2 border-t border-white/10 flex flex-col items-center gap-0.5 text-white/70 hover:text-white transition-colors group"
-        >
-          <span className="[writing-mode:vertical-rl] rotate-180 text-[7.5px] md:text-[9px] font-mono font-bold tracking-[0.16em] uppercase text-white/60 group-hover:text-blue-300">
-            Scroll
-          </span>
-          <ChevronDown className="w-3 h-3 md:w-4 md:h-4 text-blue-400 animate-bounce" />
-        </button>
-      </aside>
-
-      {/* --- TOP NAV BAR --- */}
-      <header className="fixed top-0 inset-x-0 z-50 h-12 sm:h-14 lg:h-[68px] bg-[#050811]/85 backdrop-blur-xl border-b border-white/[0.07] anim-slide-down">
-        <div className={`${container} h-full flex items-center justify-between gap-2 sm:gap-4`}>
-          {/* Brand */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="relative group shrink-0">
-              <div className="absolute -inset-0.5 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg sm:rounded-xl blur opacity-50 group-hover:opacity-90 transition duration-500" />
-              <div className="w-7 h-7 sm:w-9 sm:h-9 lg:w-10 lg:h-10 bg-black rounded-lg sm:rounded-xl border border-white/20 flex items-center justify-center relative z-10 overflow-hidden shadow-lg">
-                <img
-                  src="/icon.png"
-                  alt="Grind Board"
-                  className="w-full h-full object-cover"
-                  onError={(e) => { e.currentTarget.src = '/icon-192x192.png'; }}
-                />
+        <div className="relative z-10 w-full max-w-[430px] flex flex-col gap-4">
+          <div className="flex items-center justify-center gap-2.5 mb-1">
+            <img
+              src="/icon.png"
+              alt="GrindBoard Wallpaper"
+              className="w-9 h-9 rounded-xl border border-slate-700 object-cover shadow-lg"
+            />
+            <div className="text-left">
+              <div className="text-base font-bold tracking-tight text-white leading-none">
+                GrindBoard Wallpaper
               </div>
-            </div>
-            <div className="flex flex-col justify-center min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="text-sm sm:text-lg lg:text-xl font-black tracking-tight uppercase text-transparent bg-clip-text bg-gradient-to-r from-white via-blue-200 to-white animate-text-shimmer leading-none truncate">
-                  Grind Board
-                </span>
-                <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-500/15 text-blue-300 border border-blue-400/25">
-                  v2.0
-                </span>
+              <div className="text-[11px] text-sky-400 font-mono mt-1">
+                Windows Desktop Command Center
               </div>
-              <span className="hidden lg:flex text-[10px] font-mono font-semibold tracking-widest text-emerald-400/90 uppercase items-center gap-1 mt-1">
-                <Shield className="w-3 h-3" /> AES-256 Cloud Sync
-              </span>
             </div>
           </div>
 
-          {/* Center Quick Section Links */}
-          <nav className="hidden lg:flex items-center gap-6 text-xs font-bold text-white/60">
+          <AuthForm initialMode="login" variant="card" />
+
+          <button
+            type="button"
+            onClick={handleDemoLogin}
+            disabled={isLoading}
+            className="w-full py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{isLoading ? 'Preparing Demo...' : 'Explore 25m Live Demo Mode'}</span>
+          </button>
+        </div>
+
+        {renderDemoModal()}
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 font-sans relative overflow-x-hidden selection:bg-sky-500/30 selection:text-white">
+      {/* Ambient Radial Lighting */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(900px circle at 18% 8%, rgba(56, 189, 248, 0.14), transparent 58%), radial-gradient(800px circle at 85% 22%, rgba(16, 185, 129, 0.10), transparent 58%), radial-gradient(750px circle at 50% 88%, rgba(59, 130, 246, 0.08), transparent 60%)',
+          }}
+        />
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(148,163,184,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.03)_1px,transparent_1px)] bg-[size:64px_64px] [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_85%)]" />
+      </div>
+
+      {/* 1. STICKY GLASS NAVBAR */}
+      <header className="sticky top-0 inset-x-0 z-50 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            className="flex items-center gap-2.5 text-left cursor-pointer group shrink-0"
+          >
+            <img
+              src="/icon.png"
+              alt="GrindBoard Logo"
+              className="w-8 h-8 rounded-xl border border-slate-700/80 object-cover shadow-md group-hover:border-sky-400/60 transition-colors"
+            />
+            <span className="text-base sm:text-lg font-bold tracking-tight text-white">
+              GrindBoard
+            </span>
+          </button>
+
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400">
             <button
               type="button"
-              onClick={() => scrollToSection('hero-section')}
-              className="hover:text-white transition-colors"
+              onClick={() => scrollToSection('features')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Workspace
+              Features
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('preview-section')}
-              className="hover:text-white transition-colors"
+              onClick={() => scrollToSection('desktop-engine')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Mobile App
+              Desktop Engine
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('features-section')}
-              className="hover:text-white transition-colors"
+              onClick={() => scrollToSection('desktop-app')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Capabilities
+              Web vs. Desktop
             </button>
           </nav>
 
-          {/* Right Action + Creator Badge */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-all cursor-pointer"
+            >
+              Sign In
+            </button>
+
+            <a
+              href={WINDOWS_INSTALLER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition-all"
+            >
+              <Download className="w-3.5 h-3.5 text-sky-400" />
+              <span>Download .exe</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => openAuthModal('register')}
+              className="px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.28)] transition-all cursor-pointer active:scale-[0.98]"
+            >
+              Get Started
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label="Toggle navigation menu"
+              className="md:hidden p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
+            >
+              {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Drawer */}
+        {mobileNavOpen && (
+          <div className="md:hidden border-t border-slate-800 bg-slate-950/95 px-4 py-3 flex flex-col gap-2 text-sm font-medium text-slate-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection('features')}
+              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
+            >
+              Features
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('desktop-engine')}
+              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
+            >
+              Desktop Engine
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('desktop-app')}
+              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
+            >
+              Web vs. Desktop
+            </button>
+            <a
+              href={WINDOWS_INSTALLER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 py-2 px-2 rounded-lg text-sky-400 hover:bg-slate-900"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download Windows App (.exe)</span>
+            </a>
+          </div>
+        )}
+      </header>
+
+      {/* 2. HERO SECTION */}
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16 lg:pt-20 pb-16 sm:pb-24">
+        <div className="max-w-4xl mx-auto text-center flex flex-col items-center">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-medium text-sky-300 shadow-sm mb-6">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Web Command Center + Native Windows Wallpaper Engine</span>
+          </div>
+
+          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.08]">
+            Turn Your Desktop Into a{' '}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400">
+              Distraction-Proof Focus Engine.
+            </span>
+          </h1>
+
+          <p className="mt-5 text-base sm:text-lg text-slate-400 max-w-2xl leading-relaxed">
+            Pair live daily countdown urgency, priority quests, and edge-snapping LaTeX notes with a
+            native Windows desktop wallpaper and non-blocking always-on-top overlays that float
+            above Chrome and VS Code.
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => openAuthModal('register')}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_0_32px_rgba(56,189,248,0.35)] transition-all cursor-pointer active:scale-[0.98]"
+            >
+              <span>Start Focusing Free</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <a
+              href={WINDOWS_INSTALLER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 hover:border-slate-600 transition-all"
+            >
+              <Download className="w-4 h-4 text-sky-400" />
+              <span>Download for Windows (.exe)</span>
+            </a>
+
             <button
               type="button"
               onClick={handleDemoLogin}
               disabled={isLoading}
-              className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-bold text-emerald-300 hover:text-white bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full transition-all"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 border border-emerald-500/25 transition-all cursor-pointer disabled:opacity-60"
             >
-              <span>Demo</span>
-              <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <Sparkles className="w-4 h-4" />
+              <span>{isLoading ? 'Loading Sandbox...' : 'Explore Live Demo'}</span>
             </button>
-
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-rose-200 bg-rose-500/10 border border-rose-500/25 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full">
-              <span className="hidden sm:inline">Made with</span>
-              <span className="text-rose-500 animate-pulse">❤️</span>
-              <span>by <strong className="text-white font-extrabold">Anand</strong></span>
-            </div>
           </div>
+
+          <p className="mt-5 text-xs font-medium text-slate-500 tracking-wide">
+            Free Cloud Sync &nbsp;·&nbsp; Lightweight Per-User Windows Installer &nbsp;·&nbsp; Works
+            Across Web &amp; Desktop
+          </p>
         </div>
-      </header>
 
-      {/* ========================================================================= */}
-      {/* SECTION 1: INDUSTRIAL SPLIT HERO (TIGHT TOP START ON MOBILE, ZERO DEAD GAP) */}
-      {/* ========================================================================= */}
+        <div className="mt-12 sm:mt-14 max-w-5xl mx-auto">
+          <HeroProductPreview />
+        </div>
+      </section>
+
+      {/* 3. CURATED FEATURES SHOWCASE (#features & #desktop-engine) */}
       <section
-        id="hero-section"
-        className={`${container} relative z-10 flex flex-col justify-start pt-[54px] pb-3 sm:pt-20 sm:pb-6 lg:pt-[92px] lg:pb-12`}
+        id="features"
+        className="relative z-10 border-t border-slate-800/80 bg-slate-950/60 py-16 sm:py-24"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-5 lg:gap-10 xl:gap-12 items-start">
+        <div id="desktop-engine" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl mb-10 sm:mb-12">
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase tracking-widest text-sky-400">
+              <Cpu className="w-3.5 h-3.5" /> Built for Deep Execution
+            </span>
+            <h2 className="mt-2 text-2xl sm:text-4xl font-bold tracking-tight text-white">
+              Every tool you need to stay locked in—without app bloat.
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-slate-400 leading-relaxed">
+              Designed cleanly for builders, students, and engineers who measure output in hours
+              completed—not tabs left open.
+            </p>
+          </div>
 
-          {/* LEFT COLUMN (7/12): Value Prop + Desktop Companion + Feature Carousel */}
-          <div className="lg:col-span-7 w-full min-w-0 flex flex-col gap-1.5 sm:gap-4 lg:gap-6 anim-slide-left delay-100 text-center lg:text-left items-center lg:items-start">
-
-            {/* Single-line full-width eyebrow badge on mobile */}
-            <div className="w-full sm:w-auto inline-flex items-center justify-center lg:justify-start gap-1.5 text-[9.5px] min-[375px]:text-[10.5px] sm:text-xs font-bold text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded-full px-2.5 py-1 sm:px-3.5 sm:py-1.5 whitespace-nowrap overflow-hidden">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-              <span className="truncate">Built for students &amp; builders tracking daily progress</span>
-            </div>
-
-            {/* Primary Headline */}
-            <div className="space-y-0.5 sm:space-y-2 w-full">
-              <h1 className="text-[24px] min-[380px]:text-[27px] leading-[1.08] sm:text-5xl xl:text-[62px] font-black tracking-tight text-white">
-                Plan your day.{' '}
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-indigo-300 to-emerald-400">
-                  Beat yesterday.
-                </span>
-              </h1>
-
-              {/* Fixed-height Rotating Tagline Slot */}
-              <div className="w-full relative h-5 sm:h-9 overflow-hidden">
-                <h2
-                  key={taglineIndex}
-                  className="absolute inset-x-0 top-0 text-[11.5px] sm:text-lg xl:text-xl font-bold tracking-tight text-white/75 animate-in slide-in-from-right-8 fade-in duration-500 truncate sm:whitespace-normal leading-snug"
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+            {BENTO_FEATURES.map((feat) => {
+              const Icon = feat.icon;
+              return (
+                <article
+                  key={feat.id}
+                  className={`${feat.span} rounded-2xl bg-slate-900/75 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between gap-5 transition-all backdrop-blur-sm`}
                 >
-                  {taglines[taglineIndex]}
-                </h2>
-              </div>
-            </div>
-
-            {/* Compact Capability Chips */}
-            <ul className="w-full flex flex-wrap justify-center lg:justify-start gap-1 sm:gap-2">
-              {highlights.map((item) => (
-                <li
-                  key={item}
-                  className="inline-flex items-center gap-1 text-[9.5px] sm:text-xs font-semibold text-white/80 bg-white/[0.04] border border-white/10 rounded-md sm:rounded-lg px-1.5 py-0.5 sm:px-3 sm:py-1.5"
-                >
-                  <CheckCircle2 className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 text-blue-400 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            {/* Animated Desktop Companion Strip (md+) */}
-            {!isMobileView && (
-              <div className="hidden md:flex w-full items-center justify-between gap-4 rounded-2xl border border-sky-400/35 bg-gradient-to-r from-sky-500/[0.14] via-blue-600/[0.11] to-indigo-600/[0.14] px-4 lg:px-5 py-3.5 backdrop-blur-md animate-win-glow relative overflow-hidden">
-                <div className="flex items-center gap-3.5 min-w-0 relative z-10">
-                  <div className="relative w-11 h-11 shrink-0 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center shadow-lg border border-sky-200/40">
-                    <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-300 opacity-75" />
-                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-sky-400" />
-                    </span>
-                    <Monitor className="w-5 h-5 text-white" />
-                  </div>
-                  <div className="min-w-0 text-left">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm lg:text-base font-black tracking-tight text-white truncate">
-                        Windows Wallpaper App
-                      </p>
-                      <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-sky-400/20 text-sky-200 border border-sky-300/35 shrink-0">
-                        Win 10/11
+                  <div>
+                    <div className="flex items-center justify-between gap-3 mb-4">
+                      <div className="inline-flex items-center gap-2">
+                        <div className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center">
+                          <Icon className={`w-4 h-4 ${feat.accent}`} />
+                        </div>
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                          {feat.eyebrow}
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-950 border border-slate-800 text-slate-300">
+                        {feat.pill}
                       </span>
                     </div>
-                    <p className="text-xs text-white/70 truncate">
-                      Live PC Desktop Wallpaper + Always-On-Top Companion
+
+                    <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+                      {feat.title}
+                    </h3>
+                    <p className="mt-2 text-sm text-slate-400 leading-relaxed">
+                      {feat.description}
                     </p>
                   </div>
-                </div>
 
-                <div className="flex flex-col items-end gap-1 shrink-0 relative z-10">
-                  <a
-                    href="/downloads/GrindBoard-Wallpaper-Setup.exe"
-                    download="GrindBoard-Wallpaper-Setup.exe"
-                    className="group relative overflow-hidden px-4 py-2.5 rounded-xl font-black text-xs lg:text-sm tracking-wide bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-600 hover:from-sky-300 hover:via-blue-400 hover:to-indigo-500 text-white shadow-[0_0_24px_rgba(14,165,233,0.45)] hover:shadow-[0_0_32px_rgba(56,189,248,0.7)] transition-all flex items-center gap-2 border border-sky-300/60 whitespace-nowrap active:scale-[0.98]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-cta-shine"
-                    />
-                    <Download className="w-4 h-4 shrink-0 group-hover:translate-y-0.5 transition-transform" />
-                    <span>Download Windows App (.exe)</span>
-                  </a>
-                  <a
-                    href="/downloads/GrindBoard-Wallpaper-Setup.msi"
-                    download="GrindBoard-Wallpaper-Setup.msi"
-                    className="text-[10px] text-sky-300/90 hover:text-sky-200 underline underline-offset-2 font-semibold"
-                  >
-                    or get the .msi installer
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {/* Interactive Feature Carousel (Desktop) */}
-            {!isMobileView && (
-              <div className="w-full pt-1 rounded-3xl bg-white/[0.02] border border-white/[0.07] p-3 lg:p-4">
-                <FeatureCarousel />
-              </div>
-            )}
+                  <ul className="space-y-1.5 pt-4 border-t border-slate-800/80">
+                    {feat.bullets.map((b) => (
+                      <li
+                        key={b}
+                        className="flex items-center gap-2 text-xs text-slate-300"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              );
+            })}
           </div>
 
-          {/* RIGHT COLUMN (5/12): Conversion Rail (AuthForm + Highlighted Instant Demo) */}
-          <div className="lg:col-span-5 w-full max-w-[440px] lg:max-w-none mx-auto lg:sticky lg:top-[88px] flex flex-col gap-2 sm:gap-3.5 anim-slide-up delay-200">
-            <div className="rounded-2xl sm:rounded-3xl bg-[#090f20]/85 backdrop-blur-2xl border border-white/10 p-0.5 sm:p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.65)]">
-              <AuthForm />
-            </div>
+          {/* Deep Capability Strip */}
+          <div className="mt-8 rounded-2xl bg-slate-900/50 border border-slate-800/80 p-4 sm:p-5 flex flex-wrap items-center gap-2 justify-center">
+            {CAPABILITY_CHIPS.map((chip) => (
+              <span
+                key={chip}
+                className="px-3 py-1 rounded-lg bg-slate-950/90 border border-slate-800 text-xs font-medium text-slate-300"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+        </div>
+      </section>
 
-            {/* Highlighted Instant Demo Card */}
-            <div className="rounded-xl sm:rounded-2xl bg-gradient-to-r from-emerald-500/[0.08] via-teal-500/[0.06] to-emerald-500/[0.08] border border-emerald-400/30 p-2 sm:p-3.5 backdrop-blur-xl flex flex-col gap-1.5 sm:gap-2">
-              <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-semibold text-white/60 px-0.5">
-                <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
-                  <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-pulse" /> Instant Sandbox — No Sign-Up
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-emerald-400/15 text-emerald-300 font-mono text-[9px] sm:text-[10px] font-bold">
-                  25 MIN FREE
-                </span>
+      {/* 4. WEB APP VS. WINDOWS WALLPAPER .EXE COMPARISON (#desktop-app) */}
+      <section
+        id="desktop-app"
+        className="relative z-10 border-t border-slate-800/80 py-16 sm:py-24"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <span className="text-xs font-mono font-semibold uppercase tracking-widest text-emerald-400">
+              Web vs. Desktop Engine
+            </span>
+            <h2 className="mt-2 text-2xl sm:text-4xl font-bold tracking-tight text-white">
+              Start in your browser. Upgrade your OS with the Windows app.
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-slate-400">
+              Use the same account across both surfaces. Everything syncs automatically.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+            {/* Web App Column */}
+            <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 flex flex-col justify-between gap-6">
+              <div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-xs font-semibold text-emerald-300 mb-4">
+                  <Globe className="w-3.5 h-3.5" /> Web App · Browser &amp; Mobile
+                </div>
+                <h3 className="text-2xl font-bold text-white">GrindBoard Web</h3>
+                <p className="mt-2 text-sm text-slate-400">
+                  Zero installation required. Open your workspace on Windows, macOS, Linux, or
+                  mobile anytime.
+                </p>
+
+                <ul className="mt-6 space-y-3">
+                  {WEB_COMPARISON.map((item) => (
+                    <li key={item} className="flex items-start gap-2.5 text-sm text-slate-200">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               <button
-                onClick={handleDemoLogin}
-                disabled={isLoading}
-                className="group relative overflow-hidden w-full py-2.5 sm:py-3.5 rounded-xl font-black text-xs sm:text-[15px] tracking-wide bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-400 hover:from-emerald-400 hover:via-teal-400 hover:to-emerald-300 text-slate-950 transition-all flex items-center justify-center gap-2 border border-emerald-200/70 disabled:opacity-70 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 animate-demo-glow active:scale-[0.99]"
+                type="button"
+                onClick={() => openAuthModal('register')}
+                className="w-full py-3 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition-all cursor-pointer"
               >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-cta-shine"
-                />
-                <Shield className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                <span>{isLoading ? 'Preparing Demo...' : 'Explore Live Demo Mode'}</span>
-                <ArrowUpRight className="w-4 h-4 shrink-0 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                Create Free Web Account
               </button>
-
-              <p className="hidden sm:block text-center text-[11px] text-white/50">
-                Pre-loaded with sample tasks, notes &amp; timers. Try every feature immediately.
-              </p>
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* ========================================================================= */}
-      {/* SECTION 2: BALANCED 2-COLUMN MEDIA + WORKFLOW PREVIEW                     */}
-      {/* ========================================================================= */}
-      <section id="preview-section" className={`${container} relative z-10 py-4 sm:py-8 lg:py-14 border-t border-white/[0.06]`}>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-8 lg:gap-10 items-center">
-
-          {/* Left 5 Cols: Industrial Pitch & Key Metrics */}
-          <div className="lg:col-span-5 flex flex-col gap-2 sm:gap-4 text-center lg:text-left">
-            <span className="inline-flex items-center gap-2 self-center lg:self-start text-[10px] sm:text-[11px] font-mono font-bold uppercase tracking-widest text-blue-300 bg-blue-500/10 border border-blue-400/25 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full">
-              Cross-Device Sync
-            </span>
-            <h2 className="text-lg sm:text-3xl lg:text-4xl font-black tracking-tight text-white leading-tight">
-              Your command center on desktop.{' '}
-              <span className="text-white/50">In your pocket on the move.</span>
-            </h2>
-            <p className="text-xs sm:text-base text-white/65 leading-relaxed">
-              Start a deep-work timer on your PC wallpaper, review your tasks on your phone between classes, and sync every second automatically with AES-256 encryption.
-            </p>
-
-            <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-1">
-              <div className="rounded-xl sm:rounded-2xl bg-white/[0.03] border border-white/10 p-2 sm:p-3.5 text-left">
-                <p className="text-xs sm:text-xl font-black text-white">AES-256</p>
-                <p className="text-[9.5px] sm:text-[11px] text-white/50 font-medium mt-0.5">Encrypted sync</p>
-              </div>
-              <div className="rounded-xl sm:rounded-2xl bg-white/[0.03] border border-white/10 p-2 sm:p-3.5 text-left">
-                <p className="text-xs sm:text-xl font-black text-emerald-400">Offline</p>
-                <p className="text-[9.5px] sm:text-[11px] text-white/50 font-medium mt-0.5">Local-first speed</p>
-              </div>
-              <div className="rounded-xl sm:rounded-2xl bg-white/[0.03] border border-white/10 p-2 sm:p-3.5 text-left">
-                <p className="text-xs sm:text-xl font-black text-blue-400">Real-Time</p>
-                <p className="text-[9.5px] sm:text-[11px] text-white/50 font-medium mt-0.5">Squad ranks</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Right 7 Cols: Promo Video Player */}
-          <div className="lg:col-span-7 w-full">
-            <div
-              className={`
-              transition-all duration-700 ease-[cubic-bezier(0.2,0.8,0.2,1)]
-              ${isVideoExpanded
-                ? 'fixed inset-0 z-[9999] bg-[#050811]/95 backdrop-blur-2xl p-4 md:p-6 flex flex-col items-center justify-center m-0 rounded-none'
-                : 'w-full z-40 bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-2xl sm:rounded-3xl p-2 sm:p-3 lg:p-4 shadow-[0_14px_40px_rgba(0,0,0,0.55)]'
-              }
-            `}
-            >
-              {isVideoExpanded && (
-                <button
-                  onClick={() => setIsVideoExpanded(false)}
-                  aria-label="Close video"
-                  className="absolute top-4 right-4 md:top-8 md:right-8 p-3 bg-white/10 hover:bg-white/20 rounded-full text-white backdrop-blur-md transition-all z-[10000]"
-                >
-                  <X className="w-6 h-6" />
-                </button>
-              )}
-
-              <div className={`flex items-center justify-between px-1 transition-all duration-700 ${isVideoExpanded ? 'mb-6 text-center scale-110' : 'mb-2 sm:mb-3'}`}>
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <h3 className="text-xs lg:text-sm font-black text-white uppercase tracking-wider">
-                      Grindboard Mobile Intro
-                    </h3>
-                  </div>
-                  <p className="text-[11px] lg:text-xs text-white/50 font-medium">
-                    See our seamless mobile web app experience in action.
-                  </p>
+            {/* Windows Desktop .exe Column */}
+            <div className="rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900/95 to-sky-950/30 border border-sky-500/40 p-6 sm:p-8 flex flex-col justify-between gap-6 shadow-[0_0_50px_rgba(56,189,248,0.12)]">
+              <div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-xs font-semibold text-sky-300 mb-4">
+                  <Monitor className="w-3.5 h-3.5" /> Windows 10/11 · Native Tauri Engine
                 </div>
+                <h3 className="text-2xl font-bold text-white">GrindBoard Wallpaper (.exe)</h3>
+                <p className="mt-2 text-sm text-slate-300">
+                  Lightweight per-user installer (~12 MB) with zero UAC Admin prompts—embeds into
+                  your desktop and floats over every window.
+                </p>
 
-                {!isVideoExpanded && (
-                  <button
-                    type="button"
-                    onClick={() => setIsVideoExpanded(true)}
-                    className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold text-white/70 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 px-2.5 py-1.5 rounded-lg transition-colors"
-                  >
-                    <Maximize className="w-3.5 h-3.5" />
-                    <span>Expand</span>
-                  </button>
-                )}
+                <ul className="mt-6 space-y-3">
+                  {DESKTOP_COMPARISON.map((item) => (
+                    <li key={item} className="flex items-start gap-2.5 text-sm text-slate-100">
+                      <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              <div
-                onClick={() => setIsVideoExpanded(!isVideoExpanded)}
-                className={`overflow-hidden border border-white/10 relative bg-black/60 shadow-inner group cursor-pointer flex items-center justify-center transition-all duration-700 ease-[cubic-bezier(0.2,0.8,0.2,1)] w-full
-                  ${isVideoExpanded ? 'h-full max-h-[85vh] rounded-3xl' : 'aspect-video rounded-xl sm:rounded-2xl'}
-                `}
+              <a
+                href={WINDOWS_INSTALLER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3.5 rounded-xl text-sm font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(56,189,248,0.3)] transition-all"
               >
-                {isMounted && (
-                  <video
-                    ref={videoRef}
-                    src="/branding/grindboard-mobile-app-promo.mp4"
-                    preload="metadata"
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    controls={isVideoExpanded}
-                    className={`w-full h-full transition-all duration-700 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${isVideoExpanded ? 'object-contain' : 'object-cover'}`}
-                  />
-                )}
-
-                <div className="absolute bottom-3 right-3 p-2 bg-black/70 hover:bg-black/90 rounded-xl text-white backdrop-blur-md transition-all opacity-100 lg:opacity-0 lg:group-hover:opacity-100 flex items-center justify-center shadow-xl border border-white/10">
-                  {isVideoExpanded ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
-                </div>
-              </div>
+                <Download className="w-4 h-4" />
+                <span>Download Windows Installer (.exe)</span>
+              </a>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Mobile Carousel (tight spacing, with left rail clearance) */}
-      {isMobileView && (
-        <div className={`${container} relative z-10 py-2 border-t border-white/[0.06]`}>
-          <FeatureCarousel />
+      {/* 5. BOTTOM CONVERSION BANNER */}
+      <section className="relative z-10 border-t border-slate-800/80 py-16 sm:py-20">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="rounded-3xl bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 p-8 sm:p-12 text-center flex flex-col items-center gap-6 shadow-2xl">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-mono text-sky-400">
+              <Flame className="w-3.5 h-3.5 text-orange-400" /> Ready to lock in?
+            </div>
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white max-w-2xl">
+              Stop losing hours to invisible drift. Lock in today&apos;s quests.
+            </h2>
+            <div className="flex flex-wrap items-center justify-center gap-3 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => openAuthModal('register')}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_0_28px_rgba(56,189,248,0.32)] transition-all cursor-pointer"
+              >
+                <span>Create Free Account</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <a
+                href={WINDOWS_INSTALLER_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-all"
+              >
+                <Download className="w-4 h-4 text-sky-400" />
+                <span>Download for Windows</span>
+              </a>
+            </div>
+          </div>
         </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* SECTION 3: FULL FEATURE SHOWCASE                                          */}
-      {/* ========================================================================= */}
-      <section id="features-section" className="w-full relative z-10 bg-black/25 border-t border-white/[0.06] backdrop-blur-md pl-7 sm:pl-9 md:pl-10">
-        <FeatureShowcase />
       </section>
 
-      {/* --- FOOTER STRIP --- */}
-      <footer className="relative z-10 w-full border-t border-white/[0.07] bg-[#050811]/90">
-        <div className={`${container} py-4 sm:py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-white/50`}>
-          <div className="flex items-center gap-2">
-            <span className="font-black text-white/80 tracking-tight uppercase">Grind Board</span>
-            <span className="text-white/25">•</span>
-            <span>Built for deep work &amp; daily discipline</span>
+      {/* CLEAN FOOTER */}
+      <footer className="relative z-10 border-t border-slate-800/80 bg-slate-950/90 py-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/icon.png"
+              alt="GrindBoard"
+              className="w-5 h-5 rounded-md border border-slate-800 object-cover"
+            />
+            <span className="font-bold text-slate-200">GrindBoard</span>
+            <span className="text-slate-700">·</span>
+            <span>Web Command Center &amp; Windows Wallpaper Engine</span>
           </div>
-          <span className="flex items-center gap-1.5 text-emerald-400/80 font-mono text-[11px]">
-            <Shield className="w-3.5 h-3.5" /> AES-256 Cloud Sync
-          </span>
-          <span>Made with ❤️ by <strong className="text-white/80">Anand</strong></span>
+
+          <div className="flex items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 text-emerald-400/90 font-mono">
+              <Shield className="w-3.5 h-3.5" /> AES-256 Encrypted Sync
+            </span>
+            <span className="text-slate-700">·</span>
+            <a
+              href="https://github.com/anandgonaboyina"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-sky-400 transition-colors font-medium"
+            >
+              Built by <strong className="text-slate-200">@anandgonaboyina</strong>
+            </a>
+          </div>
         </div>
       </footer>
 
-      {/* Confirmation Modal (Logic Untouched) */}
-      <ConfirmationModal
-        isOpen={showDemoModal}
-        onClose={() => {
-          const myAppKeys = [
-            'theme',
-            'user_session',
-            'userSettings',
-            'dashboardLayout'
-          ];
-          myAppKeys.forEach(key => localStorage.removeItem(key));
-          setShowDemoModal(false);
-        }}
-        isLoading={isLoading}
-        confirmDisabled={!demoAuthData}
-        onConfirm={() => {
-          if (demoAuthData) {
-            const seed = demoAuthData.demoSeed;
-            const demoState = {
-              state: {
-                wallpaper: '/wallpapers/naruto.webp',
-                bgIndex: 1,
-                peekModeWallpaper: '/wallpapers/defaultWallpaper2.jpeg',
-                panicWallpaperSwitch: true,
-                customDesktopWallpapers: [
-                  '/wallpapers/naruto.webp',
-                  '/wallpapers/defaultWallpaper2.jpeg',
-                ],
-                activeDesktopCustomIndex: 0,
-                deadlines: seed?.deadlines || [],
-                countdowns: seed?.countdowns || [],
-                isHidden: false,
-                isPanicHidden: false,
-              },
-              version: 0,
-            };
-            localStorage.setItem('dashboard-storage', JSON.stringify(demoState));
-            if (seed?.tasks) {
-              localStorage.setItem(
-                'tasks-storage',
-                JSON.stringify({
-                  state: { tasks: seed.tasks, tomorrowTasks: [], tasksDate: seed.todayStr, lastModified: Date.now() },
-                  version: 0,
-                })
-              );
-            }
-            if (seed?.notes) {
-              localStorage.setItem(
-                'notes-storage',
-                JSON.stringify({
-                  state: { notes: seed.notes, activeNoteId: seed.notes[0]?.id || null, lastModified: Date.now() },
-                  version: 0,
-                })
-              );
-            }
-            localStorage.removeItem('dashboard_last_modified');
-            localStorage.setItem('dashboard_token', demoAuthData.token);
-            localStorage.setItem('dashboard_sync_token', demoAuthData.token);
-            localStorage.setItem('dashboard_username', demoAuthData.username);
-            localStorage.setItem('demo_session_start', Date.now().toString());
-            localStorage.removeItem('dashboard_role');
-            try {
-              sessionStorage.setItem('grindboard_instant_demo', '1');
-            } catch {
-              /* ignore */
-            }
-            router.push('/dashboard');
-          }
-        }}
-        title="Welcome to the Demo!"
-        message={
-          <div className="flex flex-col gap-4 text-sm mt-2">
-            {isLoading ? (
-              <p className="font-semibold text-emerald-500 animate-pulse">
-                Provisioning your demo environment...
-              </p>
-            ) : (
-              <p className="font-semibold text-emerald-500">
-                Demo environment is ready!
-              </p>
-            )}
-            <p className="opacity-90">
-              You're about to explore the app using demo credentials. You will be automatically logged out when the <strong>25-minute</strong> demo period expires.
-            </p>
-            <div className="opacity-80">
-              <p className="font-bold mb-2">Here is what you can do:</p>
-              <ul className="list-disc pl-5 space-y-1">
-                <li>Create and complete tasks in the <strong>Task Manager</strong></li>
-                <li>Write markdown-formatted notes in the <strong>Notes</strong> app</li>
-                <li>Use the <strong>Timer</strong> and <strong>Stopwatch</strong> to track focus time</li>
-                <li>Add countdowns and check deadlines</li>
-                <li>Interact with the <strong>Groups</strong> and <strong>Global Chat</strong> (Connect Tab)</li>
-                <li>Customize backgrounds and shortcuts in <strong>Settings</strong></li>
-              </ul>
-            </div>
-            <p className="text-xs opacity-60 italic mt-2">
-              Note: Changes made in demo mode will not be permanently saved.
-            </p>
-          </div>
-        }
-        hideCancel={true}
-        confirmText={isLoading ? "Setting up..." : "Understood, Let's Go!"}
+      {/* On-Demand Auth Modal */}
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setAuthModalOpen(false)}
+        onTryDemo={handleDemoLogin}
+        demoLoading={isLoading}
       />
+
+      {renderDemoModal()}
     </main>
   );
 }
