@@ -127,6 +127,8 @@ export default function OverlayPage() {
   const prevExpandedAnyRef = useRef(false);
   const lastSentLayoutSigRef = useRef<string>('');
   const isNotesInteractingRef = useRef(false);
+  const lastFocusStateRef = useRef<boolean | null>(null);
+  const blurCheckRafRef = useRef<number | null>(null);
 
   // Ensure completely transparent html/body with zero scrollbars
   useEffect(() => {
@@ -388,15 +390,22 @@ export default function OverlayPage() {
     emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects, visualRects);
   }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, isPillExpanded, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
+  const syncOverlayFocusable = useCallback((focusable: boolean) => {
+    if (!isTauriDesktop()) return;
+    if (lastFocusStateRef.current === focusable) return;
+    lastFocusStateRef.current = focusable;
+    void tauriInvoke('set_overlay_focusable', { focusable });
+  }, []);
+
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
     if (!isTauriDesktop()) return;
     if (isScrollableDialogOpen) {
-      void tauriInvoke('set_overlay_focusable', { focusable: true });
-    } else if (!isAnyFullModalOpen && !isPillExpanded) {
-      void tauriInvoke('set_overlay_focusable', { focusable: false });
+      syncOverlayFocusable(true);
+    } else if (!isAnyFullModalOpen && !isPillExpanded && !isEditableElement(document.activeElement)) {
+      syncOverlayFocusable(false);
     }
-  }, [isScrollableDialogOpen, isAnyFullModalOpen, isPillExpanded]);
+  }, [isScrollableDialogOpen, isAnyFullModalOpen, isPillExpanded, syncOverlayFocusable]);
 
   // Schedule layout measurement & resize immediately on expand, and slightly after collapse animation
   useEffect(() => {
@@ -521,15 +530,27 @@ export default function OverlayPage() {
   return (
     <main
       onFocusCapture={(e) => {
-        if (isTauriDesktop() && isEditableElement(e.target)) {
-          void tauriInvoke('set_overlay_focusable', { focusable: true });
+        if (!isTauriDesktop()) return;
+        if (blurCheckRafRef.current !== null) {
+          cancelAnimationFrame(blurCheckRafRef.current);
+          blurCheckRafRef.current = null;
+        }
+        if (isEditableElement(e.target)) {
+          syncOverlayFocusable(true);
         }
       }}
-      onBlurCapture={(e) => {
+      onBlurCapture={() => {
         if (!isTauriDesktop() || isScrollableDialogOpen) return;
-        if (isEditableElement(e.target) && !isEditableElement(e.relatedTarget)) {
-          void tauriInvoke('set_overlay_focusable', { focusable: false });
-        }
+        if (blurCheckRafRef.current !== null) cancelAnimationFrame(blurCheckRafRef.current);
+        blurCheckRafRef.current = requestAnimationFrame(() => {
+          blurCheckRafRef.current = null;
+          if (isScrollableDialogOpen) return;
+          const active = document.activeElement;
+          const hasModal = Boolean(document.querySelector('[data-portal-modal="true"]'));
+          if (!isEditableElement(active) && !hasModal) {
+            syncOverlayFocusable(false);
+          }
+        });
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >

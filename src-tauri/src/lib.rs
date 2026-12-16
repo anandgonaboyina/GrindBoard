@@ -624,21 +624,20 @@ mod win_wallpaper {
     use std::time::{SystemTime, UNIX_EPOCH};
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller2, COREWEBVIEW2_COLOR, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+        ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
     };
     use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
-        DWMNCRP_ENABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR,
+        DWMWA_CLOAKED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
         CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
     };
-    use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetDoubleClickTime, GetKeyState, GetKeyboardLayout, SetFocus,
+        GetAsyncKeyState, GetDoubleClickTime, GetFocus, GetKeyState, GetKeyboardLayout, SetFocus,
         ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
         VK_F1, VK_F12, VK_HOME, VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN,
         VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT,
@@ -656,7 +655,7 @@ mod win_wallpaper {
         LLKHF_UP, MSG,
         MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_ERASEBKGND, WM_LBUTTONDOWN,
+        WH_MOUSE_LL, WM_LBUTTONDOWN,
         WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
         WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
         WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
@@ -1194,7 +1193,7 @@ mod win_wallpaper {
         });
     }
 
-    fn focus_wallpaper_for_input(app: &AppHandle, main_hwnd: HWND) {
+    fn focus_wallpaper_for_input(_app: &AppHandle, main_hwnd: HWND) {
         DESKTOP_FOCUSED.store(true, Ordering::SeqCst);
         let render_hwnd = resolve_render_hwnd(main_hwnd);
         let progman = HWND(PROGMAN_HWND_RAW.load(Ordering::Relaxed) as *mut std::ffi::c_void);
@@ -1203,15 +1202,10 @@ mod win_wallpaper {
             if !progman.is_invalid() && fg != progman {
                 let _ = SetForegroundWindow(progman);
             }
-            let _ = PostMessageW(Some(render_hwnd), WM_SETFOCUS, WPARAM(0), LPARAM(0));
-            let _ = SetFocus(Some(render_hwnd));
-        }
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.with_webview(|webview| unsafe {
-                let _ = webview
-                    .controller()
-                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-            });
+            if GetFocus() != render_hwnd {
+                let _ = PostMessageW(Some(render_hwnd), WM_SETFOCUS, WPARAM(0), LPARAM(0));
+                let _ = SetFocus(Some(render_hwnd));
+            }
         }
     }
 
@@ -2462,11 +2456,10 @@ mod win_wallpaper {
         _dw_ref_data: usize,
     ) -> LRESULT {
         match msg {
-            // Eliminate 100% of Win32 non-client caption / border area (prevents white top titlebar strip on show/switch)
+            // Eliminate Win32 non-client caption / border area without disrupting WebView2 alpha composition
             WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
             WM_NCPAINT => LRESULT(0),
             WM_NCACTIVATE => LRESULT(1),
-            WM_ERASEBKGND => LRESULT(1),
             WM_NCDESTROY => {
                 let _ = RemoveWindowSubclass(hwnd, Some(overlay_nc_subclass_proc), uid_subclass);
                 DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -2493,16 +2486,8 @@ mod win_wallpaper {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
         }
 
-        // Extend DWM glass margins across full client rect + keep DWM compositing enabled so zero white titlebar ever paints
-        let glass = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &glass);
-
-        let nc_policy = DWMNCRP_ENABLED.0;
+        // Disable DWM non-client frame rendering so Windows never composites a glass/white backdrop inside SetWindowRgn
+        let nc_policy = DWMNCRP_DISABLED.0;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_NCRENDERING_POLICY,
@@ -2660,20 +2645,13 @@ mod win_wallpaper {
                 if next_ex != ex {
                     let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
                 }
-                if focusable {
+                if focusable && GetForegroundWindow() != hwnd {
                     let _ = SetForegroundWindow(hwnd);
                 }
             }
         }
         // Re-evaluate cursor hit-test immediately so empty transparent regions stay click-through
         sync_overlay_hit_test_at_cursor();
-        if focusable {
-            let _ = window.with_webview(|webview| unsafe {
-                let _ = webview
-                    .controller()
-                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-            });
-        }
     }
 
     pub fn resize_overlay_bounds(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
@@ -2754,7 +2732,7 @@ mod win_wallpaper {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             unsafe {
                 if full_cover {
-                    let _ = SetWindowRgn(hwnd, None, true);
+                    let _ = SetWindowRgn(hwnd, None, false);
                     return;
                 }
                 let acc = CreateRectRgn(0, 0, 0, 0);
@@ -2770,7 +2748,7 @@ mod win_wallpaper {
                     }
                 }
                 // Windows owns `acc` if SetWindowRgn succeeds (nonzero return); otherwise free it
-                if SetWindowRgn(hwnd, Some(acc), true) == 0 {
+                if SetWindowRgn(hwnd, Some(acc), false) == 0 {
                     let _ = DeleteObject(acc.into());
                 }
             }

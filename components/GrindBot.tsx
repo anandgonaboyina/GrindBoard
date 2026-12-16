@@ -901,8 +901,11 @@ export default function GrindBot({
           data-companion-trigger="true"
           data-tour={isOverlayMode ? undefined : 'grindbot-toggle'}
           data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-          style={Object.keys(wrapperStyle).length > 0 ? wrapperStyle : undefined}
-          className={`${isOverlayMode ? 'relative pointer-events-auto select-none' : 'fixed'} flex flex-col items-center gap-1.5 ${
+          style={{
+            ...(Object.keys(wrapperStyle).length > 0 ? wrapperStyle : {}),
+            background: 'transparent',
+          }}
+          className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 ${
             radialMenuState ? 'z-[9985]' : isOverlayMode ? 'z-30' : 'z-[92] sm:z-[45]'
           } ${
             dragPreviewPos
@@ -960,8 +963,8 @@ export default function GrindBot({
               }
               setEffectiveGrindBotOpen(true);
             }}
-            style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
-            className={`relative group active:scale-95 transition-transform focus:outline-none touch-none select-none ${
+            style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', background: 'transparent' }}
+            className={`relative group active:scale-95 transition-transform focus:outline-none touch-none select-none bg-transparent border-0 p-0 appearance-none ${
               !isMobile && !effectiveLocked
                 ? 'cursor-grab active:cursor-grabbing'
                 : 'cursor-pointer'

@@ -2487,8 +2487,26 @@ export function VisualNoteEditor({
     selEnd?: number;
     removeOnCancel?: boolean;
   } | null>(null);
+  const editingMathRef = useRef(editingMath);
+  editingMathRef.current = editingMath;
+  const editingMathOpenedAtRef = useRef<number>(0);
+  const backdropPressedRef = useRef<boolean>(false);
   const mathInputRef = useRef<HTMLTextAreaElement>(null);
   const [activeTableEl, setActiveTableEl] = useState<HTMLTableElement | null>(null);
+
+  const openEditingMath = (next: {
+    el: HTMLElement;
+    latex: string;
+    origLatex: string;
+    isDisplay: boolean;
+    selStart?: number;
+    selEnd?: number;
+    removeOnCancel?: boolean;
+  }) => {
+    editingMathOpenedAtRef.current = Date.now();
+    backdropPressedRef.current = false;
+    setEditingMath(next);
+  };
 
   const renderMathIntoEl = (el: HTMLElement, rawLatex: string, isDisplay: boolean) => {
     const clean = rawLatex.trim();
@@ -2572,12 +2590,16 @@ export function VisualNoteEditor({
   };
 
   useEffect(() => {
-    if (!editingMath || !mathInputRef.current) return;
-    const inp = mathInputRef.current;
-    inp.focus();
-    const s = editingMath.selStart ?? 0;
-    const e = editingMath.selEnd ?? inp.value.length;
-    inp.setSelectionRange(s, e);
+    if (!editingMath) return;
+    const raf = requestAnimationFrame(() => {
+      const inp = mathInputRef.current;
+      if (!inp) return;
+      inp.focus();
+      const s = editingMath.selStart ?? 0;
+      const e = editingMath.selEnd ?? inp.value.length;
+      inp.setSelectionRange(s, e);
+    });
+    return () => cancelAnimationFrame(raf);
     // Re-select only when a new element/prompt opens, not on every typed char
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingMath?.el]);
@@ -2588,7 +2610,7 @@ export function VisualNoteEditor({
 
   // Seed formatted DOM when mounted or when KaTeX loads (before user edits)
   useLayoutEffect(() => {
-    if (hasEditedRef.current) return;
+    if (hasEditedRef.current || editingMathRef.current) return;
     if (!seedRef.current || !editorRef.current) return;
     const inner = seedRef.current.firstElementChild as HTMLElement | null;
     editorRef.current.innerHTML = inner ? inner.innerHTML : '';
@@ -2777,7 +2799,7 @@ export function VisualNoteEditor({
         const inserted = editorRef.current?.querySelector('[data-math-pending="1"]') as HTMLElement | null;
         if (inserted) {
           inserted.removeAttribute('data-math-pending');
-          setEditingMath({
+          openEditingMath({
             el: inserted,
             latex: innerLatex,
             origLatex: innerLatex,
@@ -2831,7 +2853,7 @@ export function VisualNoteEditor({
     if (mathEl) {
       e.stopPropagation();
       const existingLatex = mathEl.getAttribute('data-latex') || '';
-      setEditingMath({
+      openEditingMath({
         el: mathEl,
         latex: existingLatex,
         origLatex: existingLatex,
@@ -2953,7 +2975,9 @@ export function VisualNoteEditor({
         }}
         onFocus={onFocus}
         onBlur={() => {
-          emitChangeNow();
+          if (!editingMathRef.current) {
+            emitChangeNow();
+          }
           onBlur?.();
         }}
         onClick={handleEditorClick}
@@ -3002,7 +3026,18 @@ export function VisualNoteEditor({
           data-no-drag="true"
           onPointerDown={(e) => {
             e.stopPropagation();
-            if (e.target === e.currentTarget) cancelMathEdit();
+            backdropPressedRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (
+              backdropPressedRef.current &&
+              e.target === e.currentTarget &&
+              Date.now() - editingMathOpenedAtRef.current > 200
+            ) {
+              cancelMathEdit();
+            }
+            backdropPressedRef.current = false;
           }}
           className="fixed inset-0 z-[10120] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150 pointer-events-auto"
         >
