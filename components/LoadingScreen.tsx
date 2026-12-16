@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import {
   ShieldCheck, Wifi, WifiOff, Zap, ExternalLink, Quote,
-  Trophy, Sigma, Smartphone, Layers, Lock, Sparkles, Compass, Flame, Users
+  Trophy, Sigma, Smartphone, Lock, Sparkles, Compass, Flame, Users
 } from 'lucide-react';
 import { useDashboardStore } from "@/store/dashboardStore";
 import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB, setSyncingFromCloud } from "@/store/dashboardStore/sync";
@@ -58,85 +58,76 @@ interface ShowcaseSlide {
 
 const SHOWCASE_SLIDES: ShowcaseSlide[] = [
   {
-    id: 'why-1',
+    id: 'core-1',
     stage: 1,
-    badge: 'Why Grind Board?',
-    headline: 'One Unified Focus OS — Zero Tab-Hopping, Zero Distractions',
-    subline: 'Tasks, timetable, timers, roadmaps & notes unified in one clutter-free command center',
-    accent: 'from-cyan-400 via-blue-400 to-indigo-400',
-    icon: Compass,
-  },
-  {
-    id: 'why-2',
-    stage: 1,
-    badge: 'Real Accountability',
-    headline: 'Kill Procrastination With Wake-Up Logs, Streaks & Deadline Locks',
-    subline: 'Daily discipline checkpoints keep you honest every single morning',
-    accent: 'from-rose-400 via-orange-400 to-amber-400',
-    icon: Flame,
-  },
-  {
-    id: 'why-3',
-    stage: 1,
-    badge: 'Friend-Tested',
-    headline: '40+ Days Battle-Tested Daily Efficiency & Ambient Focus Space',
-    subline: 'Built alongside real daily grinders with custom wallpapers, audio & peek focus mode',
-    accent: 'from-violet-400 via-purple-400 to-fuchsia-400',
-    icon: Users,
-  },
-  {
-    id: 'beat-1',
-    stage: 1,
-    badge: 'Focus Competition',
-    headline: 'Beat Your Yesterday — LeetCode-Style Focus Leaderboard & Heatmap',
-    subline: 'Track daily efficiency, compare streaks & outwork your best self',
-    accent: 'from-amber-400 via-orange-400 to-rose-400',
+    badge: 'Live Focus Arena',
+    headline: 'Compete Live on Global Leaderboards & Beat Yesterday',
+    subline: 'Real-time Today, Week & Month ranks with 🏆 Daily (6h+), 🌟 Weekly & 👑 Monthly badges',
+    accent: 'from-amber-400 to-orange-400',
     icon: Trophy,
   },
   {
-    id: 'beat-2',
+    id: 'core-2',
     stage: 1,
-    badge: 'True LaTeX Engine',
-    headline: 'Pure LaTeX Notes + Client-Side WebAssembly PDF Compiler',
-    subline: 'Instant KaTeX math, TikZ/Forest vector diagrams & offline PDF export',
-    accent: 'from-indigo-400 via-blue-400 to-cyan-400',
-    icon: Sigma,
+    badge: 'Shared Accountability',
+    headline: 'Collaborative Focus Circles, Group Tasks & Wake-Up Logs',
+    subline: 'Daily-reset squad tasks, live friend presence & honest routine timestamps',
+    accent: 'from-emerald-400 to-teal-400',
+    icon: Users,
   },
   {
-    id: 'beat-3',
+    id: 'core-3',
     stage: 1,
-    badge: 'Unified Workspace',
-    headline: 'Desktop Web + Mobile PWA Synced Workspace',
-    subline: 'Seamless offline-first hub across laptop & mobile',
-    accent: 'from-emerald-400 via-teal-400 to-cyan-400',
-    icon: Smartphone,
+    badge: 'GrindBot [ SYSTEM ]',
+    headline: 'Priority Quests, Auto-Shifting Timetable & Idle Guard',
+    subline: '22 companions, spaced-repetition revisions & 5m validated focus chunks',
+    accent: 'from-sky-400 to-cyan-400',
+    icon: Flame,
   },
   {
-    id: 'beat-4',
-    stage: 2,
-    badge: 'Zero-Clutter Sync',
-    headline: 'AES-256 Encrypted Vault & Instant Offline-First Cache',
-    subline: 'Works smoothly offline and reconciles cloud updates automatically',
-    accent: 'from-sky-400 via-blue-500 to-indigo-400',
+    id: 'core-4',
+    stage: 1,
+    badge: 'Unified OS Sync',
+    headline: 'Offline-First Speed Across Browser, PWA & Windows Desktop',
+    subline: 'AES-256 cloud vault reconciles instantly with WorkerW live wallpaper mode',
+    accent: 'from-sky-400 to-emerald-400',
     icon: Lock,
   },
   {
-    id: 'beat-5',
+    id: 'core-5',
     stage: 2,
-    badge: 'Deep Planning',
-    headline: 'Hierarchical Roadmaps, Timetable & Deadline Alerts',
-    subline: 'Turn long-term ambitions into structured daily milestones',
-    accent: 'from-purple-400 via-fuchsia-400 to-pink-400',
-    icon: Layers,
+    badge: 'Zero-Clutter Planning',
+    headline: 'Dynamic Timetable Slots & Calendar Deadline Locks',
+    subline: 'Adjust one block and every downstream time updates automatically',
+    accent: 'from-sky-400 to-indigo-400',
+    icon: Compass,
   },
   {
-    id: 'beat-6',
+    id: 'core-6',
+    stage: 2,
+    badge: 'True LaTeX & Roadmaps',
+    headline: 'Multi-Roadmap Trees & Instant KaTeX / PDF Notes',
+    subline: 'Free-floating notes, offline WASM PDF compilation & structured study milestones',
+    accent: 'from-emerald-400 to-sky-400',
+    icon: Sigma,
+  },
+  {
+    id: 'core-7',
     stage: 2,
     badge: 'Privacy First',
-    headline: 'Anonymous Public Stats Until You Connect As Friends',
-    subline: 'Your focus hours, tasks, and notes stay private by default',
-    accent: 'from-teal-400 via-emerald-400 to-lime-400',
+    headline: 'Custom Leaderboard Aliases & Panic Privacy Shield',
+    subline: 'Stay anonymous until you connect as friends; hide sensitive widgets in one key',
+    accent: 'from-sky-300 to-teal-400',
     icon: Sparkles,
+  },
+  {
+    id: 'core-8',
+    stage: 2,
+    badge: 'Mobile & Desktop PWA',
+    headline: 'Seamless Real-Time Continuity Across Every Screen',
+    subline: 'Start a session on Windows and review progress on your phone effortlessly',
+    accent: 'from-emerald-300 to-cyan-400',
+    icon: Smartphone,
   },
 ];
 
@@ -379,338 +370,186 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
   if (hasFinishedRendering) return null;
 
-  // Destructure for the JSX variables & compute promo-video reel choreography
-  const { progress: rawProgress, statusText } = loadingState;
+  const { progress, statusText } = loadingState;
   const visibleStageSlides = isSplitScene
     ? SHOWCASE_SLIDES.filter((s) => s.stage === currentStage)
-    : [];
+    : SHOWCASE_SLIDES.filter((s) => s.stage === 1);
 
-  const progress = rawProgress;
-  
   return (
     <div
-      className={`fixed inset-0 h-[100dvh] w-screen bg-[#06060e] z-[99999] flex flex-col justify-between p-4 sm:p-6 md:p-10 text-white font-sans overflow-hidden select-none transition-opacity duration-300 ${isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
-        }`}
+      className={`fixed inset-0 h-[100dvh] w-screen bg-slate-950 z-[99999] flex flex-col justify-between p-4 sm:p-6 lg:p-10 text-slate-100 font-sans overflow-hidden select-none transition-opacity duration-300 ${
+        isFadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+      }`}
     >
-      <style>{`
-        @keyframes flip3D {
-          0% { transform: perspective(400px) rotateY(0deg); }
-          50% { transform: perspective(400px) rotateY(180deg); }
-          100% { transform: perspective(400px) rotateY(360deg); }
-        }
-        .animate-flip-3d {
-          display: inline-block;
-          animation: flip3D 2.5s infinite ease-in-out;
-          transform-style: preserve-3d;
-        }
-        @keyframes shimmerSlow {
-          0% { transform: translateX(-100%); }
-          100% { transform: translateX(200%); }
-        }
-        .animate-shimmer-slow {
-          animation: shimmerSlow 2.6s infinite linear;
-        }
-        @keyframes heroFloat {
-          0%, 100% { transform: translateY(0px) scale(1); }
-          50% { transform: translateY(-6px) scale(1.02); }
-        }
-        .animate-hero-float {
-          animation: heroFloat 3.6s ease-in-out infinite;
-        }
-        @keyframes logoRotateTravelDesktop {
-          0% { transform: translateX(200px) rotate(-360deg) scale(1.08); }
-          100% { transform: translateX(0px) rotate(0deg) scale(1); }
-        }
-        @keyframes logoRotateTravelMobile {
-          0% { transform: translateY(64px) rotate(-360deg) scale(1.08); }
-          100% { transform: translateY(0px) rotate(0deg) scale(1); }
-        }
-        .animate-logo-rotate-travel {
-          animation: logoRotateTravelMobile 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-        @media (min-width: 768px) {
-          .animate-logo-rotate-travel {
-            animation: logoRotateTravelDesktop 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-          }
-        }
-        @keyframes orbitSpin {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-        .animate-orbit-slow {
-          animation: orbitSpin 12s linear infinite;
-        }
-        @keyframes waveCardEnter {
-          0% { opacity: 0; transform: translateX(36px) translateY(-10px) scale(0.95); filter: blur(4px); }
-          65% { opacity: 1; transform: translateX(-3px) translateY(2px) scale(1.015); filter: blur(0px); }
-          100% { opacity: 1; transform: translateX(0px) translateY(0px) scale(1); filter: blur(0px); }
-        }
-        @keyframes waveFlowRipple {
-          0%, 100% { transform: translateX(0px) scale(1); }
-          32% { transform: translateX(6px) scale(1.016); }
-          64% { transform: translateX(0px) scale(1); }
-        }
-        .animate-wave-enter {
-          opacity: 0;
-          animation:
-            waveCardEnter 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards,
-            waveFlowRipple 3.2s ease-in-out infinite;
-        }
-        @keyframes stageSwapFade {
-          0% { opacity: 0; transform: translateY(8px); }
-          100% { opacity: 1; transform: translateY(0); }
-        }
-        .animate-stage-swap {
-          animation: stageSwapFade 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-        @keyframes titleReveal {
-          0% { opacity: 0; transform: translateY(10px) scale(0.96); }
-          100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        .animate-title-reveal {
-          animation: titleReveal 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-        @keyframes auroraDrift {
-          0%, 100% { transform: translate(-50%, 0) scale(1); opacity: 0.65; }
-          50% { transform: translate(-46%, 14px) scale(1.08); opacity: 0.95; }
-        }
-        .animate-aurora {
-          animation: auroraDrift 7s ease-in-out infinite;
-        }
-      `}</style>
+      {/* Ambient Radial Lighting + Subtle Grid */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(850px circle at 20% 15%, rgba(56, 189, 248, 0.14), transparent 60%), radial-gradient(780px circle at 82% 80%, rgba(16, 185, 129, 0.10), transparent 60%)',
+          }}
+        />
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(148,163,184,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(148,163,184,0.03)_1px,transparent_1px)] bg-[size:64px_64px] [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_85%)]" />
+      </div>
 
-      {/* FULL-SCREEN BACKGROUND LIGHTING & GRADIENTS */}
-      <div className="absolute inset-0 bg-gradient-to-br from-blue-950/25 via-indigo-950/15 to-purple-950/30 pointer-events-none" />
-      <div
-        className="absolute inset-0 opacity-[0.06] pointer-events-none"
-        style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(148,163,184,0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.4) 1px, transparent 1px)',
-          backgroundSize: '42px 42px',
-        }}
-      />
-      <div className="absolute top-0 left-1/2 w-full max-w-7xl h-[400px] bg-blue-600/15 rounded-full blur-[140px] pointer-events-none animate-aurora" />
-      <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[350px] bg-purple-600/15 rounded-full blur-[140px] pointer-events-none" />
-
-      {/* 1. TOP HEADER BAR */}
-      <header className="relative z-10 w-full flex items-center justify-between">
-        {/* AES Encryption Badge */}
-        <div className="flex items-center gap-1.5 text-[9px] sm:text-xs font-mono font-semibold text-emerald-400/90 bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 rounded-full backdrop-blur-md shadow-sm">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="tracking-wide"><pre>AES-256 Encrypted</pre></span>
+      {/* 1. TOP STATUS BAR */}
+      <header className="relative z-10 w-full max-w-6xl mx-auto flex items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-medium text-emerald-300 bg-slate-900/90 border border-slate-800 px-3 py-1.5 rounded-full">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>AES-256 Encrypted Sync</span>
         </div>
 
-        {/* Sync Mode Badge */}
         {isOnline ? (
-          <div className="text-[9px] sm:text-xs font-mono font-bold text-blue-400 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/30 inline-flex items-center gap-2 shadow-sm backdrop-blur-md">
-            <div className="animate-flip-3d flex items-center justify-center">
-              <Wifi className="w-3.5 h-3.5 text-blue-400" />
-            </div>
-            <span><pre>Cloud Sync Enabled</pre>
-            </span>
+          <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-semibold text-sky-300 bg-slate-900/90 border border-slate-800 px-3 py-1.5 rounded-full">
+            <Wifi className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>Cloud Arena Connected</span>
           </div>
         ) : (
-          <div className="text-[10px] sm:text-xs font-mono font-bold text-amber-400 px-3.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 inline-flex items-center gap-2 shadow-sm backdrop-blur-md">
-            <div className="animate-flip-3d flex items-center justify-center">
-              <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-            </div>
-            <span>Offline Mode</span>
+          <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono font-semibold text-amber-300 bg-slate-900/90 border border-amber-500/30 px-3 py-1.5 rounded-full">
+            <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Offline Local Mode</span>
           </div>
         )}
       </header>
 
-      {/* 2. CENTERPIECE HERO (Center Intro -> Quick Single-Rotate Travel Left as Wave Feature Points Enter on Right) */}
-      <main className="relative z-10 w-full max-w-6xl mx-auto flex-1 min-h-0 flex flex-col items-center justify-center overflow-y-auto no-scrollbar px-1 sm:px-4 py-1 sm:py-2">
-        <div
-          className={`my-auto w-full flex flex-col items-center transition-all duration-500 ease-out ${
-            isSplitScene ? 'md:flex-row md:items-center md:justify-between gap-3 sm:gap-5 md:gap-8' : 'justify-center gap-4'
-          }`}
-        >
-          {/* LEFT / CENTER HERO COLUMN: Always Centered Within Its Section + Kept Big */}
-          <div
-            className={`flex flex-col items-center justify-center text-center transition-all duration-500 ease-out ${
-              isSplitScene
-                ? 'w-full md:w-[43%]'
-                : 'w-full max-w-2xl'
-            }`}
-          >
-            {/* Animated Glowing Logo + Orbital Ring with Single-Rotate Travel */}
-            <div className={isSplitScene ? 'animate-logo-rotate-travel' : ''}>
-              <div className="relative group animate-hero-float mb-3 sm:mb-4">
-                <div className="absolute -inset-4 rounded-full border border-blue-400/20 border-dashed animate-orbit-slow pointer-events-none">
-                  <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.9)]" />
-                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-purple-400 shadow-[0_0_10px_rgba(192,132,252,0.9)]" />
-                </div>
-                <div className="absolute -inset-2 bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-600 rounded-3xl blur-xl opacity-75 group-hover:opacity-100 transition duration-700 animate-pulse" />
-                <div className="relative w-20 h-20 sm:w-24 sm:h-24 md:w-32 md:h-32 rounded-3xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-500 p-0.5 shadow-[0_0_50px_rgba(59,130,246,0.4)] overflow-hidden">
-                  <img
-                    src="/icon.png"
-                    alt="Grind Board Logo"
-                    className="w-full h-full object-cover rounded-[22px]"
-                    onError={(e) => { e.currentTarget.src = '/icon-192x192.png' }}
-                  />
-                </div>
+      {/* 2. CENTER GLASS WORKSPACE SHELL */}
+      <main className="relative z-10 w-full max-w-5xl mx-auto flex-1 min-h-0 flex items-center justify-center py-3 sm:py-6 overflow-y-auto no-scrollbar">
+        <div className="w-full rounded-3xl bg-slate-900/75 border border-slate-800 shadow-[0_28px_90px_rgba(0,0,0,0.75)] backdrop-blur-xl p-5 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
+          {/* Left Identity + Mission */}
+          <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left gap-4">
+            <div className="relative">
+              <div className="pointer-events-none absolute -inset-3 rounded-3xl bg-gradient-to-tr from-sky-500/25 via-transparent to-emerald-500/20 blur-xl" />
+              <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-slate-950 border border-slate-700/80 p-1 shadow-xl overflow-hidden">
+                <img
+                  src="/icon.png"
+                  alt="GrindBoard"
+                  className="w-full h-full object-cover rounded-xl"
+                  onError={(e) => {
+                    e.currentTarget.src = '/icon-192x192.png';
+                  }}
+                />
               </div>
             </div>
 
-            {/* Title — Remains Big in Split Mode */}
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight bg-gradient-to-r from-white via-slate-100 to-blue-200 bg-clip-text text-transparent drop-shadow-md animate-title-reveal mb-2 sm:mb-3">
-              Grind Board
-            </h1>
-
-            {/* Preserved Vision Statement — Remains Big & Centered */}
-            <div className="relative max-w-lg mx-auto px-2 sm:px-4 mb-1">
-              <Quote className="w-4 h-4 text-blue-400/40 absolute -top-2 -left-2 rotate-180 hidden sm:block" />
-              <p className="text-white/85 text-xs sm:text-sm md:text-[15px] leading-relaxed font-sans italic drop-shadow-sm">
-                "Built to eliminate distractions and create a single, unified workspace. Everything you need to stay deeply focused, plan your day, and track your goals — created with a vision to clear all mental clutter and empower every single day."
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-sky-400 uppercase tracking-widest mb-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Booting Focus OS
+              </div>
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white">
+                GrindBoard
+              </h1>
+              <p className="mt-2.5 text-xs sm:text-sm text-slate-400 leading-relaxed">
+                Grind live with a global community of builders—track wake-up logs, climb real-time
+                leaderboards, and stay locked in across web and Windows desktop.
               </p>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 pt-1">
+              <Quote className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span>Eliminate mental clutter. Beat yesterday.</span>
             </div>
           </div>
 
-          {/* RIGHT VIDEO REVEAL COLUMN: All Points Appear Together With Top-to-Bottom Wave Flow & Size Hierarchy */}
-          {isSplitScene && (
-            <div
-              key={`stage-${currentStage}`}
-              className="animate-stage-swap w-full md:w-[55%] flex flex-col gap-1.5 sm:gap-2 text-left"
-            >
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] sm:text-xs font-black uppercase tracking-widest text-blue-300/90 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-                  {currentStage === 1 ? 'Why You Need Grind Board' : 'Deep Sync & Privacy Engine'}
-                </span>
-                <span className="text-[10px] font-mono text-slate-400">
-                  {currentStage === 1 ? '01 / 02' : '02 / 02'}
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-1.5 sm:gap-2">
-                {visibleStageSlides.map((slide, idx) => {
-                  const IconComp = slide.icon;
-                  // Graduated top-to-bottom visual hierarchy (top 3 spotlight items slightly larger -> bottom 3 sleek)
-                  const tierClasses =
-                    idx === 0
-                      ? 'px-3 py-2 sm:px-3.5 sm:py-2 border-blue-400/45 bg-white/[0.09] shadow-[0_6px_24px_rgba(37,99,235,0.22)]'
-                      : idx === 1
-                        ? 'px-3 py-1.5 sm:px-3.5 sm:py-2 border-indigo-400/35 bg-white/[0.075]'
-                        : idx === 2
-                          ? 'px-2.5 py-1.5 sm:px-3 sm:py-1.5 border-purple-400/25 bg-white/[0.06]'
-                          : 'px-2.5 py-1 sm:px-3 sm:py-1.5 border-white/15 bg-white/[0.04]';
-                  const titleSizeClass =
-                    idx === 0
-                      ? 'text-[11px] sm:text-[13px] md:text-[14.5px]'
-                      : idx <= 2
-                        ? 'text-[10.5px] sm:text-xs md:text-[13.5px]'
-                        : 'text-[10px] sm:text-[11.5px] md:text-[12.5px]';
-                  const iconBoxSize =
-                    idx === 0
-                      ? 'w-8 h-8 sm:w-9 sm:h-9'
-                      : idx <= 2
-                        ? 'w-7 h-7 sm:w-8 sm:h-8'
-                        : 'w-6 h-6 sm:w-7 sm:h-7';
-
-                  return (
-                    <div
-                      key={slide.id}
-                      style={{
-                        animationDelay: `${idx * 55}ms, ${480 + idx * 210}ms`,
-                      }}
-                      className={`animate-wave-enter relative overflow-hidden rounded-xl border backdrop-blur-md transition-colors ${tierClasses}`}
-                    >
-                      <div
-                        className="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.06] to-transparent animate-shimmer-slow pointer-events-none"
-                        style={{ animationDelay: `${idx * 180}ms` }}
-                      />
-                      <div className="relative flex items-center gap-2 sm:gap-2.5">
-                        <div className={`${iconBoxSize} rounded-lg bg-gradient-to-br ${slide.accent} p-[1px] shrink-0 shadow-md`}>
-                          <div className="w-full h-full rounded-[7px] bg-[#0a0d1a]/90 flex items-center justify-center">
-                            <IconComp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
-                          </div>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className={`text-[8px] sm:text-[9px] font-black uppercase tracking-wider bg-gradient-to-r ${slide.accent} bg-clip-text text-transparent`}>
-                              {slide.badge}
-                            </span>
-                          </div>
-                          <div className={`${titleSizeClass} font-extrabold text-white leading-snug`}>
-                            {slide.headline}
-                          </div>
-                          <div className="text-[9.5px] sm:text-[10px] text-slate-300/75 truncate hidden sm:block">
-                            {slide.subline}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+          {/* Right Curated Capabilities */}
+          <div
+            key={`stage-${currentStage}`}
+            className="lg:col-span-7 flex flex-col gap-2.5 animate-in fade-in duration-300"
+          >
+            <div className="flex items-center justify-between px-1 mb-0.5">
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-widest text-sky-400">
+                {currentStage === 1 ? 'Live Accountability Arena' : 'Execution & Privacy Engine'}
+              </span>
+              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                {currentStage === 1 ? '01 / 02' : '02 / 02'}
+              </span>
             </div>
-          )}
+
+            <div className="grid grid-cols-1 gap-2.5">
+              {visibleStageSlides.map((slide) => {
+                const IconComp = slide.icon;
+                return (
+                  <div
+                    key={slide.id}
+                    className="rounded-2xl bg-slate-950/85 border border-slate-800/90 px-4 py-3 flex items-start gap-3 transition-colors"
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
+                      <IconComp className="w-4 h-4 text-sky-400" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-mono font-semibold uppercase tracking-wider bg-gradient-to-r ${slide.accent} bg-clip-text text-transparent`}
+                        >
+                          {slide.badge}
+                        </span>
+                      </div>
+                      <h2 className="text-xs sm:text-sm font-bold text-slate-100 leading-snug mt-0.5">
+                        {slide.headline}
+                      </h2>
+                      <p className="text-[11px] text-slate-400 leading-snug mt-0.5 hidden sm:block">
+                        {slide.subline}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </main>
 
-      {/* 3. FULL-WIDTH BOTTOM PROGRESS & OFFLINE CONTROLS */}
-      <footer className="relative z-10 w-full max-w-2xl mx-auto flex flex-col items-center">
-        {/* Creator Attribution & GitHub Pill Row (Visible on BOTH Mobile and Desktop just above the loading bar) */}
-        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 mb-2 sm:mb-3">
-          <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-rose-200 bg-rose-500/10 border border-rose-500/25 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full shadow-sm backdrop-blur-md">
-            <span>Made with</span>
-            <span className="text-rose-500 animate-pulse text-xs sm:text-sm">❤️</span>
-            <span>by <strong className="text-white font-extrabold tracking-wide">Anand</strong></span>
+      {/* 3. SLEEK PROGRESS & OFFLINE BYPASS FOOTER */}
+      <footer className="relative z-10 w-full max-w-2xl mx-auto flex flex-col gap-3">
+        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 px-4 py-3.5 shadow-xl backdrop-blur-md">
+          <div className="flex items-center justify-between text-xs font-mono mb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isOnline ? 'bg-sky-400 animate-pulse' : 'bg-amber-400'
+                }`}
+              />
+              <span className="text-slate-200 truncate">{statusText}</span>
+            </div>
+            <span className="text-sky-400 font-bold tabular-nums shrink-0 ml-3">{progress}%</span>
           </div>
 
-          <a
-            href="https://github.com/anandgonaboyina"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-[11px] sm:text-xs font-mono font-bold text-sky-300 hover:text-white bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full transition-all hover:scale-105 shadow-sm group"
-            title="Visit Anand's GitHub Profile"
-          >
-            <svg className="w-3.5 h-3.5 fill-sky-400 group-hover:rotate-12 transition-transform" viewBox="0 0 24 24">
-              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
-            </svg>
-            <span>github.com/anandgonaboyina</span>
-            <ExternalLink className="w-3 h-3 text-sky-400 opacity-70 group-hover:opacity-100" />
-          </a>
-        </div>
-
-        {/* Status Text & Percentage */}
-        <div className="w-full flex items-center justify-between text-xs font-mono font-semibold text-white/80 mb-2 px-1">
-          <div className="flex items-center gap-2 overflow-hidden">
-            <div className={`w-2.5 h-2.5 rounded-full shrink-0 animate-pulse shadow-md ${isOnline ? 'bg-blue-400 shadow-blue-500/80' : 'bg-amber-400 shadow-amber-400/80'}`} />
-            <span className="text-xs sm:text-sm text-blue-200/90 font-medium tracking-wide truncate">
-              {statusText}
-            </span>
-          </div>
-          <span className="text-blue-400 font-bold text-xs sm:text-sm shrink-0 ml-2">{progress}%</span>
-        </div>
-
-        {/* Full-width Glass Progress Bar */}
-        <div className="w-full h-3.5 bg-black/60 border border-white/15 rounded-full p-0.5 shadow-2xl backdrop-blur-md relative overflow-hidden mb-3">
-          <div
-            className={`h-full rounded-full transition-all duration-500 ease-out relative overflow-hidden ${isOnline
-              ? 'bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-400 shadow-[0_0_20px_rgba(59,130,246,0.8)]'
-              : 'bg-gradient-to-r from-amber-600 via-amber-500 to-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.8)]'
+          <div className="w-full h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ease-out ${
+                isOnline
+                  ? 'bg-gradient-to-r from-sky-400 to-emerald-400'
+                  : 'bg-gradient-to-r from-amber-500 to-amber-400'
               }`}
-            style={{ width: `${progress}%` }}
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer-slow" />
+              style={{ width: `${progress}%` }}
+            />
           </div>
-        </div>
 
-        {/* Instant Offline Button Bar */}
-        <div className="w-full bg-amber-500/10 border border-amber-500/20 rounded-2xl p-2 sm:px-4 sm:py-2 flex flex-col sm:flex-row items-center justify-between gap-2 backdrop-blur-md shadow-sm">
-          <span className="text-[11px] sm:text-xs text-amber-200/90 font-medium text-center sm:text-left">
-            Slow network or taking time? Skip waiting and load instantly:
-          </span>
-          <button
-            onClick={handleLoadOffline}
-            className="px-3.5 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-500/50 text-amber-200 hover:text-white text-xs font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer shrink-0 group"
-            title="Skip waiting for online cloud sync and load instantly from local cache"
-          >
-            <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400 group-hover:scale-110 transition-transform animate-pulse" />
-            <span>Load Offline Instantly</span>
-          </button>
+          <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-slate-400">
+              <span>Built by @anandgonaboyina</span>
+              <a
+                href="https://github.com/anandgonaboyina"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 font-mono transition-colors"
+              >
+                <span>GitHub</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLoadOffline}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 font-semibold transition-colors cursor-pointer"
+              title="Skip waiting for cloud sync and load immediately from local cache"
+            >
+              <Zap className="w-3 h-3 text-amber-400" />
+              <span>Load Offline Instantly</span>
+            </button>
+          </div>
         </div>
       </footer>
     </div>

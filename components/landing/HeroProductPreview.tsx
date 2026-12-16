@@ -9,9 +9,10 @@ import {
   Play,
   Pause,
   Sparkles,
-  FileText,
+  Trophy,
   Clock,
   Layers,
+  Users,
 } from 'lucide-react';
 
 function computeSecondsLeftToday(): number {
@@ -33,7 +34,7 @@ export default function HeroProductPreview() {
   const [timerRunning, setTimerRunning] = useState(true);
   const [focusSecs, setFocusSecs] = useState(24 * 60 + 18);
   const [dayLeftSecs, setDayLeftSecs] = useState<number>(8 * 3600 + 14 * 60 + 42);
-  const [squeezed, setSqueezed] = useState(false);
+  const [nudgeAcknowledged, setNudgeAcknowledged] = useState(false);
 
   useEffect(() => {
     setDayLeftSecs(computeSecondsLeftToday());
@@ -62,8 +63,8 @@ export default function HeroProductPreview() {
             <span className="w-2.5 h-2.5 rounded-full bg-slate-700" />
             <span className="ml-2 text-[11px] font-mono text-slate-400">
               {surfaceMode === 'desktop'
-                ? 'Always-On-Top Overlays · VS Code & Chrome'
-                : 'GrindBoard Web Workspace · /dashboard'}
+                ? 'Live Windows Desktop · Floats Over VS Code & Chrome'
+                : 'Global Grind Arena · /dashboard'}
             </span>
           </div>
 
@@ -120,7 +121,7 @@ export default function HeroProductPreview() {
                 <Flame className="w-3 h-3 text-orange-400" />
               </span>
               <span className="text-xs font-semibold text-slate-200 tabular-nums">
-                Today: <strong className="text-white">3h 40m</strong>
+                Today: <strong className="text-white">4h 15m</strong>
               </span>
               <span className="text-slate-600">|</span>
               <span className="text-xs font-mono font-bold text-sky-300 tabular-nums">
@@ -145,15 +146,15 @@ export default function HeroProductPreview() {
                     {formatHMS(dayLeftSecs)}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Wall-clock synced · Zero drift
+                    Wake 06:30 AM · 14d Streak Active
                   </p>
                 </div>
                 <div className="text-right">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                    14d Streak
+                    Live Grinding
                   </span>
                   <div className="text-xs font-semibold text-slate-300 mt-2">
-                    Rank <span className="text-sky-300 font-bold">#4</span> Today
+                    Global Rank <span className="text-sky-300 font-bold">#4</span>
                   </div>
                 </div>
               </div>
@@ -162,7 +163,7 @@ export default function HeroProductPreview() {
               <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
-                    <Layers className="w-3 h-3" /> Active Quest Spotlight
+                    <Layers className="w-3 h-3" /> [ SYSTEM ] Spotlight Quest
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 tabular-nums">
                     75 / 90m
@@ -172,11 +173,11 @@ export default function HeroProductPreview() {
                   <div className="flex items-center gap-2 min-w-0">
                     <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
                     <span className="text-sm font-semibold text-slate-100 truncate">
-                      Ship Systems Architecture Spec
+                      Complete Distributed Systems Sprint
                     </span>
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 shrink-0">
-                    Deep Work
+                    Spaced · 7d
                   </span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
@@ -185,23 +186,35 @@ export default function HeroProductPreview() {
               </div>
             </div>
 
-            {/* Right Column: Floating KaTeX Note + Companion Bubble */}
+            {/* Right Column: Live Squad Focus Circle + Companion */}
             <div className="md:col-span-5 flex flex-col gap-3 justify-between">
-              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3.5 flex-1 flex flex-col justify-between gap-2">
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-purple-400" /> Algorithm Notes.md
+                    <Users className="w-3.5 h-3.5 text-emerald-400" /> Focus Circle · Squad
                   </span>
-                  <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-slate-800">
-                    KaTeX
+                  <span className="text-[10px] font-mono text-amber-300 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-400/25 inline-flex items-center gap-1">
+                    <Trophy className="w-2.5 h-2.5" /> #2 Today
                   </span>
                 </div>
-                <div className="rounded-xl bg-slate-950/90 border border-slate-800/80 p-2.5 text-[11px] text-slate-300 font-mono leading-relaxed">
-                  <div>T(n) = 2T(n/2) + Θ(n)</div>
-                  <div className="text-sky-300 mt-1">→ O(n log n) Master Theorem</div>
+
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between rounded-lg bg-slate-950/90 border border-slate-800/80 px-2.5 py-1.5">
+                    <span className="text-slate-200 font-medium flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> @arjun
+                    </span>
+                    <span className="font-mono text-emerald-300 tabular-nums">5h 10m · Focusing</span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg bg-slate-950/90 border border-sky-500/30 px-2.5 py-1.5">
+                    <span className="text-white font-semibold flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" /> You
+                    </span>
+                    <span className="font-mono text-sky-300 tabular-nums">4h 15m · Rank #4</span>
+                  </div>
                 </div>
+
                 <div className="text-[10px] text-slate-400">
-                  Edge-dockable bubble · Drag or snap over any app
+                  Shared daily-reset group quests · Live progress
                 </div>
               </div>
 
@@ -210,29 +223,29 @@ export default function HeroProductPreview() {
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
                     className={`w-8 h-8 rounded-full bg-gradient-to-br from-sky-400 to-indigo-500 flex items-center justify-center shadow-[0_0_16px_rgba(56,189,248,0.45)] transition-transform duration-300 ${
-                      squeezed ? 'scale-x-125 scale-y-75' : 'scale-100'
+                      nudgeAcknowledged ? 'scale-110' : 'scale-100'
                     }`}
                   >
                     <Sparkles className="w-4 h-4 text-slate-950" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-100 truncate">
-                      GrindBot Companion
+                      GrindBot · 22 Heroes
                     </div>
                     <div className="text-[10px] text-slate-400 truncate">
-                      {squeezed ? 'Snoozed · 4:59 cooldown' : 'Idle drift guard armed'}
+                      {nudgeAcknowledged ? 'Focus quest locked in!' : 'Idle guard + Rank #4 badge'}
                     </div>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setSqueezed(true);
-                    setTimeout(() => setSqueezed(false), 1800);
+                    setNudgeAcknowledged(true);
+                    setTimeout(() => setNudgeAcknowledged(false), 1800);
                   }}
                   className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 transition-colors cursor-pointer shrink-0"
                 >
-                  {squeezed ? 'Squeezed!' : 'Squeeze'}
+                  {nudgeAcknowledged ? 'Locked!' : 'Focus'}
                 </button>
               </div>
             </div>
@@ -242,10 +255,10 @@ export default function HeroProductPreview() {
           <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2.5">
             <span>
               {surfaceMode === 'desktop'
-                ? 'Click-through region masks keep underlying apps responsive'
-                : 'Encrypted local-first store syncs instantly to MongoDB'}
+                ? 'Always-on-top Focus Pill & Companion float cleanly above Windows apps'
+                : 'Offline-first local speed synced live via AES-256 Cloud Vault'}
             </span>
-            <span className="font-mono text-sky-400 hidden sm:inline">AES-256 Sync</span>
+            <span className="font-mono text-sky-400 hidden sm:inline">Live Presence</span>
           </div>
         </div>
       </div>

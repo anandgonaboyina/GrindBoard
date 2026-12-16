@@ -4,20 +4,19 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  BellRing,
+  CalendarClock,
   CheckCircle2,
   Cpu,
   Download,
-  FileText,
   Flame,
   Globe,
-  Layers,
   Lock,
   Menu,
   Monitor,
-  MousePointerClick,
   Shield,
   Sparkles,
+  Trophy,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -35,108 +34,155 @@ import {
 
 const WINDOWS_INSTALLER_URL = 'https://github.com/anandgonaboyina';
 
+const HERO_HEADLINES = [
+  {
+    lead: 'Grind Live Together in a',
+    highlight: 'Global Focus Arena.',
+  },
+  {
+    lead: 'Beat Yesterday With Real-Time',
+    highlight: 'Shared Accountability.',
+  },
+  {
+    lead: 'Turn Your Desktop Into a',
+    highlight: 'Distraction-Proof Focus Engine.',
+  },
+  {
+    lead: 'Lock In Daily Discipline With',
+    highlight: 'Live Ranks & Quests.',
+  },
+];
+
 const BENTO_FEATURES = [
   {
-    id: 'workerw-engine',
+    id: 'global-leaderboard',
     span: 'md:col-span-2',
-    eyebrow: 'Windows Desktop Engine',
-    title: 'Native Win32 WorkerW Wallpaper + Auto-Pause',
+    eyebrow: 'Competitive Focus Arena',
+    title: 'Beat Yesterday — Live Global Leaderboards & Focus Badges',
     description:
-      'Turns your actual Windows 10/11 desktop into a live, interactive focus canvas directly behind desktop icons. Automatically pauses heavy video & blur loops the instant a full-screen window covers your desktop.',
+      'Compete live against daily grinders across Today, This Week, and This Month views. Track 60-minute daily streaks, compare 7-day averages, and earn incrementable 🏆 Daily (6h+), 🌟 Weekly (42h+), and 👑 Monthly (180h+) focus badges.',
+    icon: Trophy,
+    accent: 'text-amber-400',
+    pill: 'Live Ranks + Streaks',
+    bullets: [
+      'Real-time rank updates as completed focus blocks log',
+      'Optional custom alias so stats stay anonymous until you connect',
+      'Visible Daily Avg, Streak, and Routine Wake/Work timestamps',
+    ],
+  },
+  {
+    id: 'focus-circles',
+    span: 'md:col-span-1',
+    eyebrow: 'Shared Accountability',
+    title: 'Focus Circles & Midnight-Reset Squads',
+    description:
+      'Turn solitary work into real team accountability. Join Focus Circles, sync 3-tab group tasks in real time, and inspect friends’ live progress and weekly schedules.',
+    icon: Users,
+    accent: 'text-emerald-400',
+    pill: 'Group Accountability',
+    bullets: [
+      'Group tasks auto-reset completion at midnight daily',
+      'Public instant-join or private approval-only circles',
+    ],
+  },
+  {
+    id: 'grindbot-quests',
+    span: 'md:col-span-1',
+    eyebrow: 'GrindBot [ ! SYSTEM ! ]',
+    title: 'Daily Quest Spotlight & Spaced Repetition',
+    description:
+      'Pick from 22 expressive companions showing your live Today Rank, daily #1 spotlight quest, weekday quests, and automatic 1→3→7→14→30d spaced-repetition revisions.',
+    icon: Sparkles,
+    accent: 'text-sky-400',
+    pill: '22 Companions',
+    bullets: [
+      'Launch task-linked Focus Timers in one click',
+      'Idle drift guard nudges you when focus hits zero',
+    ],
+  },
+  {
+    id: 'discipline-timetable',
+    span: 'md:col-span-1',
+    eyebrow: 'Discipline & Timing',
+    title: 'Auto-Shifting Timetable & Idle Protection',
+    description:
+      'Adjust one slot duration and every downstream slot recalculates automatically. Built-in 2-hour Timer & 1-hour Stopwatch idle locks keep every logged hour honest.',
+    icon: CalendarClock,
+    accent: 'text-indigo-400',
+    pill: '5m Validated Chunks',
+    bullets: [
+      'Morning Wake-Up & Start-Work accountability logs',
+      'Calendar deadline warnings + countdown alerts',
+    ],
+  },
+  {
+    id: 'cloud-privacy',
+    span: 'md:col-span-1',
+    eyebrow: 'Cloud Sync & Privacy',
+    title: 'AES-256 Encrypted Vault + Offline-First Speed',
+    description:
+      'Every timer tick, task, and timetable edit saves locally at 0ms latency and reconciles cleanly across PC, web, and mobile PWA—protected by a one-key Panic Privacy Shield.',
+    icon: Lock,
+    accent: 'text-emerald-300',
+    pill: 'Offline-First + PWA',
+    bullets: [
+      'Keyboard Panic hotkey (or mobile Eye trigger)',
+      'Instant JSON backup & cross-device restore',
+    ],
+  },
+  {
+    id: 'desktop-engine',
+    span: 'md:col-span-2',
+    eyebrow: 'Native Windows Engine',
+    title: 'Win32 WorkerW Live Wallpaper + Always-On-Top Overlays',
+    description:
+      'Embeds GrindBoard directly behind your Windows 10/11 desktop icons with zero third-party host, pausing heavy video loops when maximized apps cover the screen. Keep your Focus Pill and GrindBot Companion floating over VS Code & Chrome via non-blocking overlays—with LaTeX/KaTeX notes, roadmaps, and quote nudges ready whenever you need them.',
     icon: Monitor,
     accent: 'text-sky-400',
-    pill: 'Zero Lively Host Needed',
-    bullets: ['Clean per-user %LOCALAPPDATA% install', 'Smart GPU/RAM occlusion detection', 'System Tray quick controls & Boot Launch'],
-  },
-  {
-    id: 'floating-overlays',
-    span: 'md:col-span-1',
-    eyebrow: 'Always-On-Top Overlays',
-    title: 'Floats Over VS Code & Chrome',
-    description:
-      'Your centered Focus Pill and GrindBot Companion stay visible over any active app using non-blocking click-through region masks.',
-    icon: MousePointerClick,
-    accent: 'text-indigo-400',
-    pill: 'WS_EX_TOPMOST',
-    bullets: ['Drop-down inline Timer & Stopwatch', 'Right-click radial quick launcher'],
-  },
-  {
-    id: 'idle-squeeze',
-    span: 'md:col-span-1',
-    eyebrow: 'Idle Drift Guard',
-    title: 'Away-From-Focus & Quote Squeeze',
-    description:
-      'Tracks cumulative time away from focus with wall-clock precision, surfaces custom or motivational time quotes, and supports spring-animated Squeeze snoozing.',
-    icon: BellRing,
-    accent: 'text-amber-400',
-    pill: 'Date.now() Drift Clock',
-    bullets: ['Cumulative drift never resets on snooze', 'Configurable interval & cooldown mins'],
-  },
-  {
-    id: 'edge-notes',
-    span: 'md:col-span-1',
-    eyebrow: 'Free-Floating Workspace',
-    title: 'Edge-Bubble LaTeX & Markdown Notes',
-    description:
-      'Write structured notes with live KaTeX math and PDF export. Drag to the top edge to maximize or snap to left/right screen edges into sleek Android-style bubbles.',
-    icon: FileText,
-    accent: 'text-purple-400',
-    pill: 'KaTeX + Edge Snap',
-    bullets: ['Persisted size, position & docked edge', 'Stays interactive over any window'],
-  },
-  {
-    id: 'quests-analytics',
-    span: 'md:col-span-1',
-    eyebrow: 'Planning & Urgency',
-    title: 'Quests, Timetables & Burnout Radar',
-    description:
-      'Organize Today/Tomorrow queues, multi-roadmap milestones, hour-by-hour timetables, consistency heatmaps, and live countdown deadlines in one unified hub.',
-    icon: Layers,
-    accent: 'text-emerald-400',
-    pill: 'Heatmaps & Streaks',
-    bullets: ['Day-Start morning routine check-ins', 'Custom ringtone + native Rust audio chime'],
-  },
-  {
-    id: 'sync-security',
-    span: 'md:col-span-2',
-    eyebrow: 'Cloud, Squads & Privacy',
-    title: 'Local-First Speed with Encrypted Cloud Sync',
-    description:
-      'Zero-latency local storage reconciles automatically with MongoDB across browser, mobile PWA, and Windows desktop. Includes live global leaderboards, shared Group Tasks, and a one-key Panic Wallpaper hotkey.',
-    icon: Lock,
-    accent: 'text-sky-300',
-    pill: 'AES-256 Encrypted',
-    bullets: ['Live GrindBoard rank & consistency streaks', 'Shared daily-reset squad tasks', 'Instant decoy wallpaper privacy hotkey'],
+    pill: 'Zero-Lag Auto-Pause',
+    bullets: [
+      'Lightweight per-user installer (~12 MB) — no Admin UAC prompt',
+      'System Tray quick toggles, native audio chime fallback & Boot Launch',
+      'Includes free-floating edge-dockable LaTeX notes & roadmap planner on tap',
+    ],
   },
 ];
 
 const CAPABILITY_CHIPS = [
-  'Time Left Today Clock',
-  'Pomodoro + Stopwatch Intervals',
-  'Native Windows Rust Alarm Fallback',
-  'GrindBot Companion Skins',
-  'Multi-Roadmap Builder',
-  'Weekly Master Timetable',
-  'PDF & Raw Note Export',
-  'Burnout Radar & Smoothness Score',
-  'Global Rank Leaderboard',
-  '25-Minute Sandbox Demo',
+  'Global Focus Leaderboard',
+  'Collaborative Focus Circles',
+  'Wake-Up & Start-Work Logs',
+  '22 GrindBot Hero Forms',
+  'Spaced-Repetition Quests',
+  'Auto-Calculating Timetable',
+  'Calendar Deadline Locks',
+  'Focus & Panic Privacy Shield',
+  'LaTeX / KaTeX + PDF Notes',
+  'Native Windows WorkerW App',
 ];
 
 const WEB_COMPARISON = [
-  'Instant browser & mobile PWA access from anywhere',
-  'Priority quests, Day-Start routines & Master Timetable',
-  'Focus & Pomodoro timers with interval chimes',
-  'LaTeX/Markdown notebooks, roadmaps & heatmaps',
-  'Real-time AES-256 cloud sync, squads & leaderboards',
+  'Instant access on Chrome, Safari, Edge & installable Mobile PWA',
+  'Global Leaderboard (Today/Week/Month) & achievement badges',
+  'Shared Focus Circles, daily-reset Group Tasks & Friend stats',
+  'Daily Wake-Up accountability logs, Timetables & Quest planner',
+  'Offline-first 0ms speed with AES-256 encrypted MongoDB sync',
 ];
 
 const DESKTOP_COMPARISON = [
-  'Everything in the Web App, synced in real time',
-  'Native Win32 WorkerW live video & interactive wallpaper',
-  'Always-on-top Focus Pill & Companion over Chrome & VS Code',
-  'System-wide cumulative Idle & Quote overlay alerts',
-  'Edge-dockable floating notes, System Tray & auto-start',
+  'Everything in the Web Arena, synced in real time across devices',
+  'Native Win32 WorkerW interactive desktop wallpaper (no Lively needed)',
+  'Smart occlusion auto-pause saves GPU/RAM under maximized apps',
+  'Always-on-top Focus Pill & GrindBot over VS Code and Chrome',
+  '3-screen per-user installer, System Tray controls & Windows auto-start',
+];
+
+type NavSectionId = 'features' | 'desktop-engine' | 'desktop-app';
+
+const NAV_ITEMS: { id: NavSectionId; label: string }[] = [
+  { id: 'features', label: 'Features' },
+  { id: 'desktop-engine', label: 'Desktop Engine' },
+  { id: 'desktop-app', label: 'Web vs. Desktop' },
 ];
 
 export default function CloudLogin() {
@@ -147,6 +193,8 @@ export default function CloudLogin() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [headlineIndex, setHeadlineIndex] = useState(0);
+  const [activeSection, setActiveSection] = useState<NavSectionId | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
@@ -161,6 +209,62 @@ export default function CloudLogin() {
       todayStr: string;
     };
   } | null>(null);
+
+  // Rotate hero headline automatically every 3.8s
+  useEffect(() => {
+    const id = setInterval(() => {
+      setHeadlineIndex((prev) => (prev + 1) % HERO_HEADLINES.length);
+    }, 3800);
+    return () => clearInterval(id);
+  }, []);
+
+  // Scroll-spy tracking across sections
+  useEffect(() => {
+    if (typeof window === 'undefined' || isDesktopExe) return;
+
+    const updateActiveSection = () => {
+      const triggerY = 140;
+      let current: NavSectionId | null = null;
+      for (const item of NAV_ITEMS) {
+        const el = document.getElementById(item.id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= triggerY && rect.bottom > 80) {
+          current = item.id;
+        }
+      }
+      if (!current && window.scrollY > 240) {
+        // Fallback when scrolled near bottom or between gaps
+        let bestId: NavSectionId | null = null;
+        let bestDist = Infinity;
+        for (const item of NAV_ITEMS) {
+          const el = document.getElementById(item.id);
+          if (!el) continue;
+          const dist = Math.abs(el.getBoundingClientRect().top - triggerY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestId = item.id;
+          }
+        }
+        current = bestId;
+      }
+      setActiveSection(current);
+    };
+
+    let rafPending = false;
+    const onScroll = () => {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        updateActiveSection();
+      });
+    };
+
+    updateActiveSection();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [isDesktopExe]);
 
   useEffect(() => {
     setIsMounted(true);
@@ -207,9 +311,14 @@ export default function CloudLogin() {
     setMobileNavOpen(false);
   };
 
-  const scrollToSection = (id: string) => {
+  const scrollToSection = (id: NavSectionId) => {
     setMobileNavOpen(false);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+    setActiveSection(id);
+    const el = document.getElementById(id);
+    if (!el) return;
+    const navOffset = 84;
+    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - navOffset);
+    window.scrollTo({ top, behavior: 'smooth' });
   };
 
   const handleDemoLogin = async () => {
@@ -331,19 +440,16 @@ export default function CloudLogin() {
             <p className="font-bold mb-2">Here is what you can do:</p>
             <ul className="list-disc pl-5 space-y-1">
               <li>
-                Create and complete tasks in the <strong>Task Manager</strong>
+                Create and complete tasks in the <strong>Task Manager</strong> and <strong>Focus Circles</strong>
               </li>
               <li>
-                Write markdown-formatted notes in the <strong>Notes</strong> app
+                Track your rank live on the <strong>Global Leaderboard</strong>
               </li>
               <li>
-                Use the <strong>Timer</strong> and <strong>Stopwatch</strong> to track focus time
+                Use the <strong>Timer</strong>, <strong>Timetable</strong>, and <strong>GrindBot Quests</strong>
               </li>
-              <li>Add countdowns and check deadlines</li>
-              <li>
-                Interact with the <strong>Groups</strong> and <strong>Global Chat</strong>
-              </li>
-              <li>Customize backgrounds and shortcuts in Settings</li>
+              <li>Add countdowns, deadlines, and daily routine logs</li>
+              <li>Customize wallpapers, audio alerts, and shortcuts in Settings</li>
             </ul>
           </div>
           <p className="text-xs opacity-60 italic mt-2">
@@ -403,8 +509,10 @@ export default function CloudLogin() {
     );
   }
 
+  const activeHeadline = HERO_HEADLINES[headlineIndex];
+
   return (
-    <main className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 font-sans relative overflow-x-hidden selection:bg-sky-500/30 selection:text-white">
+    <main className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 font-sans relative overflow-x-clip selection:bg-sky-500/30 selection:text-white">
       {/* Ambient Radial Lighting */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0">
         <div
@@ -422,7 +530,10 @@ export default function CloudLogin() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            onClick={() => {
+              setActiveSection(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             className="flex items-center gap-2.5 text-left cursor-pointer group shrink-0"
           >
             <img
@@ -435,28 +546,25 @@ export default function CloudLogin() {
             </span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-400">
-            <button
-              type="button"
-              onClick={() => scrollToSection('features')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Features
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('desktop-engine')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Desktop Engine
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('desktop-app')}
-              className="hover:text-white transition-colors cursor-pointer"
-            >
-              Web vs. Desktop
-            </button>
+          <nav aria-label="Section navigation" className="hidden md:flex items-center gap-6 text-sm font-medium">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`relative py-1.5 transition-colors cursor-pointer ${
+                    isActive ? 'text-sky-400 font-semibold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isActive && (
+                    <span className="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-sky-400" />
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -499,33 +607,29 @@ export default function CloudLogin() {
 
         {/* Mobile Drawer */}
         {mobileNavOpen && (
-          <div className="md:hidden border-t border-slate-800 bg-slate-950/95 px-4 py-3 flex flex-col gap-2 text-sm font-medium text-slate-300">
-            <button
-              type="button"
-              onClick={() => scrollToSection('features')}
-              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
-            >
-              Features
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('desktop-engine')}
-              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
-            >
-              Desktop Engine
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('desktop-app')}
-              className="text-left py-2 px-2 rounded-lg hover:bg-slate-900 cursor-pointer"
-            >
-              Web vs. Desktop
-            </button>
+          <div className="md:hidden border-t border-slate-800 bg-slate-950/95 px-4 py-3 flex flex-col gap-1.5 text-sm font-medium">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`text-left py-2 px-3 rounded-lg transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30 font-semibold'
+                      : 'text-slate-300 hover:bg-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
             <a
               href={WINDOWS_INSTALLER_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 py-2 px-2 rounded-lg text-sky-400 hover:bg-slate-900"
+              className="inline-flex items-center gap-2 py-2 px-3 rounded-lg text-sky-400 hover:bg-slate-900"
             >
               <Download className="w-4 h-4" />
               <span>Download Windows App (.exe)</span>
@@ -539,20 +643,26 @@ export default function CloudLogin() {
         <div className="max-w-4xl mx-auto text-center flex flex-col items-center">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-medium text-sky-300 shadow-sm mb-6">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Web Command Center + Native Windows Wallpaper Engine</span>
+            <span>Global Accountability Hub + Native Windows Wallpaper Engine</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.08]">
-            Turn Your Desktop Into a{' '}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400">
-              Distraction-Proof Focus Engine.
-            </span>
-          </h1>
+          {/* Fixed-height smooth rotating hero headline */}
+          <div className="w-full min-h-[82px] sm:min-h-[118px] lg:min-h-[136px] flex items-center justify-center">
+            <h1
+              key={headlineIndex}
+              className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.08] animate-in fade-in slide-in-from-bottom-2 duration-500"
+            >
+              {activeHeadline.lead}{' '}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400">
+                {activeHeadline.highlight}
+              </span>
+            </h1>
+          </div>
 
           <p className="mt-5 text-base sm:text-lg text-slate-400 max-w-2xl leading-relaxed">
-            Pair live daily countdown urgency, priority quests, and edge-snapping LaTeX notes with a
-            native Windows desktop wallpaper and non-blocking always-on-top overlays that float
-            above Chrome and VS Code.
+            Grind alongside a global community of builders and students. Track live leaderboards,
+            daily wake-up accountability, Focus Circles, and quests—unified with a Windows desktop
+            engine that floats cleanly over Chrome and VS Code.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 w-full sm:w-auto">
@@ -587,8 +697,8 @@ export default function CloudLogin() {
           </div>
 
           <p className="mt-5 text-xs font-medium text-slate-500 tracking-wide">
-            Free Cloud Sync &nbsp;·&nbsp; Lightweight Per-User Windows Installer &nbsp;·&nbsp; Works
-            Across Web &amp; Desktop
+            AES-256 Cloud Sync &nbsp;·&nbsp; Offline-First Web &amp; PWA &nbsp;·&nbsp; Lightweight
+            Per-User Windows Installer
           </p>
         </div>
 
@@ -600,29 +710,33 @@ export default function CloudLogin() {
       {/* 3. CURATED FEATURES SHOWCASE (#features & #desktop-engine) */}
       <section
         id="features"
-        className="relative z-10 border-t border-slate-800/80 bg-slate-950/60 py-16 sm:py-24"
+        className="scroll-mt-24 relative z-10 border-t border-slate-800/80 bg-slate-950/60 py-16 sm:py-24"
       >
-        <div id="desktop-engine" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-10 sm:mb-12">
             <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase tracking-widest text-sky-400">
-              <Cpu className="w-3.5 h-3.5" /> Built for Deep Execution
+              <Cpu className="w-3.5 h-3.5" /> Core Philosophy &amp; Capabilities
             </span>
             <h2 className="mt-2 text-2xl sm:text-4xl font-bold tracking-tight text-white">
-              Every tool you need to stay locked in—without app bloat.
+              One unified focus arena—built to beat yesterday.
             </h2>
             <p className="mt-3 text-sm sm:text-base text-slate-400 leading-relaxed">
-              Designed cleanly for builders, students, and engineers who measure output in hours
-              completed—not tabs left open.
+              Every system inside GrindBoard reinforces real daily execution: live peer momentum,
+              honest focus logs, structured timetables, and ambient desktop immersion.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
             {BENTO_FEATURES.map((feat) => {
               const Icon = feat.icon;
+              const isDesktopEngineCard = feat.id === 'desktop-engine';
               return (
                 <article
                   key={feat.id}
-                  className={`${feat.span} rounded-2xl bg-slate-900/75 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between gap-5 transition-all backdrop-blur-sm`}
+                  id={isDesktopEngineCard ? 'desktop-engine' : undefined}
+                  className={`${feat.span} ${
+                    isDesktopEngineCard ? 'scroll-mt-24' : ''
+                  } rounded-2xl bg-slate-900/75 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between gap-5 transition-all backdrop-blur-sm`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-3 mb-4">
@@ -649,10 +763,7 @@ export default function CloudLogin() {
 
                   <ul className="space-y-1.5 pt-4 border-t border-slate-800/80">
                     {feat.bullets.map((b) => (
-                      <li
-                        key={b}
-                        className="flex items-center gap-2 text-xs text-slate-300"
-                      >
+                      <li key={b} className="flex items-center gap-2 text-xs text-slate-300">
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         <span>{b}</span>
                       </li>
@@ -680,7 +791,7 @@ export default function CloudLogin() {
       {/* 4. WEB APP VS. WINDOWS WALLPAPER .EXE COMPARISON (#desktop-app) */}
       <section
         id="desktop-app"
-        className="relative z-10 border-t border-slate-800/80 py-16 sm:py-24"
+        className="scroll-mt-24 relative z-10 border-t border-slate-800/80 py-16 sm:py-24"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-2xl mx-auto mb-12">
@@ -691,7 +802,7 @@ export default function CloudLogin() {
               Start in your browser. Upgrade your OS with the Windows app.
             </h2>
             <p className="mt-3 text-sm sm:text-base text-slate-400">
-              Use the same account across both surfaces. Everything syncs automatically.
+              Use one encrypted account across Mobile PWA, Browser, and Windows Desktop.
             </p>
           </div>
 
@@ -700,12 +811,12 @@ export default function CloudLogin() {
             <div className="rounded-3xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-xs font-semibold text-emerald-300 mb-4">
-                  <Globe className="w-3.5 h-3.5" /> Web App · Browser &amp; Mobile
+                  <Globe className="w-3.5 h-3.5" /> Web App · Browser &amp; Mobile PWA
                 </div>
                 <h3 className="text-2xl font-bold text-white">GrindBoard Web</h3>
                 <p className="mt-2 text-sm text-slate-400">
-                  Zero installation required. Open your workspace on Windows, macOS, Linux, or
-                  mobile anytime.
+                  Zero installation required. Compete on leaderboards, update tasks, and track focus
+                  on any device.
                 </p>
 
                 <ul className="mt-6 space-y-3">
@@ -735,8 +846,8 @@ export default function CloudLogin() {
                 </div>
                 <h3 className="text-2xl font-bold text-white">GrindBoard Wallpaper (.exe)</h3>
                 <p className="mt-2 text-sm text-slate-300">
-                  Lightweight per-user installer (~12 MB) with zero UAC Admin prompts—embeds into
-                  your desktop and floats over every window.
+                  Lightweight per-user installer (~12 MB) with zero Admin popups—embeds into your
+                  Windows desktop and floats above active apps.
                 </p>
 
                 <ul className="mt-6 space-y-3">
@@ -768,7 +879,7 @@ export default function CloudLogin() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 p-8 sm:p-12 text-center flex flex-col items-center gap-6 shadow-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950 border border-slate-800 text-xs font-mono text-sky-400">
-              <Flame className="w-3.5 h-3.5 text-orange-400" /> Ready to lock in?
+              <Flame className="w-3.5 h-3.5 text-orange-400" /> Ready to beat yesterday?
             </div>
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white max-w-2xl">
               Stop losing hours to invisible drift. Lock in today&apos;s quests.
@@ -807,7 +918,7 @@ export default function CloudLogin() {
             />
             <span className="font-bold text-slate-200">GrindBoard</span>
             <span className="text-slate-700">·</span>
-            <span>Web Command Center &amp; Windows Wallpaper Engine</span>
+            <span>Global Focus Arena &amp; Windows Wallpaper Engine</span>
           </div>
 
           <div className="flex items-center gap-4">
