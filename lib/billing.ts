@@ -82,16 +82,16 @@ export const RECOMMENDED_PRICING_MAP: Record<
     lifetime: { basePriceInr: 0, basePriceUsd: 0 },
   },
   plus: {
-    '1m': { basePriceInr: 49, basePriceUsd: 2 },
-    '6m': { basePriceInr: 249, basePriceUsd: 9 },
-    '12m': { basePriceInr: 399, basePriceUsd: 15 },
-    lifetime: { basePriceInr: 799, basePriceUsd: 29 },
+    '1m': { basePriceInr: 30, basePriceUsd: 1 },
+    '6m': { basePriceInr: 149, basePriceUsd: 5 },
+    '12m': { basePriceInr: 249, basePriceUsd: 9 },
+    lifetime: { basePriceInr: 499, basePriceUsd: 19 },
   },
   pro: {
-    '1m': { basePriceInr: 99, basePriceUsd: 4 },
-    '6m': { basePriceInr: 499, basePriceUsd: 18 },
-    '12m': { basePriceInr: 799, basePriceUsd: 29 },
-    lifetime: { basePriceInr: 1499, basePriceUsd: 59 },
+    '1m': { basePriceInr: 59, basePriceUsd: 2 },
+    '6m': { basePriceInr: 279, basePriceUsd: 10 },
+    '12m': { basePriceInr: 499, basePriceUsd: 18 },
+    lifetime: { basePriceInr: 999, basePriceUsd: 35 },
   },
 };
 
@@ -121,6 +121,8 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerSubtext: null,
     offerBannerPngUrl: null,
     offerBannerPublicId: null,
+    offerCouponCode: null,
+    offerCouponDiscountPercent: null,
     offerTargetPlan: 'pro',
   },
   {
@@ -135,10 +137,10 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     allowCloudAudioWallpaper: false,
     allowCustomCompanion: false,
     durations: {
-      '1m': { basePriceInr: 49, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
-      '6m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
-      '12m': { basePriceInr: 399, offerPriceInr: null, basePriceUsd: 15, offerPriceUsd: null },
-      lifetime: { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
+      '1m': { basePriceInr: 30, offerPriceInr: null, basePriceUsd: 1, offerPriceUsd: null },
+      '6m': { basePriceInr: 149, offerPriceInr: null, basePriceUsd: 5, offerPriceUsd: null },
+      '12m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
+      lifetime: { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 19, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -148,6 +150,8 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerSubtext: null,
     offerBannerPngUrl: null,
     offerBannerPublicId: null,
+    offerCouponCode: null,
+    offerCouponDiscountPercent: null,
     offerTargetPlan: 'plus',
   },
   {
@@ -162,10 +166,10 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     allowCloudAudioWallpaper: true,
     allowCustomCompanion: true,
     durations: {
-      '1m': { basePriceInr: 99, offerPriceInr: null, basePriceUsd: 4, offerPriceUsd: null },
-      '6m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
-      '12m': { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
-      lifetime: { basePriceInr: 1499, offerPriceInr: null, basePriceUsd: 59, offerPriceUsd: null },
+      '1m': { basePriceInr: 59, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
+      '6m': { basePriceInr: 279, offerPriceInr: null, basePriceUsd: 10, offerPriceUsd: null },
+      '12m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
+      lifetime: { basePriceInr: 999, offerPriceInr: null, basePriceUsd: 35, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -175,6 +179,8 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerSubtext: null,
     offerBannerPngUrl: null,
     offerBannerPublicId: null,
+    offerCouponCode: null,
+    offerCouponDiscountPercent: null,
     offerTargetPlan: 'pro',
   },
 ];
@@ -200,14 +206,16 @@ export async function ensurePlanConfigsSeeded() {
       await PlanConfig.create(def);
     } else {
       const updates: Record<string, any> = {};
-      // Upgrade legacy high seed prices automatically if still untouched from v1 seed
-      if (def.planId === 'plus' && cur.durations?.['1m']?.basePriceInr === 149 && cur.durations?.['12m']?.basePriceInr === 1199) {
+      // Auto-upgrade legacy higher seed prices cleanly to ₹30+ student tiers
+      const plusInr = cur.durations?.['1m']?.basePriceInr;
+      if (def.planId === 'plus' && (plusInr === 149 || plusInr === 49)) {
         for (const dk of ['1m', '6m', '12m', 'lifetime'] as BillingDurationKey[]) {
           updates[`durations.${dk}.basePriceInr`] = RECOMMENDED_PRICING_MAP.plus[dk].basePriceInr;
           updates[`durations.${dk}.basePriceUsd`] = RECOMMENDED_PRICING_MAP.plus[dk].basePriceUsd;
         }
       }
-      if (def.planId === 'pro' && cur.durations?.['1m']?.basePriceInr === 299 && cur.durations?.['12m']?.basePriceInr === 2399) {
+      const proInr = cur.durations?.['1m']?.basePriceInr;
+      if (def.planId === 'pro' && (proInr === 299 || proInr === 99)) {
         for (const dk of ['1m', '6m', '12m', 'lifetime'] as BillingDurationKey[]) {
           updates[`durations.${dk}.basePriceInr`] = RECOMMENDED_PRICING_MAP.pro[dk].basePriceInr;
           updates[`durations.${dk}.basePriceUsd`] = RECOMMENDED_PRICING_MAP.pro[dk].basePriceUsd;
@@ -267,6 +275,11 @@ export function sanitizePlanConfigForClient(doc: any) {
     offerSubtext: offerIsLive ? doc.offerSubtext || null : null,
     offerBannerPngUrl: offerIsLive ? doc.offerBannerPngUrl || null : null,
     offerBannerPublicId: offerIsLive ? doc.offerBannerPublicId || null : null,
+    offerCouponCode: offerIsLive ? doc.offerCouponCode || null : null,
+    offerCouponDiscountPercent:
+      offerIsLive && doc.offerCouponDiscountPercent != null
+        ? Number(doc.offerCouponDiscountPercent)
+        : null,
     offerTargetPlan: (doc.offerTargetPlan === 'plus' ? 'plus' : 'pro') as 'plus' | 'pro',
   };
 }
@@ -274,16 +287,22 @@ export function sanitizePlanConfigForClient(doc: any) {
 export function extractActiveSpotlight(plans: ReturnType<typeof sanitizePlanConfigForClient>[]) {
   const proPlan = plans.find((p) => p.planId === 'pro');
   const plusPlan = plans.find((p) => p.planId === 'plus');
-  const spotlightHolder = [proPlan, plusPlan].find((p) => p && p.offerActive && p.offerCampaignId);
+  const spotlightHolder = [proPlan, plusPlan].find((p) => p && p.offerActive);
   if (!spotlightHolder) return null;
 
   return {
-    offerCampaignId: spotlightHolder.offerCampaignId!,
-    offerLabel: spotlightHolder.offerLabel || 'Limited Offer',
-    offerHeadline: spotlightHolder.offerHeadline || `Special ${spotlightHolder.offerTargetPlan.toUpperCase()} Pass Offer`,
-    offerSubtext: spotlightHolder.offerSubtext || 'Unlock full cloud sync & extended analytics while this offer lasts.',
+    offerCampaignId: spotlightHolder.offerCampaignId || `cmp_${spotlightHolder.planId}_live`,
+    offerLabel: spotlightHolder.offerLabel || 'Special Offer',
+    offerHeadline:
+      spotlightHolder.offerHeadline ||
+      `Special ${spotlightHolder.offerTargetPlan.toUpperCase()} Pass Offer`,
+    offerSubtext:
+      spotlightHolder.offerSubtext ||
+      'Claim your one-time prepaid pass discount before today ends.',
     offerBannerPngUrl: spotlightHolder.offerBannerPngUrl || null,
     offerEndsAt: spotlightHolder.offerEndsAt,
+    offerCouponCode: spotlightHolder.offerCouponCode || null,
+    offerCouponDiscountPercent: spotlightHolder.offerCouponDiscountPercent ?? null,
     offerTargetPlan: spotlightHolder.offerTargetPlan || (spotlightHolder.planId as 'plus' | 'pro'),
   };
 }

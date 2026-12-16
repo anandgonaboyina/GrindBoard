@@ -11,6 +11,7 @@ import {
 } from '@/lib/billing';
 import { destroyCloudinaryAsset } from '@/lib/cloudinary';
 import PlanConfig from '@/models/PlanConfig';
+import Coupon from '@/models/Coupon';
 
 export async function GET(request: Request) {
   try {
@@ -60,10 +61,47 @@ export async function PATCH(request: Request) {
     if (body.flashOffer) {
       const fo = body.flashOffer;
       const targetPlan: 'plus' | 'pro' = fo.offerTargetPlan === 'plus' ? 'plus' : 'pro';
-      const shouldBump = Boolean(fo.bumpCampaignId || fo.offerActive);
-      const campaignId = shouldBump
-        ? fo.offerCampaignId || `cmp_${Date.now()}`
+      const isLive = Boolean(fo.offerActive);
+      const campaignId = isLive
+        ? (fo.bumpCampaignId ? `cmp_${Date.now()}` : fo.offerCampaignId || `cmp_${Date.now()}`)
         : fo.offerCampaignId || null;
+
+      // Default expiry to end of today (23:59:59) if admin toggles offer active without picking a timestamp
+      let resolvedEndsAt: Date | null = fo.offerEndsAt ? new Date(fo.offerEndsAt) : null;
+      if (isLive && (!resolvedEndsAt || !Number.isFinite(resolvedEndsAt.getTime()))) {
+        const endOfDay = new Date();
+        endOfDay.setHours(23, 59, 59, 999);
+        resolvedEndsAt = endOfDay;
+      }
+
+      const cleanCouponCode =
+        typeof fo.offerCouponCode === 'string' && fo.offerCouponCode.trim()
+          ? fo.offerCouponCode.trim().toUpperCase()
+          : null;
+      const cleanCouponDiscount =
+        fo.offerCouponDiscountPercent !== undefined &&
+        fo.offerCouponDiscountPercent !== '' &&
+        fo.offerCouponDiscountPercent !== null
+          ? Math.max(1, Math.min(95, Number(fo.offerCouponDiscountPercent)))
+          : null;
+
+      // Auto-sync Special Token into Coupons collection expiring at day end / offerEndsAt
+      if (cleanCouponCode && cleanCouponDiscount) {
+        await Coupon.findOneAndUpdate(
+          { code: cleanCouponCode },
+          {
+            $set: {
+              code: cleanCouponCode,
+              discountType: 'percent',
+              discountValue: cleanCouponDiscount,
+              applicablePlans: ['plus', 'pro'],
+              expiresAt: resolvedEndsAt,
+              active: isLive,
+            },
+          },
+          { upsert: true, new: true },
+        );
+      }
 
       // Destroy previous offer PNG cleanly if cleared or changed
       const prevHolder: any = currentPlans.find(
@@ -97,9 +135,9 @@ export async function PATCH(request: Request) {
         { planId: targetPlan },
         {
           $set: {
-            offerActive: Boolean(fo.offerActive),
-            offerLabel: fo.offerLabel ? String(fo.offerLabel) : null,
-            offerEndsAt: fo.offerEndsAt ? new Date(fo.offerEndsAt) : null,
+            offerActive: isLive,
+            offerLabel: fo.offerLabel ? String(fo.offerLabel) : 'Special Offer',
+            offerEndsAt: resolvedEndsAt,
             offerCampaignId: campaignId,
             offerHeadline: fo.offerHeadline ? String(fo.offerHeadline) : null,
             offerSubtext: fo.offerSubtext ? String(fo.offerSubtext) : null,
@@ -109,6 +147,8 @@ export async function PATCH(request: Request) {
               : !incomingUrl
                 ? { offerBannerPublicId: null }
                 : {}),
+            offerCouponCode: cleanCouponCode,
+            offerCouponDiscountPercent: cleanCouponDiscount,
             offerTargetPlan: targetPlan,
           },
         },

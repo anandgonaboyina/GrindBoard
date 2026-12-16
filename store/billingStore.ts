@@ -30,6 +30,8 @@ export interface ClientPlanConfig {
   offerHeadline: string | null;
   offerSubtext: string | null;
   offerBannerPngUrl: string | null;
+  offerCouponCode?: string | null;
+  offerCouponDiscountPercent?: number | null;
   offerTargetPlan: 'plus' | 'pro';
 }
 
@@ -40,6 +42,8 @@ export interface ActiveOfferSpotlight {
   offerSubtext: string;
   offerBannerPngUrl: string | null;
   offerEndsAt: string | null;
+  offerCouponCode?: string | null;
+  offerCouponDiscountPercent?: number | null;
   offerTargetPlan: 'plus' | 'pro';
 }
 
@@ -99,10 +103,10 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
     allowCloudAudioWallpaper: false,
     allowCustomCompanion: false,
     durations: {
-      '1m': { basePriceInr: 49, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
-      '6m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
-      '12m': { basePriceInr: 399, offerPriceInr: null, basePriceUsd: 15, offerPriceUsd: null },
-      lifetime: { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
+      '1m': { basePriceInr: 30, offerPriceInr: null, basePriceUsd: 1, offerPriceUsd: null },
+      '6m': { basePriceInr: 149, offerPriceInr: null, basePriceUsd: 5, offerPriceUsd: null },
+      '12m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
+      lifetime: { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 19, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -125,10 +129,10 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
     allowCloudAudioWallpaper: true,
     allowCustomCompanion: true,
     durations: {
-      '1m': { basePriceInr: 99, offerPriceInr: null, basePriceUsd: 4, offerPriceUsd: null },
-      '6m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
-      '12m': { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
-      lifetime: { basePriceInr: 1499, offerPriceInr: null, basePriceUsd: 59, offerPriceUsd: null },
+      '1m': { basePriceInr: 59, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
+      '6m': { basePriceInr: 279, offerPriceInr: null, basePriceUsd: 10, offerPriceUsd: null },
+      '12m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
+      lifetime: { basePriceInr: 999, offerPriceInr: null, basePriceUsd: 35, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -187,7 +191,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
     if (inFlightBillingPromise) return inFlightBillingPromise;
 
     const now = Date.now();
-    if (!force && get().loaded && now - get().lastFetchedAt < 45_000) {
+    if (!force && get().loaded && now - get().lastFetchedAt < 10_000) {
       return;
     }
 

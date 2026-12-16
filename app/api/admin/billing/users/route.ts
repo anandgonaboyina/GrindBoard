@@ -30,26 +30,63 @@ export async function GET(request: Request) {
       ctx.db
         .collection('User')
         .find(filter, { projection: { password: 0 } })
-        .sort({ createdAt: -1 })
-        .limit(40)
+        .sort({ lastActiveAt: -1, createdAt: -1 })
+        .limit(120)
         .toArray(),
       PaymentOrder.find().sort({ createdAt: -1 }).limit(25).lean(),
     ]);
 
-    return NextResponse.json({
-      success: true,
-      users: users.map((u: any) => ({
+    const nowMs = Date.now();
+    const startOfTodayMs = new Date().setHours(0, 0, 0, 0);
+    const tierWeight: Record<string, number> = { pro: 3, plus: 2, free: 1 };
+
+    const mappedUsers = users.map((u: any) => {
+      const effectivePlan = getEffectivePlan(u);
+      const lastActiveMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : 0;
+      const lastLoginMs = u.lastLogin ? new Date(u.lastLogin).getTime() : 0;
+      const latestActivityMs = Math.max(lastActiveMs, lastLoginMs);
+      const isOnlineNow = Boolean(lastActiveMs && nowMs - lastActiveMs <= 15 * 60 * 1000);
+      const isActiveToday = Boolean(latestActivityMs >= startOfTodayMs);
+      return {
         userId: u._id.toString(),
         username: u.username,
         email: u.email || '',
         role: u.role || 'user',
         rawPlan: u.plan || 'free',
-        effectivePlan: getEffectivePlan(u),
+        effectivePlan,
         planExpiresAt: u.planExpiresAt ? new Date(u.planExpiresAt).toISOString() : null,
         isLifetime: Boolean(u.isLifetime),
         isSupporter: Boolean(u.isSupporter),
+        lastActiveAt: lastActiveMs ? new Date(lastActiveMs).toISOString() : null,
+        lastLogin: lastLoginMs ? new Date(lastLoginMs).toISOString() : null,
+        isOnlineNow,
+        isActiveToday,
+        latestActivityMs,
         createdAt: u.createdAt || null,
-      })),
+      };
+    });
+
+    // Sort active & higher-tier users first (Pro -> Plus -> Free, then recent activity)
+    mappedUsers.sort((a, b) => {
+      const activeDiff = (b.isActiveToday ? 1 : 0) - (a.isActiveToday ? 1 : 0);
+      if (activeDiff !== 0) return activeDiff;
+      const tierDiff = (tierWeight[b.effectivePlan] || 1) - (tierWeight[a.effectivePlan] || 1);
+      if (tierDiff !== 0) return tierDiff;
+      return b.latestActivityMs - a.latestActivityMs;
+    });
+
+    const tierCounts = {
+      pro: mappedUsers.filter((u) => u.effectivePlan === 'pro').length,
+      plus: mappedUsers.filter((u) => u.effectivePlan === 'plus').length,
+      free: mappedUsers.filter((u) => u.effectivePlan === 'free').length,
+      activeToday: mappedUsers.filter((u) => u.isActiveToday).length,
+      onlineNow: mappedUsers.filter((u) => u.isOnlineNow).length,
+    };
+
+    return NextResponse.json({
+      success: true,
+      users: mappedUsers,
+      tierCounts,
       recentOrders: recentOrders.map((o: any) => ({
         ...o,
         _id: o._id.toString(),

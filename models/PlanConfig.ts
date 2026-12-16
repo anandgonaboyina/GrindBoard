@@ -38,6 +38,8 @@ export interface PlanConfigFields {
   offerSubtext: string | null;
   offerBannerPngUrl: string | null;
   offerBannerPublicId: string | null;
+  offerCouponCode?: string | null;
+  offerCouponDiscountPercent?: number | null;
   offerTargetPlan: 'plus' | 'pro';
 }
 
@@ -86,6 +88,8 @@ const PlanConfigSchema = new Schema<IPlanConfig>(
     offerSubtext: { type: String, default: null },
     offerBannerPngUrl: { type: String, default: null },
     offerBannerPublicId: { type: String, default: null },
+    offerCouponCode: { type: String, default: null },
+    offerCouponDiscountPercent: { type: Number, default: null },
     offerTargetPlan: { type: String, enum: ['plus', 'pro'], default: 'pro' },
   },
   {

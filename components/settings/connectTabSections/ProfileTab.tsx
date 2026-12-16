@@ -94,6 +94,7 @@ export default function ProfileTab({
       return;
     }
     fetchProfile();
+    void useBillingStore.getState().fetchBillingPlans();
   }, [effectiveDemoMode]);
 
   const statsSummary = useMemo(() => {

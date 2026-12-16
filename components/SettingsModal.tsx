@@ -5,7 +5,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import {
   Menu, X, Settings as SettingsIcon, Sliders, MonitorPlay,
   RefreshCw, MessageSquare, Bell, EyeOff, Database, Globe,
-  BookOpen, Info, Newspaper, Loader2, Crown, ShieldAlert
+  BookOpen, Info, Newspaper, Loader2, Crown
 } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
 
@@ -486,15 +486,6 @@ export default function SettingsModal() {
           >
             <BookOpen className="w-4 h-4 text-blue-400 shrink-0" /> User Manual
           </button>
-
-          {!isDemoUser && billingEntitlement.isAdmin && (
-            <a
-              href="/admin"
-              className="flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/30"
-            >
-              <ShieldAlert className="w-4 h-4 text-sky-400 shrink-0" /> Admin Console
-            </a>
-          )}
         </ScrollableWithArrows>
       </div>
     </>
@@ -584,16 +575,6 @@ export default function SettingsModal() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {!isDemoUser && billingEntitlement.isAdmin && (
-                <a
-                  href="/admin"
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-sky-500/35 text-sky-300 font-bold text-[10px] sm:text-xs transition-colors whitespace-nowrap"
-                  title="Open Admin Console"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
-                  <span className="hidden sm:inline">Admin Console</span>
-                </a>
-              )}
               {!isDemoUser && (
                 <button
                   type="button"

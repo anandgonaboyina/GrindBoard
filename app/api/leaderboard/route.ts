@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
 import jwt from 'jsonwebtoken';
 import { deleteInactiveUsers } from '@/lib/cleanup';
+import { getEffectivePlan } from '@/lib/billing';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
 
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
     // This cuts the database wait time by up to 75%
     const [users, friendships, stats, dailyRoutines, settingsDocs] = await Promise.all([
       db.collection('User').find({}, { 
-        projection: { _id: 1, username: 1, alias: 1, profilePicture: 1 } // Only grab exactly what we need
+        projection: { _id: 1, username: 1, alias: 1, profilePicture: 1, plan: 1, planExpiresAt: 1, isLifetime: 1, lastActiveAt: 1, customCompanionUrl: 1 }
       }).toArray(),
       
       decoded
@@ -214,11 +215,18 @@ export async function GET(request: Request) {
         if (currentStreak > maxStreak) maxStreak = currentStreak;
       }
 
+      const lastActiveMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : 0;
+      const tier = getEffectivePlan(u);
+      const isActiveRecently = Boolean((lastActiveMs && now - lastActiveMs <= 15 * 60 * 1000) || todayFocused > 0);
+
       return {
         id: uIdStr,
         displayName,
         stealthName: u.alias || `User${index + 1000}`,
         isMe,
+        tier,
+        isActiveRecently,
+        lastActiveAt: lastActiveMs || null,
         todayFocused,
         yesterdayFocused,
         thisWeekFocused,
@@ -230,6 +238,7 @@ export async function GET(request: Request) {
         bedTime: userBedTime,
         yesterdayBedTime: yesterdayBedTime,
         profilePicture: u.profilePicture || null,
+        customCompanionUrl: u.customCompanionUrl || null,
         grindBotSkin: userSkins[uIdStr] || 'orb',
         streak: currentStreak,
         maxStreak: maxStreak

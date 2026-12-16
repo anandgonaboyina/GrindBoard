@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Clock, EyeOff, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Copy, EyeOff, Sparkles, Tag, X } from 'lucide-react';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { useBillingStore } from '@/store/billingStore';
 import { useDashboardStore } from '@/store/dashboardStore';
@@ -31,8 +31,19 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
 
   const [dismissedLocally, setDismissedLocally] = useState(false);
   const [countdownText, setCountdownText] = useState('');
+  const [forcePreview, setForcePreview] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
 
   const campaignId = spotlight?.offerCampaignId || null;
+
+  useEffect(() => {
+    const onPreview = () => {
+      setDismissedLocally(false);
+      setForcePreview(true);
+    };
+    window.addEventListener('grindboard-preview-offer', onPreview);
+    return () => window.removeEventListener('grindboard-preview-offer', onPreview);
+  }, []);
 
   useEffect(() => {
     if (!campaignId || typeof window === 'undefined') {
@@ -67,11 +78,12 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
     !isDemoMode &&
     !isDemoSessionActive() &&
     userEntitlement.authenticated &&
-    userEntitlement.effectivePlan !== 'pro' &&
-    !userEntitlement.isLifetime &&
     Boolean(spotlight && campaignId) &&
     !isExpired &&
-    !dismissedLocally;
+    (forcePreview ||
+      (!dismissedLocally &&
+        userEntitlement.effectivePlan !== 'pro' &&
+        !userEntitlement.isLifetime));
 
   if (!shouldRender || typeof document === 'undefined' || !spotlight || !campaignId) {
     return null;
@@ -83,6 +95,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
     } catch {
       // Ignore storage error
     }
+    setForcePreview(false);
     setDismissedLocally(true);
   };
 
@@ -119,8 +132,8 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
           <X className="w-4 h-4" />
         </button>
 
-        {/* Transparent PNG Showcase (Blends cleanly directly on dark glass with zero opaque backdrop box) */}
-        {spotlight.offerBannerPngUrl && (
+        {/* Transparent PNG Showcase (or crisp fallback emblem so offer always shows visibly) */}
+        {spotlight.offerBannerPngUrl ? (
           <button
             type="button"
             onClick={handleOpenOfferCheckout}
@@ -133,6 +146,10 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
               className="max-h-44 w-auto max-w-full bg-transparent object-contain drop-shadow-[0_14px_34px_rgba(56,189,248,0.28)] transition-transform duration-300 group-hover:scale-[1.03]"
             />
           </button>
+        ) : (
+          <div className="relative z-10 mb-3 w-14 h-14 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.25)]">
+            <Sparkles className="w-7 h-7" />
+          </div>
         )}
 
         <div className="relative z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[11px] font-bold uppercase tracking-wider mb-2.5">
@@ -148,10 +165,32 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
           {spotlight.offerSubtext}
         </p>
 
-        <div className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono font-semibold tabular-nums text-sky-300">
-          <Clock className="w-3.5 h-3.5 text-sky-400" />
-          <span>Ends in {countdownText}</span>
+        <div className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono font-semibold tabular-nums text-rose-300">
+          <Clock className="w-3.5 h-3.5 text-rose-400" />
+          <span>Expires Today · {countdownText} left</span>
         </div>
+
+        {spotlight.offerCouponCode && (
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                navigator.clipboard?.writeText(spotlight.offerCouponCode!);
+                setCopiedToken(true);
+                setTimeout(() => setCopiedToken(false), 1800);
+              } catch {}
+            }}
+            className="relative z-10 mt-2.5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-xs font-mono font-bold text-amber-300 cursor-pointer transition-colors"
+            title="Click to copy Special Token"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            <span>
+              Token: {spotlight.offerCouponCode}
+              {spotlight.offerCouponDiscountPercent ? ` (-${spotlight.offerCouponDiscountPercent}%)` : ''}
+            </span>
+            {copiedToken ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3 h-3 opacity-75" />}
+          </button>
+        )}
 
         <div className="relative z-10 mt-5 w-full flex flex-col gap-2">
           <button

@@ -11,6 +11,13 @@ import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { getCompanionMeta } from '@/lib/grindBotCharacters';
 import { computeLeaderboardMood, type GrindBotMood } from '@/lib/grindBotEngine';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { useBillingStore } from '@/store/billingStore';
+
+const TIER_WEIGHT: Record<string, number> = {
+  pro: 3,
+  plus: 2,
+  free: 1,
+};
 
 interface LeaderboardTabProps {
   setSelectedImageOverlay: (overlay: any) => void;
@@ -222,10 +229,13 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
     timerEndAt,
     stopwatchStartTime,
   } = useDashboardStore();
+  const myEffectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const myCustomCompanionUrl = useBillingStore((s) => s.userEntitlement.customCompanionUrl);
   const isMobileViewport = useIsMobile(640);
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
   const [leaderboardFilter, setLeaderboardFilter] = useState<'today' | 'week' | 'month'>('today');
   const [leaderboardPeriod, setLeaderboardPeriod] = useState<'current' | 'previous'>('current');
+  const [leaderboardSortMode, setLeaderboardSortMode] = useState<'rank' | 'tier_active'>('rank');
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardSearch, setLeaderboardSearch] = useState('');
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -406,6 +416,16 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
     const sorted = [...mergedLeaderboardData].sort((a, b) => {
       const valA = getVal(a) || 0;
       const valB = getVal(b) || 0;
+
+      if (leaderboardSortMode === 'tier_active') {
+        const activeA = a.isActiveRecently || valA > 0 ? 1 : 0;
+        const activeB = b.isActiveRecently || valB > 0 ? 1 : 0;
+        if (activeA !== activeB) return activeB - activeA;
+        const tierA = TIER_WEIGHT[a.isMe ? myEffectivePlan : (a.tier || 'free')] || 1;
+        const tierB = TIER_WEIGHT[b.isMe ? myEffectivePlan : (b.tier || 'free')] || 1;
+        if (tierA !== tierB) return tierB - tierA;
+      }
+
       if (valA !== valB) return valB - valA;
 
       const wakeA = a.wakeupTime ? new Date(a.wakeupTime).getTime() : Infinity;
@@ -429,7 +449,22 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
 
     if (!leaderboardSearch.trim()) return sorted;
     return sorted.filter(u => u.displayName.toLowerCase().includes(leaderboardSearch.toLowerCase()));
-  }, [mergedLeaderboardData, getVal, leaderboardSearch]);
+  }, [mergedLeaderboardData, getVal, leaderboardSearch, leaderboardSortMode, myEffectivePlan]);
+
+  const tierSummary = useMemo(() => {
+    let active = 0;
+    let pro = 0;
+    let plus = 0;
+    let free = 0;
+    for (const u of mergedLeaderboardData) {
+      const tier = u.isMe ? myEffectivePlan : (u.tier || 'free');
+      if (tier === 'pro') pro++;
+      else if (tier === 'plus') plus++;
+      else free++;
+      if (u.isActiveRecently || (getVal(u) || 0) > 0) active++;
+    }
+    return { active, pro, plus, free };
+  }, [mergedLeaderboardData, myEffectivePlan, getVal]);
 
   function LeaderboardLoadingSkeleton() {
     return (
@@ -476,9 +511,34 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
               <Info className="w-4 h-4" />
             </button>
           </h4>
-          <button onClick={fetchLeaderboard} className="p-1 bg-white/5 hover:bg-white/10 rounded border border-white/10 shrink-0">
-            <RefreshCw className={`w-4 h-4 ${leaderboardLoading ? "animate-spin text-blue-400" : "text-white/60"}`} />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] font-semibold text-white/75">
+              <span className="text-emerald-300">Active {tierSummary.active}</span>
+              <span className="text-white/25">·</span>
+              <span className="text-sky-300">Pro {tierSummary.pro}</span>
+              <span className="text-white/25">·</span>
+              <span className="text-emerald-200">Plus {tierSummary.plus}</span>
+              <span className="text-white/25">·</span>
+              <span className="text-slate-300">Free {tierSummary.free}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setLeaderboardSortMode((m) => (m === 'rank' ? 'tier_active' : 'rank'))
+              }
+              className={`px-2.5 py-1 rounded-lg border text-[10px] md:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                leaderboardSortMode === 'tier_active'
+                  ? 'bg-sky-400 text-slate-950 border-sky-300'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-white/75'
+              }`}
+              title="Switch between Focus Rank sorting and Active Users by Tier (Pro -> Plus -> Free)"
+            >
+              {leaderboardSortMode === 'tier_active' ? 'Sorted: Active · Tier' : 'Sort by Tier'}
+            </button>
+            <button onClick={fetchLeaderboard} className="p-1 bg-white/5 hover:bg-white/10 rounded border border-white/10 shrink-0">
+              <RefreshCw className={`w-4 h-4 ${leaderboardLoading ? "animate-spin text-blue-400" : "text-white/60"}`} />
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-col gap-1 md:gap-1.5 w-full lg:max-w-3xl mx-auto min-w-0 h-full overflow-hidden">
@@ -636,6 +696,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                               >
                                 <GrindBotAvatar
                                   skin={rowSkin}
+                                  customImageUrl={user.isMe ? myCustomCompanionUrl : user.customCompanionUrl}
                                   mood={rowMood}
                                   size={isMobileViewport ? 46 : 74}
                                   showEmote={true}
@@ -674,6 +735,20 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                                     You
                                   </span>
                                 )}
+                                {(() => {
+                                  const rowTier = user.isMe ? myEffectivePlan : (user.tier || 'free');
+                                  const tierClass =
+                                    rowTier === 'pro'
+                                      ? 'bg-sky-500/20 border-sky-400/45 text-sky-300'
+                                      : rowTier === 'plus'
+                                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                                        : 'bg-slate-800/80 border-slate-700 text-slate-300';
+                                  return (
+                                    <span className={`text-[8.5px] sm:text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded border shrink-0 leading-none ${tierClass}`}>
+                                      {rowTier}
+                                    </span>
+                                  );
+                                })()}
                               </div>
 
                               {(user.streak > 0 || user.maxStreak > 0) && (

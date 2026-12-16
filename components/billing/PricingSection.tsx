@@ -96,7 +96,7 @@ export default function PricingSection({
 
   useEffect(() => {
     if (!inDemo) {
-      void fetchBillingPlans();
+      void fetchBillingPlans(true);
     }
   }, [fetchBillingPlans, inDemo]);
 
@@ -213,8 +213,48 @@ export default function PricingSection({
     }
   };
 
+  const activeSpotlightLive =
+    spotlight &&
+    (!spotlight.offerEndsAt || new Date(spotlight.offerEndsAt).getTime() > Date.now());
+
   return (
     <div className="w-full space-y-6">
+      {activeSpotlightLive && spotlight && (
+        <div className="rounded-2xl bg-gradient-to-r from-amber-500/15 via-sky-500/10 to-slate-900 border border-amber-400/35 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                {spotlight.offerLabel}
+              </span>
+              <span className="text-sm font-bold text-white">{spotlight.offerHeadline}</span>
+            </div>
+            <p className="text-xs text-slate-300">
+              {spotlight.offerSubtext}
+              {spotlight.offerEndsAt
+                ? ` · Expires at ${new Date(spotlight.offerEndsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} today`
+                : ''}
+            </p>
+          </div>
+          {spotlight.offerCouponCode && (
+            <button
+              type="button"
+              onClick={() => {
+                const code = spotlight.offerCouponCode!;
+                setCouponInput(code);
+                void refreshServerQuote(code);
+              }}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer transition-colors"
+            >
+              <Tag className="w-3.5 h-3.5" />
+              <span>
+                Apply Token: {spotlight.offerCouponCode}
+                {spotlight.offerCouponDiscountPercent ? ` (-${spotlight.offerCouponDiscountPercent}%)` : ''}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Controls: Currency Toggle & Duration Pills */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 sm:p-3">
         <div
@@ -299,6 +339,20 @@ export default function PricingSection({
 
           const effectivePrice = hasOffer ? offerPrice! : basePrice;
           const features = buildPlanFeatures(plan);
+          const oneMonthBase =
+            currency === 'INR'
+              ? plan.durations?.['1m']?.basePriceInr || 0
+              : plan.durations?.['1m']?.basePriceUsd || 0;
+          const monthsCount = durationKey === '6m' ? 6 : durationKey === '12m' ? 12 : 1;
+          const savingsPct =
+            !isFree && monthsCount > 1 && oneMonthBase > 0
+              ? Math.max(0, Math.round((1 - effectivePrice / (oneMonthBase * monthsCount)) * 100))
+              : 0;
+          const perMonthVal =
+            !isFree && monthsCount > 1
+              ? Math.round((effectivePrice / monthsCount) * (currency === 'USD' ? 10 : 1)) /
+                (currency === 'USD' ? 10 : 1)
+              : null;
 
           return (
             <div
@@ -351,7 +405,8 @@ export default function PricingSection({
                   {plan.tagline}
                 </p>
 
-                <div className="mt-4 pb-4 border-b border-slate-800/80 flex items-baseline gap-2">
+                <div className="mt-4 pb-4 border-b border-slate-800/80 flex flex-col gap-1">
+                  <div className="flex items-baseline gap-2">
                   {isFree ? (
                     <>
                       <span className="text-3xl font-extrabold text-white tabular-nums">
@@ -373,6 +428,15 @@ export default function PricingSection({
                         / {DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}
                       </span>
                     </>
+                  )}
+                  </div>
+                  {!isFree && savingsPct > 0 && perMonthVal !== null && (
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-300">
+                      <span>~{formatCurrency(perMonthVal, currency)}/mo</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px]">
+                        Save {savingsPct}% vs monthly
+                      </span>
+                    </div>
                   )}
                 </div>
 

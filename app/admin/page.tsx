@@ -24,6 +24,20 @@ type AdminTab = 'plans' | 'offer' | 'coupons' | 'users' | 'news';
 
 const DURATION_KEYS = ['1m', '6m', '12m', 'lifetime'] as const;
 
+function toLocalDateTimeInput(dateVal?: string | Date | null): string {
+  if (!dateVal) return '';
+  const d = new Date(dateVal);
+  if (!Number.isFinite(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getTodayEndLocalInput(): string {
+  const d = new Date();
+  d.setHours(23, 59, 0, 0);
+  return toLocalDateTimeInput(d);
+}
+
 export default function AdminPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>('plans');
   const [loading, setLoading] = useState(true);
@@ -40,10 +54,12 @@ export default function AdminPage() {
     offerTargetPlan: 'pro' as 'plus' | 'pro',
     offerLabel: 'Launch Offer',
     offerHeadline: 'Unlock Unlimited Sync & Focus Insights',
-    offerSubtext: 'Limited-time prepaid pass discount across 6M, 1Y & Lifetime passes.',
+    offerSubtext: 'Limited-time one-time prepaid pass discount — ends tonight!',
     offerEndsAt: '',
     offerBannerPngUrl: '',
     offerBannerPublicId: null as string | null,
+    offerCouponCode: '',
+    offerCouponDiscountPercent: '20',
     bumpCampaignId: true,
     durations: {
       '1m': { offerPriceInr: '', offerPriceUsd: '' },
@@ -70,6 +86,9 @@ export default function AdminPage() {
   // Users state
   const [userQuery, setUserQuery] = useState('');
   const [usersList, setUsersList] = useState<any[]>([]);
+  const [tierCounts, setTierCounts] = useState({ pro: 0, plus: 0, free: 0, activeToday: 0, onlineNow: 0 });
+  const [userTierFilter, setUserTierFilter] = useState<'all' | 'active' | 'pro' | 'plus' | 'free'>('all');
+  const [userSortBy, setUserSortBy] = useState<'tier_active' | 'recent'>('tier_active');
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [grantState, setGrantState] = useState<Record<string, { planId: string; durationKey: string }>>({});
@@ -119,9 +138,7 @@ export default function AdminPage() {
           loadedPlans.find((p: any) => p.planId === 'pro') ||
           loadedPlans[1];
         if (holder) {
-          const dtVal = holder.offerEndsAt
-            ? new Date(holder.offerEndsAt).toISOString().slice(0, 16)
-            : '';
+          const dtVal = holder.offerEndsAt ? toLocalDateTimeInput(holder.offerEndsAt) : getTodayEndLocalInput();
           setOfferForm({
             offerActive: Boolean(holder.offerActive),
             offerTargetPlan: holder.offerTargetPlan === 'plus' ? 'plus' : 'pro',
@@ -131,6 +148,11 @@ export default function AdminPage() {
             offerEndsAt: dtVal,
             offerBannerPngUrl: holder.offerBannerPngUrl || '',
             offerBannerPublicId: holder.offerBannerPublicId || null,
+            offerCouponCode: holder.offerCouponCode || '',
+            offerCouponDiscountPercent:
+              holder.offerCouponDiscountPercent != null
+                ? String(holder.offerCouponDiscountPercent)
+                : '20',
             bumpCampaignId: true,
             durations: {
               '1m': {
@@ -162,6 +184,7 @@ export default function AdminPage() {
       if (usersRes.ok) {
         const ud = await usersRes.json();
         setUsersList(ud.users || []);
+        if (ud.tierCounts) setTierCounts(ud.tierCounts);
         setRecentOrders(ud.recentOrders || []);
       }
     } catch {
@@ -244,9 +267,15 @@ export default function AdminPage() {
             offerLabel: offerForm.offerLabel,
             offerHeadline: offerForm.offerHeadline,
             offerSubtext: offerForm.offerSubtext,
-            offerEndsAt: offerForm.offerEndsAt ? new Date(offerForm.offerEndsAt).toISOString() : null,
+            offerEndsAt: offerForm.offerEndsAt
+              ? new Date(offerForm.offerEndsAt).toISOString()
+              : new Date(getTodayEndLocalInput()).toISOString(),
             offerBannerPngUrl: offerForm.offerBannerPngUrl || null,
             offerBannerPublicId: offerForm.offerBannerPublicId || null,
+            offerCouponCode: offerForm.offerCouponCode.trim().toUpperCase() || null,
+            offerCouponDiscountPercent: offerForm.offerCouponCode.trim()
+              ? Number(offerForm.offerCouponDiscountPercent || 20)
+              : null,
             bumpCampaignId: offerForm.bumpCampaignId,
             durations: offerForm.durations,
           },
@@ -255,7 +284,13 @@ export default function AdminPage() {
       const data = await res.json();
       if (res.ok) {
         setPlans(data.plans || plans);
-        showToast('ok', 'Flash offer & campaign spotlight saved!');
+        const updatedHolder = (data.plans || []).find((p: any) => p.offerActive);
+        if (updatedHolder?.offerCampaignId) {
+          try {
+            window.localStorage.removeItem(`grindboard_dismissed_offer_${updatedHolder.offerCampaignId}`);
+          } catch {}
+        }
+        showToast('ok', 'Special Offer & Day-End Token activated!');
       } else {
         showToast('err', data.error || 'Failed to save flash offer.');
       }
@@ -312,6 +347,7 @@ export default function AdminPage() {
       const data = await res.json();
       if (res.ok) {
         setUsersList(data.users || []);
+        if (data.tierCounts) setTierCounts(data.tierCounts);
         setRecentOrders(data.recentOrders || []);
       }
     } finally {
@@ -445,7 +481,7 @@ export default function AdminPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900/70 border border-slate-800 px-4 py-3">
               <div className="text-xs text-slate-300">
-                Recommended student pricing: Plus (₹49 / ₹249 / ₹399 / ₹799) &amp; Pro (₹99 / ₹499 / ₹799 / ₹1,499)
+                Recommended student pricing: Plus (₹30 / ₹149 / ₹249 / ₹499) &amp; Pro (₹59 / ₹279 / ₹499 / ₹999)
               </div>
               <button
                 type="button"
@@ -702,11 +738,48 @@ export default function AdminPage() {
                 </label>
 
                 <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-400">Offer Ends At</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400">Offer Ends At (Day-End Loss Timer)</span>
+                    <button
+                      type="button"
+                      onClick={() => setOfferForm((p) => ({ ...p, offerEndsAt: getTodayEndLocalInput() }))}
+                      className="text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
+                    >
+                      Set Today 11:59 PM
+                    </button>
+                  </div>
                   <input
                     type="datetime-local"
                     value={offerForm.offerEndsAt}
                     onChange={(e) => setOfferForm((p) => ({ ...p, offerEndsAt: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400">Special Token Code (Optional)</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. TODAY30"
+                    value={offerForm.offerCouponCode}
+                    onChange={(e) =>
+                      setOfferForm((p) => ({ ...p, offerCouponCode: e.target.value.toUpperCase() }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white uppercase font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-400">Token Discount (%)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={95}
+                    placeholder="20"
+                    value={offerForm.offerCouponDiscountPercent}
+                    onChange={(e) =>
+                      setOfferForm((p) => ({ ...p, offerCouponDiscountPercent: e.target.value }))
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
                   />
                 </label>
@@ -966,6 +1039,50 @@ export default function AdminPage() {
         {/* TAB 4: USERS & PASSES */}
         {activeTab === 'users' && (
           <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                  Online Now: {tierCounts.onlineNow}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-200 font-semibold">
+                  Active Today: {tierCounts.activeToday}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 font-bold">
+                  Pro: {tierCounts.pro}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 font-bold">
+                  Plus: {tierCounts.plus}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-semibold">
+                  Free: {tierCounts.free}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(['all', 'active', 'pro', 'plus', 'free'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setUserTierFilter(f)}
+                    className={`px-2.5 py-1 rounded-lg font-semibold uppercase cursor-pointer border ${
+                      userTierFilter === f
+                        ? 'bg-sky-400 text-slate-950 border-sky-300 font-bold'
+                        : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    {f === 'active' ? 'Active' : f}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setUserSortBy((s) => (s === 'tier_active' ? 'recent' : 'tier_active'))}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-sky-300 font-semibold cursor-pointer"
+                >
+                  {userSortBy === 'tier_active' ? 'Sort: Tier (Pro→Free)' : 'Sort: Recent'}
+                </button>
+              </div>
+            </div>
+
             <div className="flex gap-2 max-w-lg">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -990,7 +1107,21 @@ export default function AdminPage() {
             </div>
 
             <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-2.5">
-              {usersList.map((u) => {
+              {(() => {
+                const weight: Record<string, number> = { pro: 3, plus: 2, free: 1 };
+                const filtered = usersList.filter((u) => {
+                  if (userTierFilter === 'active') return Boolean(u.isActiveToday || u.isOnlineNow);
+                  if (userTierFilter === 'all') return true;
+                  return u.effectivePlan === userTierFilter;
+                });
+                const sorted = [...filtered].sort((a, b) => {
+                  if (userSortBy === 'tier_active') {
+                    const tw = (weight[b.effectivePlan] || 1) - (weight[a.effectivePlan] || 1);
+                    if (tw !== 0) return tw;
+                  }
+                  return (b.latestActivityMs || 0) - (a.latestActivityMs || 0);
+                });
+                return sorted.map((u) => {
                 const sel = grantState[u.userId] || { planId: 'pro', durationKey: '1m' };
                 return (
                   <div
@@ -998,12 +1129,21 @@ export default function AdminPage() {
                     className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold text-white flex items-center gap-2">
+                      <div className="font-bold text-white flex items-center gap-2 flex-wrap">
                         <span>{u.username}</span>
                         <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 uppercase text-[10px]">
                           {u.effectivePlan}
                           {u.isLifetime ? ' · Lifetime' : ''}
                         </span>
+                        {u.isOnlineNow ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold">
+                            Active Now
+                          </span>
+                        ) : u.isActiveToday ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-[10px]">
+                            Active Today
+                          </span>
+                        ) : null}
                       </div>
                       <div className="text-slate-400 truncate">{u.email || 'No email'}</div>
                       {u.planExpiresAt && !u.isLifetime && (
@@ -1056,7 +1196,8 @@ export default function AdminPage() {
                     </div>
                   </div>
                 );
-              })}
+              });
+              })()}
             </div>
 
             {recentOrders.length > 0 && (

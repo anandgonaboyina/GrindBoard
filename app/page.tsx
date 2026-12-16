@@ -17,7 +17,6 @@ import {
   Minimize,
   Monitor,
   Shield,
-  ShieldAlert,
   Smartphone,
   Sparkles,
   Trophy,
@@ -38,35 +37,6 @@ import {
 } from '@/lib/desktopOverlay';
 
 const WINDOWS_INSTALLER_URL = '/downloads/GrindBoard-Wallpaper-Setup.exe';
-
-function LandingAdminButton() {
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  useEffect(() => {
-    const token =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')
-        : null;
-    if (!token) return;
-    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.user?.isAdmin) setIsAdmin(true);
-      })
-      .catch(() => {});
-  }, []);
-
-  if (!isAdmin) return null;
-  return (
-    <Link
-      href="/admin"
-      className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-sky-300 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 transition-colors"
-    >
-      <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
-      <span>Admin Console</span>
-    </Link>
-  );
-}
 
 const HERO_HEADLINES = [
   {
@@ -561,7 +531,6 @@ export default function CloudLogin() {
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <LandingAdminButton />
             <Link
               href="/pricing"
               className="hidden md:inline-flex px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-900 transition-colors"
