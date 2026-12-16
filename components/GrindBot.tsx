@@ -148,6 +148,7 @@ export default function GrindBot({
     idleOverlayEnabled,
     idleCooldownMins,
     toggleHide,
+    isDemoMode,
   } = useDashboardStore();
 
   const rawIsMobile = useIsMobile(769);
@@ -774,11 +775,11 @@ export default function GrindBot({
       startElemX:
         (isOverlayMode
           ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
-          : resolvedDesktopPos.x) + nudgeX,
+          : (demoDefaultDesktopPos ?? resolvedDesktopPos).x) + nudgeX,
       startElemY:
         (isOverlayMode
           ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
-          : resolvedDesktopPos.y) + nudgeY,
+          : (demoDefaultDesktopPos ?? resolvedDesktopPos).y) + nudgeY,
     };
 
     try {
@@ -871,8 +872,13 @@ export default function GrindBot({
   const tickerItem = pendingToday[tickerIdx % Math.max(1, pendingToday.length)];
   const hrsText = effectiveTodayMins >= 60 ? `${Math.floor(effectiveTodayMins / 60)}h ${effectiveTodayMins % 60}m` : `${effectiveTodayMins}m`;
 
+  const demoDefaultDesktopPos =
+    !isMobile && !isOverlayMode && isDemoMode && !resolvedDesktopPos.isCustom
+      ? { x: 72, y: 14 }
+      : null;
+
   const effectiveDesktopPos = !isMobile && !isOverlayMode
-    ? dragPreviewPos || resolvedDesktopPos
+    ? dragPreviewPos || demoDefaultDesktopPos || resolvedDesktopPos
     : null;
 
   const transformParts: string[] = [];

@@ -5,6 +5,7 @@ import { createJSONStorage, type StateStorage } from 'zustand/middleware';
 export const DEMO_SESSION_META_KEY = 'grindboard_demo_session';
 export const DEMO_INSTANT_FLAG_KEY = 'grindboard_instant_demo';
 export const DEMO_TOUR_PENDING_KEY = 'grindboard_demo_tour_pending';
+export const DEMO_WELCOME_ACK_KEY = 'grindboard_demo_welcome_ack';
 
 export const DEMO_STORAGE_KEYS = {
   dashboard: 'dashboard-storage-demo',
@@ -65,6 +66,7 @@ export function clearDemoSessionStorage(): void {
     window.sessionStorage.removeItem(DEMO_SESSION_META_KEY);
     window.sessionStorage.removeItem(DEMO_INSTANT_FLAG_KEY);
     window.sessionStorage.removeItem(DEMO_TOUR_PENDING_KEY);
+    window.sessionStorage.removeItem(DEMO_WELCOME_ACK_KEY);
     Object.values(DEMO_STORAGE_KEYS).forEach((k) => {
       window.sessionStorage.removeItem(k);
     });

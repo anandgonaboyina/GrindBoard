@@ -404,7 +404,7 @@ export default function Dashboard() {
         <GroupRequestPopup />
         <GlobalBroadcastPopup />
         <GuidedTour />
-        <DemoSessionBar />
+        <DemoSessionBar isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
       </main>
       )}
     </>

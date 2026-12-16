@@ -4,7 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { hasCloudStoreSynced, triggerInstantSave } from '@/store/dashboardStore/sync';
-import { DEMO_TOUR_PENDING_KEY, isDemoSessionActive } from '@/lib/demoSession';
+import { DEMO_TOUR_PENDING_KEY, DEMO_WELCOME_ACK_KEY, isDemoSessionActive } from '@/lib/demoSession';
+import { DEMO_WELCOME_ACK_EVENT } from './modals/DemoSessionBar';
 import { ChevronLeft, ChevronRight, Clock, Flame, Calendar, ListTodo, Sparkles, Settings, CheckCircle2, Map, BarChart2, StickyNote, Timer as TimerIcon, Newspaper, Trophy, Users, Image as ImageIcon, EyeOff, Target, CalendarDays, MonitorPlay, Download, Sliders, ExternalLink, PartyPopper, Check, X, Eye } from 'lucide-react';
 import WallpaperTutorialModal, { WALLPAPER_TUTORIAL_STEPS } from './WallpaperTutorialModal';
 
@@ -269,6 +270,7 @@ export default function GuidedTour() {
 
   // Auto-start tour for new users on initial load (checking cloud DB & local cache)
   const [isReplaying, setIsReplaying] = useState(false);
+  const [showDemoTourPrompt, setShowDemoTourPrompt] = useState(false);
 
   useEffect(() => {
     if (isTourOpen) {
@@ -289,23 +291,27 @@ export default function GuidedTour() {
     let cancelled = false;
     let openTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const triggerDemoPromptIfAcked = () => {
+      if (cancelled || typeof window === 'undefined') return false;
+      const pendingDemoTour = window.sessionStorage.getItem(DEMO_TOUR_PENDING_KEY) === '1';
+      const welcomeAcked = window.sessionStorage.getItem(DEMO_WELCOME_ACK_KEY) === '1';
+      if (pendingDemoTour && welcomeAcked) {
+        try { window.sessionStorage.removeItem(DEMO_TOUR_PENDING_KEY); } catch {}
+        if (!isTourOpen) {
+          useDashboardStore.setState({ isDayStartModalOpen: false, isGrindBotOpen: false });
+          setShowDemoTourPrompt(true);
+        }
+        return true;
+      }
+      return false;
+    };
+
     const tryAutoOpen = () => {
       if (cancelled) return;
 
-      // Demo Mode startup: trigger ONLY Tour Guide cleanly ~400ms after mount
+      // Demo Mode startup: wait until the Demo countdown intro is docked ("Okay"), then ask before starting tour
       if (isDemoSessionActive()) {
-        const pendingDemoTour = typeof window !== 'undefined' && window.sessionStorage.getItem(DEMO_TOUR_PENDING_KEY) === '1';
-        if (pendingDemoTour) {
-          try { window.sessionStorage.removeItem(DEMO_TOUR_PENDING_KEY); } catch {}
-          if (!isTourOpen) {
-            openTimer = setTimeout(() => {
-              if (!cancelled) {
-                useDashboardStore.setState({ isDayStartModalOpen: false, isGrindBotOpen: false });
-                setIsTourOpen(true);
-              }
-            }, 400);
-          }
-        }
+        triggerDemoPromptIfAcked();
         return true;
       }
 
@@ -336,6 +342,22 @@ export default function GuidedTour() {
       return true;
     };
 
+    if (isDemoSessionActive()) {
+      triggerDemoPromptIfAcked();
+      const handleAckEvent = () => {
+        if (openTimer) clearTimeout(openTimer);
+        openTimer = setTimeout(() => {
+          triggerDemoPromptIfAcked();
+        }, 120);
+      };
+      window.addEventListener(DEMO_WELCOME_ACK_EVENT, handleAckEvent);
+      return () => {
+        cancelled = true;
+        if (openTimer) clearTimeout(openTimer);
+        window.removeEventListener(DEMO_WELCOME_ACK_EVENT, handleAckEvent);
+      };
+    }
+
     if (tryAutoOpen()) {
       return () => {
         cancelled = true;
@@ -344,7 +366,23 @@ export default function GuidedTour() {
     }
 
     const poll = setInterval(() => {
-      if (tryAutoOpen()) {
+      if (isDemoSessionActive()) {
+      triggerDemoPromptIfAcked();
+      const handleAckEvent = () => {
+        if (openTimer) clearTimeout(openTimer);
+        openTimer = setTimeout(() => {
+          triggerDemoPromptIfAcked();
+        }, 120);
+      };
+      window.addEventListener(DEMO_WELCOME_ACK_EVENT, handleAckEvent);
+      return () => {
+        cancelled = true;
+        if (openTimer) clearTimeout(openTimer);
+        window.removeEventListener(DEMO_WELCOME_ACK_EVENT, handleAckEvent);
+      };
+    }
+
+    if (tryAutoOpen()) {
         clearInterval(poll);
       }
     }, 300);
@@ -919,6 +957,53 @@ export default function GuidedTour() {
           onClose={() => setIsWallpaperModalOpen(false)}
           initialStep={tourWallpaperStep}
         />
+      </div>,
+      document.body
+    );
+  }
+
+  if (showDemoTourPrompt && !isTourOpen && typeof document !== 'undefined') {
+    return createPortal(
+      <div className="fixed inset-0 z-[99990] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Interactive tour prompt"
+          className="w-full max-w-sm rounded-3xl bg-slate-900/95 border border-slate-800 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-white flex flex-col items-center text-center"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center mb-3">
+            <Sparkles className="w-5 h-5 text-sky-400" />
+          </div>
+          <h3 className="text-lg font-bold tracking-tight text-white">
+            Want to take a quick tour?
+          </h3>
+          <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+            Walk through the Focus Clock, Daily Quests, Notes Manager, and Live Grind Rooms in under a minute.
+          </p>
+          <div className="mt-5 flex items-center gap-2.5 w-full">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDemoTourPrompt(false);
+                setHasSeenOnboarding(true);
+              }}
+              className="flex-1 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Skip
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowDemoTourPrompt(false);
+                useDashboardStore.setState({ isDayStartModalOpen: false, isGrindBotOpen: false });
+                setIsTourOpen(true);
+              }}
+              className="flex-1 px-4 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+            >
+              Yes, Start Tour
+            </button>
+          </div>
+        </div>
       </div>,
       document.body
     );

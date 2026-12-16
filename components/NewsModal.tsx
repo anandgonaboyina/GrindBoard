@@ -8,6 +8,7 @@ import type { NewsPost as AdminNewsPost } from './admin/News/AdminNewsManager';
 import { syncNewsMediaCache } from '@/lib/newsMediaCache';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { getEmbedVideoUrl } from '@/components/NewsCardStack';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 interface NewsPost extends AdminNewsPost {
   mediaUrl?: string; // Kept for backward compatibility with older posts
@@ -17,7 +18,7 @@ interface NewsPost extends AdminNewsPost {
 export default function NewsModal() {
   const { 
     isNewsOpen, toggleNews, hasUnreadNews, setHasUnreadNews,
-    lastSeenNewsTime = 0, updateLastSeenNews, _hasHydrated, theme 
+    lastSeenNewsTime = 0, updateLastSeenNews, _hasHydrated, theme, isDemoMode
   } = useDashboardStore();
 
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
@@ -53,6 +54,11 @@ export default function NewsModal() {
 
   useEffect(() => {
     if (!_hasHydrated) return;
+    if (isDemoMode || isDemoSessionActive()) {
+      setLoading(false);
+      setHasUnreadNews(false);
+      return;
+    }
 
     async function initNews() {
       try {
@@ -104,9 +110,10 @@ export default function NewsModal() {
       } catch (e) { console.error(e); } finally { setLoading(false); }
     }
     initNews();
-  }, [_hasHydrated, lastSeenNewsTime, setHasUnreadNews]);
+  }, [_hasHydrated, lastSeenNewsTime, setHasUnreadNews, isDemoMode]);
 
   useEffect(() => {
+    if (isDemoMode || isDemoSessionActive()) return;
     if (hasUnreadNews && unreadCount > 0 && !hasAutoOpened && !loading && !isRouteAdmin) {
       if (!isNewsOpen) {
         useDashboardStore.setState({ isNewsOpen: true });
@@ -115,7 +122,7 @@ export default function NewsModal() {
       }
       setHasAutoOpened(true);
     }
-  }, [hasUnreadNews, unreadCount, hasAutoOpened, isNewsOpen, loading, isRouteAdmin]);
+  }, [hasUnreadNews, unreadCount, hasAutoOpened, isNewsOpen, loading, isRouteAdmin, isDemoMode]);
 
   useEffect(() => {
     if (!isNewsOpen || !isAutoOpened || timeLeft <= 0) return;
@@ -165,7 +172,7 @@ export default function NewsModal() {
     } catch (e) { console.error(e); toggleNews(); } finally { setMarking(false); }
   };
 
-  if (isRouteAdmin) return null;
+  if (isRouteAdmin || isDemoMode || isDemoSessionActive()) return null;
   if (!isNewsOpen || !mounted || typeof document === 'undefined') return null;
 
   return createPortal(
