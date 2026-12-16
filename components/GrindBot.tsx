@@ -1004,6 +1004,8 @@ export default function GrindBot({
               e.stopPropagation();
               if (isOverlayMode) {
                 onOpenLeaderboard?.();
+              } else if (isTauriDesktop()) {
+                useDashboardStore.getState().setIsLeaderboardModalOpen(true);
               } else {
                 setDesktopLeaderboardOpen(true);
               }
@@ -1054,10 +1056,26 @@ export default function GrindBot({
               : () => useDashboardStore.getState().toggleNotes()
           }
           onOpenTasks={
-            isOverlayMode ? onOpenTasks : () => setDesktopTasksOpen(true)
+            isOverlayMode
+              ? onOpenTasks
+              : () => {
+                  if (isTauriDesktop()) {
+                    useDashboardStore.getState().setIsTasksModalOpen(true);
+                  } else {
+                    setDesktopTasksOpen(true);
+                  }
+                }
           }
           onOpenTimetable={
-            isOverlayMode ? onOpenTimetable : () => setDesktopTimetableOpen(true)
+            isOverlayMode
+              ? onOpenTimetable
+              : () => {
+                  if (isTauriDesktop()) {
+                    useDashboardStore.getState().setIsTimetableModalOpen(true);
+                  } else {
+                    setDesktopTimetableOpen(true);
+                  }
+                }
           }
           onOpenSettings={
             isOverlayMode
@@ -1073,6 +1091,8 @@ export default function GrindBot({
           onOpenRanks={() => {
             if (isOverlayMode) {
               onOpenLeaderboard?.();
+            } else if (isTauriDesktop()) {
+              useDashboardStore.getState().setIsLeaderboardModalOpen(true);
             } else {
               setDesktopLeaderboardOpen(true);
             }

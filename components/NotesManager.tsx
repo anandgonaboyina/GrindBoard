@@ -33,6 +33,10 @@ import {
   NOTES_RECT_STORAGE_KEY,
   useFloatingNotesWindow,
 } from '@/lib/notesWindow';
+import {
+  FloatingNotesDockBubble,
+  NotesSnapEdgePreview,
+} from '@/components/notes/FloatingNotesDockBubble';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -658,9 +662,13 @@ function NotepadModal({
     isMobileModal,
     isFullscreen,
     setIsFullscreen,
+    snapHint,
     snapMaximizeHint,
+    dockState,
+    setDockState,
     windowRect,
     startWindowInteraction,
+    startBubbleInteraction,
     applyQuickSize,
     saveCurrentRect,
   } = useFloatingNotesWindow(NOTES_RECT_STORAGE_KEY, isStandaloneWindow);
@@ -1280,6 +1288,27 @@ function NotepadModal({
 
       <input type="file" accept=".json" ref={fileInputRef} onChange={handleRestore} className="hidden" />
 
+      <NotesSnapEdgePreview snapHint={snapHint} />
+
+      {dockState && !isMobileModal && !isStandaloneWindow ? (
+        <FloatingNotesDockBubble
+          dockState={dockState}
+          title={activeNote?.title || 'Notes'}
+          kind="notes"
+          isLight={isLight}
+          onBubblePointerDown={startBubbleInteraction}
+          onExpand={() => setDockState(null)}
+          onClose={() => {
+            if (typeof window !== 'undefined' && activeNote?.id) {
+              localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
+            }
+            saveCurrentRect();
+            setDockState(null);
+            setIsMobileDrawerOpen(false);
+            toggleNotes();
+          }}
+        />
+      ) : (
       <div
         ref={modalCardRef}
         data-overlay-interactive="true"
@@ -2087,6 +2116,7 @@ function NotepadModal({
           </>
         )}
       </div>
+      )}
 
       <ConfirmationModal
         isOpen={confirmModal.isOpen}

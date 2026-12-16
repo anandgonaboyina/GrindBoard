@@ -16,15 +16,22 @@ import {
   OVERLAY_DASHBOARD_READY_KEY,
   OverlayCommand,
   OverlayDashboardSnapshot,
+  SHARED_MODALS_STATE_KEY,
+  SharedOverlayModalsState,
   broadcastOverlayMessage,
+  hasAnySharedOverlayModalOpen,
   isTauriDesktop,
+  pickSharedOverlayModalsState,
   readOverlayWidgetsConfig,
+  readSharedOverlayModalsState,
   saveOverlayWidgetsConfig,
   setIdleNudgeActiveState,
+  sharedModalsEqual,
   startFreshAppLocalSession,
   tauriInvoke,
   writeIdleLastFocusAt,
   writeOverlaySnapshot,
+  writeSharedOverlayModalsState,
 } from '@/lib/desktopOverlay';
 
 function buildSnapshot(): OverlayDashboardSnapshot {
@@ -66,6 +73,9 @@ export default function OverlaySyncBridge({
 }) {
   const onNextWallpaperRef = useRef(onNextWallpaper);
   onNextWallpaperRef.current = onNextWallpaper;
+  const lastSyncedModalsRef = useRef<SharedOverlayModalsState>(
+    pickSharedOverlayModalsState(useDashboardStore.getState()),
+  );
 
   // Gate overlay creation/visibility behind authenticated dashboard + LoadingScreen completion
   useEffect(() => {
@@ -141,6 +151,23 @@ export default function OverlaySyncBridge({
     if (typeof window === 'undefined') return;
     startFreshAppLocalSession();
     attachGlobalAudioUnlockListeners();
+    if (isTauriDesktop()) {
+      void tauriInvoke('set_overlay_modals_open', { open: false });
+    }
+
+    const initialModals = pickSharedOverlayModalsState(useDashboardStore.getState());
+    lastSyncedModalsRef.current = initialModals;
+    writeSharedOverlayModalsState(initialModals, 'main');
+
+    const unsubModals = useDashboardStore.subscribe((state) => {
+      const next = pickSharedOverlayModalsState(state);
+      if (sharedModalsEqual(lastSyncedModalsRef.current, next)) return;
+      lastSyncedModalsRef.current = next;
+      writeSharedOverlayModalsState(next, 'main');
+      if (isTauriDesktop()) {
+        void tauriInvoke('set_overlay_modals_open', { open: hasAnySharedOverlayModalOpen(next) });
+      }
+    });
 
     if (isTauriDesktop()) {
       tauriInvoke('get_overlay_widgets').then((rustCfg: unknown) => {
@@ -317,6 +344,23 @@ export default function OverlaySyncBridge({
             connectInitialTab: 'leaderboard',
           });
           break;
+        case 'SHARED_MODALS_SYNC': {
+          if (msg.sender === 'main') break;
+          lastSyncedModalsRef.current = msg.state;
+          useDashboardStore.setState({
+            isNotesOpen: msg.state.isNotesOpen,
+            isPlansOpen: msg.state.isPlansOpen,
+            isStatsOpen: msg.state.isStatsOpen,
+            isSettingsOpen: msg.state.isSettingsOpen,
+            isTasksModalOpen: msg.state.isTasksModalOpen,
+            isTimetableModalOpen: msg.state.isTimetableModalOpen,
+            isLeaderboardModalOpen: msg.state.isLeaderboardModalOpen,
+            settingsActiveTab: msg.state.settingsActiveTab,
+            connectInitialTab: msg.state.connectInitialTab,
+            viewingFriend: msg.state.viewingFriend,
+          });
+          break;
+        }
         case 'STORE_REHYDRATE':
           if (msg.target === 'notes') {
             void useNoteStore.persist.rehydrate();
@@ -350,6 +394,23 @@ export default function OverlaySyncBridge({
         void useTaskStore.persist.rehydrate();
       } else if (ev.key === 'timetable-storage') {
         void useTimetableStore.persist.rehydrate();
+      } else if (ev.key === SHARED_MODALS_STATE_KEY) {
+        const remote = readSharedOverlayModalsState();
+        if (remote && !sharedModalsEqual(lastSyncedModalsRef.current, remote)) {
+          lastSyncedModalsRef.current = remote;
+          useDashboardStore.setState({
+            isNotesOpen: remote.isNotesOpen,
+            isPlansOpen: remote.isPlansOpen,
+            isStatsOpen: remote.isStatsOpen,
+            isSettingsOpen: remote.isSettingsOpen,
+            isTasksModalOpen: remote.isTasksModalOpen,
+            isTimetableModalOpen: remote.isTimetableModalOpen,
+            isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
+            settingsActiveTab: remote.settingsActiveTab,
+            connectInitialTab: remote.connectInitialTab,
+            viewingFriend: remote.viewingFriend,
+          });
+        }
       }
     };
     window.addEventListener('storage', onStorage);
@@ -363,6 +424,7 @@ export default function OverlaySyncBridge({
     window.addEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
 
     return () => {
+      unsubModals();
       channel?.close();
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('grindboard-tray-overlay-sync', onTauriTraySync);

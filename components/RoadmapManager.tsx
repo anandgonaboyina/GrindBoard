@@ -1604,8 +1604,8 @@ export default function RoadmapManager() {
 
       {/* --- POLISHED SWITCHER MODAL --- */}
       {isRoadmapSwitcherOpen && (
-        <div className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs" onClick={() => setIsRoadmapSwitcherOpen(false)}>
-          <div className={`rounded-2xl p-4 sm:p-5 w-full sm:w-[440px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`} onClick={e => e.stopPropagation()}>
+        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs" onClick={() => setIsRoadmapSwitcherOpen(false)}>
+          <div data-overlay-interactive="true" className={`rounded-2xl p-4 sm:p-5 w-full sm:w-[440px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`} onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h2 className={`text-sm sm:text-base font-black uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white'}`}>Your Plans</h2>
               <button onClick={() => setIsRoadmapSwitcherOpen(false)} className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-400 hover:bg-slate-100' : 'text-slate-500 hover:bg-slate-800'}`}>
@@ -1640,8 +1640,8 @@ export default function RoadmapManager() {
 
       {/* --- EDIT TITLE MODAL --- */}
       {editingNode && (
-        <div className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs">
-          <div className={`rounded-2xl p-5 w-full sm:w-[400px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`}>
+        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs">
+          <div data-overlay-interactive="true" className={`rounded-2xl p-5 w-full sm:w-[400px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`}>
             <h2 className={`text-base font-black mb-4 ${isLight ? 'text-slate-800' : 'text-white'}`}>Edit Title</h2>
             <input
               type="text"

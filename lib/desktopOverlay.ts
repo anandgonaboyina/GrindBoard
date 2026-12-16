@@ -50,6 +50,34 @@ export interface OverlayDashboardSnapshot {
   updatedAt: number;
 }
 
+export type SharedSettingsTab =
+  | 'preferences'
+  | 'data'
+  | 'about'
+  | 'focus'
+  | 'sound'
+  | 'credits'
+  | 'connect'
+  | 'update'
+  | 'wallpaper'
+  | 'quotes'
+  | 'manifestation';
+
+export type SharedConnectTab = 'profile' | 'friends' | 'leaderboard' | 'groups';
+
+export interface SharedOverlayModalsState {
+  isNotesOpen: boolean;
+  isPlansOpen: boolean;
+  isSettingsOpen: boolean;
+  settingsActiveTab?: SharedSettingsTab;
+  connectInitialTab?: SharedConnectTab;
+  isStatsOpen: boolean;
+  viewingFriend: any;
+  isTasksModalOpen: boolean;
+  isTimetableModalOpen: boolean;
+  isLeaderboardModalOpen: boolean;
+}
+
 export type OverlayCommand =
   | { type: 'OVERLAY_CONFIG_UPDATED'; config: OverlayWidgetsConfig }
   | { type: 'DASHBOARD_SNAPSHOT'; snapshot: OverlayDashboardSnapshot }
@@ -87,7 +115,10 @@ export type OverlayCommand =
   | { type: 'SQUEEZE_IDLE_OVERLAY'; ts?: number }
   | { type: 'IDLE_SQUEEZE_ANIM'; ts: number }
   | { type: 'IDLE_START_FOCUS'; mins?: number }
+  | { type: 'SHARED_MODALS_SYNC'; state: SharedOverlayModalsState; sender: 'main' | 'overlay' }
   | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' };
+
+export const SHARED_MODALS_STATE_KEY = 'grindboard_shared_overlay_modals_v1';
 
 export const OVERLAY_WIDGETS_STORAGE_KEY = 'grindboard_overlay_widgets';
 export const OVERLAY_SNAPSHOT_STORAGE_KEY = 'grindboard_overlay_snapshot';
@@ -112,9 +143,78 @@ export function startFreshAppLocalSession(): string {
       localStorage.setItem(APP_LOCAL_SESSION_ID_KEY, id);
       localStorage.removeItem(SESSION_ROADMAP_NOTE_KEY);
       localStorage.removeItem(PENDING_ROADMAP_RESTORE_NOTE_KEY);
+      localStorage.removeItem(SHARED_MODALS_STATE_KEY);
+      localStorage.removeItem('grindboard_notes_window_rect_dock');
+      localStorage.removeItem('grindboard_roadmap_notes_window_rect_dock');
     } catch {}
   }
   return id;
+}
+
+export function pickSharedOverlayModalsState(state: Record<string, any>): SharedOverlayModalsState {
+  return {
+    isNotesOpen: Boolean(state.isNotesOpen),
+    isPlansOpen: Boolean(state.isPlansOpen),
+    isSettingsOpen: Boolean(state.isSettingsOpen),
+    settingsActiveTab: state.settingsActiveTab || 'preferences',
+    connectInitialTab: state.connectInitialTab,
+    isStatsOpen: Boolean(state.isStatsOpen),
+    viewingFriend: state.viewingFriend ?? null,
+    isTasksModalOpen: Boolean(state.isTasksModalOpen),
+    isTimetableModalOpen: Boolean(state.isTimetableModalOpen),
+    isLeaderboardModalOpen: Boolean(state.isLeaderboardModalOpen),
+  };
+}
+
+export function hasAnySharedOverlayModalOpen(s: SharedOverlayModalsState): boolean {
+  return Boolean(
+    s.isNotesOpen ||
+      s.isPlansOpen ||
+      s.isSettingsOpen ||
+      s.isStatsOpen ||
+      s.isTasksModalOpen ||
+      s.isTimetableModalOpen ||
+      s.isLeaderboardModalOpen,
+  );
+}
+
+export function sharedModalsEqual(a: SharedOverlayModalsState, b: SharedOverlayModalsState): boolean {
+  return (
+    a.isNotesOpen === b.isNotesOpen &&
+    a.isPlansOpen === b.isPlansOpen &&
+    a.isSettingsOpen === b.isSettingsOpen &&
+    a.settingsActiveTab === b.settingsActiveTab &&
+    a.connectInitialTab === b.connectInitialTab &&
+    a.isStatsOpen === b.isStatsOpen &&
+    (a.viewingFriend?.username || a.viewingFriend?.id || null) ===
+      (b.viewingFriend?.username || b.viewingFriend?.id || null) &&
+    a.isTasksModalOpen === b.isTasksModalOpen &&
+    a.isTimetableModalOpen === b.isTimetableModalOpen &&
+    a.isLeaderboardModalOpen === b.isLeaderboardModalOpen
+  );
+}
+
+export function readSharedOverlayModalsState(): SharedOverlayModalsState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(SHARED_MODALS_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SharedOverlayModalsState>;
+    return pickSharedOverlayModalsState(parsed as Record<string, any>);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSharedOverlayModalsState(
+  state: SharedOverlayModalsState,
+  sender: 'main' | 'overlay',
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(SHARED_MODALS_STATE_KEY, JSON.stringify(state));
+  } catch {}
+  broadcastOverlayMessage({ type: 'SHARED_MODALS_SYNC', state, sender });
 }
 
 export function getAppLocalSessionId(): string {

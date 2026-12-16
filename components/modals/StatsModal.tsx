@@ -645,11 +645,13 @@ export default function StatsModal() {
         <div
           role="dialog"
           aria-modal="true"
+          data-portal-modal="true"
           aria-label={`${viewingFriend.username}'s Timetable`}
           className="fixed inset-0 z-[10005] flex flex-col items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in"
           onClick={() => setShowFriendTimetable(false)}
         >
           <div
+            data-overlay-interactive="true"
             className="w-full max-w-4xl relative animate-in zoom-in-95"
             onClick={(e) => e.stopPropagation()}
           >

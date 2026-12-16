@@ -423,6 +423,12 @@ export const useDashboardStore = create<DashboardState>()(
 
       isStatsOpen: false,
       toggleStats: () => set((state) => ({ isStatsOpen: !state.isStatsOpen })),
+      isTasksModalOpen: false,
+      setIsTasksModalOpen: (open) => set({ isTasksModalOpen: open }),
+      isTimetableModalOpen: false,
+      setIsTimetableModalOpen: (open) => set({ isTimetableModalOpen: open }),
+      isLeaderboardModalOpen: false,
+      setIsLeaderboardModalOpen: (open) => set({ isLeaderboardModalOpen: open }),
 
       isTimerOpen: false,
       toggleTimer: () => set((state) => {
@@ -809,7 +815,8 @@ export const useDashboardStore = create<DashboardState>()(
       migrate: (persistedState: any, version: number) => { if (version < 2) { if (!persistedState.hideConfig) persistedState.hideConfig = {}; } return persistedState; },
       partialize: (state) => Object.fromEntries(
         Object.entries(state).filter(([key]) => ![
-          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
+          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'isTasksModalOpen',
+          'isTimetableModalOpen', 'isLeaderboardModalOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
           'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',
@@ -820,7 +827,8 @@ export const useDashboardStore = create<DashboardState>()(
       merge: (persistedState: any, currentState: DashboardState) => {
         if (!persistedState) return currentState;
         const transientKeys = [
-          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger',
+          'isQuotePopupOpen', 'currentQuote', 'isTaskManagerOpen', 'isStatsOpen', 'isTasksModalOpen',
+          'isTimetableModalOpen', 'isLeaderboardModalOpen', 'timerTrigger',
           'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen',
           'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated',
           'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',

@@ -9,6 +9,13 @@ export interface NotesWindowRect {
   height: number;
 }
 
+export type NotesDockSide = 'left' | 'right';
+export interface NotesDockState {
+  side: NotesDockSide;
+  y: number;
+}
+export type NotesSnapHint = 'maximize' | 'dock-left' | 'dock-right' | null;
+
 export const NOTES_RECT_STORAGE_KEY = 'grindboard_notes_window_rect';
 export const ROADMAP_NOTES_RECT_STORAGE_KEY = 'grindboard_roadmap_notes_window_rect';
 export const MIN_NOTES_WIDTH = 380;
@@ -62,10 +69,44 @@ export function saveNotesRect(
   } catch {}
 }
 
+export function clampDockY(y: number, availH = 800): number {
+  const maxY = Math.max(76, availH - 96);
+  return Math.max(72, Math.min(maxY, Math.round(y)));
+}
+
+export function readSavedDockState(storageKey: string, availH?: number): NotesDockState | null {
+  if (typeof window === 'undefined') return null;
+  const vh = availH ?? (window.innerHeight || 800);
+  try {
+    const raw = localStorage.getItem(`${storageKey}_dock`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NotesDockState>;
+    if (parsed.side === 'left' || parsed.side === 'right') {
+      return {
+        side: parsed.side,
+        y: clampDockY(typeof parsed.y === 'number' ? parsed.y : Math.round(vh / 2), vh),
+      };
+    }
+  } catch {}
+  return null;
+}
+
+export function saveDockState(dock: NotesDockState | null, storageKey: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (dock) {
+      localStorage.setItem(`${storageKey}_dock`, JSON.stringify(dock));
+    } else {
+      localStorage.removeItem(`${storageKey}_dock`);
+    }
+  } catch {}
+}
+
 /**
  * Shared desktop/overlay floating window controller:
- * drag-to-move, edge/corner resize, localStorage persistence, and
- * Windows-style drag-to-top-edge maximize + drag-down restore.
+ * drag-to-move, edge/corner resize, localStorage persistence,
+ * Windows-style drag-to-top-edge snap maximize + drag-down restore,
+ * and Android-style left/right side-edge bubble docking.
  */
 export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = false) {
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
@@ -76,10 +117,27 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
   const isMobileModal = isMobileViewport && !isStandaloneWindow && !isOverlayRoute;
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [snapMaximizeHint, setSnapMaximizeHint] = useState(false);
-  const snapMaximizeHintRef = useRef(false);
+  const [snapHint, setSnapHint] = useState<NotesSnapHint>(null);
+  const snapHintRef = useRef<NotesSnapHint>(null);
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
+
+  const [dockState, setDockStateRaw] = useState<NotesDockState | null>(() =>
+    readSavedDockState(storageKey),
+  );
+  const dockStateRef = useRef<NotesDockState | null>(dockState);
+  dockStateRef.current = dockState;
+
+  const updateDockState = (next: NotesDockState | null) => {
+    dockStateRef.current = next;
+    setDockStateRaw(next);
+    saveDockState(next, storageKey);
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+      });
+    }
+  };
 
   const [windowRect, setWindowRect] = useState<NotesWindowRect>(() => {
     const isOv =
@@ -103,10 +161,21 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     startScreenY: number;
     startClientX: number;
     startClientY: number;
+    lastCurY: number;
     startRect: NotesWindowRect;
     startedFullscreen: boolean;
     capturedEl: HTMLElement | null;
     pointerId: number;
+  } | null>(null);
+
+  const bubbleDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startY: number;
+    side: NotesDockSide;
+    moved: boolean;
+    capturedEl: HTMLElement | null;
   } | null>(null);
 
   const getBoundsContainer = () => {
@@ -133,6 +202,9 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
   useEffect(() => {
     const { w, h } = getBoundsContainer();
     setWindowRect(readSavedNotesRect(w, h, storageKey));
+    const savedDock = readSavedDockState(storageKey, h);
+    dockStateRef.current = savedDock;
+    setDockStateRaw(savedDock);
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
       const id = requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
@@ -162,17 +234,51 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
       }
     };
     const onPointerMove = (e: PointerEvent) => {
+      const bDrag = bubbleDragRef.current;
+      if (bDrag) {
+        const dx = e.clientX - bDrag.startClientX;
+        const dy = e.clientY - bDrag.startClientY;
+        if (!bDrag.moved && Math.hypot(dx, dy) > 5) {
+          bDrag.moved = true;
+        }
+        if (bDrag.moved) {
+          const pulledInward =
+            (bDrag.side === 'left' && dx > 64) ||
+            (bDrag.side === 'right' && dx < -64);
+          if (pulledInward) {
+            bubbleDragRef.current = null;
+            if (bDrag.capturedEl) {
+              try {
+                bDrag.capturedEl.releasePointerCapture(bDrag.pointerId);
+              } catch {}
+            }
+            updateDockState(null);
+            emitDragState(false);
+            return;
+          }
+          const { h } = getBoundsContainer();
+          const nextDock: NotesDockState = {
+            side: bDrag.side,
+            y: clampDockY(bDrag.startY + dy, h),
+          };
+          dockStateRef.current = nextDock;
+          setDockStateRaw(nextDock);
+        }
+        return;
+      }
+
       const act = interactionRef.current;
       if (!act) return;
       const dx = isStandaloneWindow ? e.screenX - act.startScreenX : e.clientX - act.startClientX;
       const dy = isStandaloneWindow ? e.screenY - act.startScreenY : e.clientY - act.startClientY;
       const s = act.startRect;
       if (act.mode === 'drag') {
+        const curX = isStandaloneWindow ? e.screenX : e.clientX;
+        const curY = isStandaloneWindow ? e.screenY : e.clientY;
+        act.lastCurY = curY;
         if (act.startedFullscreen) {
           if (dy < 16) return;
           const { w, h } = getBoundsContainer();
-          const curX = isStandaloneWindow ? e.screenX : e.clientX;
-          const curY = isStandaloneWindow ? e.screenY : e.clientY;
           const restoredRect = clampNotesRect(
             {
               width: s.width,
@@ -190,19 +296,30 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
           act.startClientX = e.clientX;
           act.startClientY = e.clientY;
           setIsFullscreen(false);
-          setSnapMaximizeHint(false);
-          snapMaximizeHintRef.current = false;
+          setSnapHint(null);
+          snapHintRef.current = null;
           applyFloatingRect(restoredRect, false, false);
           return;
         }
-        const curY = isStandaloneWindow ? e.screenY : e.clientY;
+        const { w: boundsW } = getBoundsContainer();
+        const nextX = s.x + dx;
         const nextY = s.y + dy;
-        const nearTop = curY <= 44 || (nextY <= 10 && dy <= -24);
-        if (snapMaximizeHintRef.current !== nearTop) {
-          snapMaximizeHintRef.current = nearTop;
-          setSnapMaximizeHint(nearTop);
+        let nextSnap: NotesSnapHint = null;
+        if (curY <= 44 || (nextY <= 10 && dy <= -24)) {
+          nextSnap = 'maximize';
+        } else if (!isStandaloneWindow && (curX <= 48 || (nextX <= 10 && dx <= -24))) {
+          nextSnap = 'dock-left';
+        } else if (
+          !isStandaloneWindow &&
+          (curX >= boundsW - 48 || (nextX + s.width >= boundsW - 10 && dx >= 24))
+        ) {
+          nextSnap = 'dock-right';
         }
-        applyFloatingRect({ ...s, x: s.x + dx, y: nextY }, false, false);
+        if (snapHintRef.current !== nextSnap) {
+          snapHintRef.current = nextSnap;
+          setSnapHint(nextSnap);
+        }
+        applyFloatingRect({ ...s, x: nextX, y: nextY }, false, false);
       } else {
         const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
         const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;
@@ -210,6 +327,23 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
       }
     };
     const onPointerUp = () => {
+      const bDrag = bubbleDragRef.current;
+      if (bDrag) {
+        bubbleDragRef.current = null;
+        if (bDrag.capturedEl) {
+          try {
+            bDrag.capturedEl.releasePointerCapture(bDrag.pointerId);
+          } catch {}
+        }
+        if (!bDrag.moved) {
+          updateDockState(null);
+        } else if (dockStateRef.current) {
+          saveDockState(dockStateRef.current, storageKey);
+        }
+        emitDragState(false);
+        return;
+      }
+
       const act = interactionRef.current;
       if (!act) return;
       interactionRef.current = null;
@@ -218,10 +352,20 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
           act.capturedEl.releasePointerCapture(act.pointerId);
         } catch {}
       }
-      if (snapMaximizeHintRef.current) {
-        snapMaximizeHintRef.current = false;
-        setSnapMaximizeHint(false);
+      const chosenSnap = snapHintRef.current;
+      snapHintRef.current = null;
+      setSnapHint(null);
+      if (chosenSnap === 'maximize') {
+        updateDockState(null);
         setIsFullscreen(true);
+      } else if (chosenSnap === 'dock-left' || chosenSnap === 'dock-right') {
+        const { h } = getBoundsContainer();
+        saveNotesRect(act.startRect, storageKey);
+        setIsFullscreen(false);
+        updateDockState({
+          side: chosenSnap === 'dock-left' ? 'left' : 'right',
+          y: clampDockY(act.lastCurY - 22, h),
+        });
       } else {
         saveNotesRect(windowRectRef.current, storageKey);
       }
@@ -264,6 +408,7 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
       startScreenY: e.screenY,
       startClientX: e.clientX,
       startClientY: e.clientY,
+      lastCurY: isStandaloneWindow ? e.screenY : e.clientY,
       startRect: windowRectRef.current,
       startedFullscreen: isFullscreenRef.current,
       capturedEl: el,
@@ -274,8 +419,33 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     }
   };
 
+  const startBubbleInteraction = (e: React.PointerEvent<HTMLElement>) => {
+    if (isMobileModal || !dockStateRef.current) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button[data-no-drag="true"]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.currentTarget;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {}
+    bubbleDragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startY: dockStateRef.current.y,
+      side: dockStateRef.current.side,
+      moved: false,
+      capturedEl: el,
+    };
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      window.dispatchEvent(new CustomEvent('grindboard-notes-drag-state', { detail: { active: true } }));
+    }
+  };
+
   const applyQuickSize = (preset: 'S' | 'M' | 'L') => {
     setIsFullscreen(false);
+    updateDockState(null);
     const dims =
       preset === 'S'
         ? { width: 540, height: 460 }
@@ -289,10 +459,14 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     isMobileModal,
     isFullscreen,
     setIsFullscreen,
-    snapMaximizeHint,
+    snapHint,
+    snapMaximizeHint: snapHint === 'maximize',
+    dockState,
+    setDockState: updateDockState,
     windowRect,
     windowRectRef,
     startWindowInteraction,
+    startBubbleInteraction,
     applyQuickSize,
     saveCurrentRect: () => saveNotesRect(windowRectRef.current, storageKey),
   };

@@ -15,15 +15,23 @@ import {
   OverlayDashboardSnapshot,
   OverlayInteractiveRect,
   OverlayWidgetsConfig,
+  SHARED_MODALS_STATE_KEY,
+  SharedOverlayModalsState,
   broadcastOverlayMessage,
+  hasAnySharedOverlayModalOpen,
   isTauriDesktop,
   normalizeOverlayWidgetsConfig,
+  pickSharedOverlayModalsState,
   readOverlaySnapshot,
   readOverlayWidgetsConfig,
+  readSharedOverlayModalsState,
   resolveCompanionScreenPos,
+  sharedModalsEqual,
   tauriInvoke,
   useCompanionOverlayLayout,
+  useDesktopOverlayVisibility,
   useTopPillLayout,
+  writeSharedOverlayModalsState,
 } from '@/lib/desktopOverlay';
 
 const DynamicTopFloatingPill = dynamic(
@@ -114,14 +122,22 @@ export default function OverlayPage() {
   const [isPillExpanded, setIsPillExpanded] = useState(false);
   const [isCompanionFullscreen, setIsCompanionFullscreen] = useState(false);
   const [isCompanionRadialMenuOpen, setIsCompanionRadialMenuOpen] = useState(false);
-  const [isTasksModalOpen, setIsTasksModalOpen] = useState(false);
-  const [isTimetableModalOpen, setIsTimetableModalOpen] = useState(false);
-  const [isLeaderboardModalOpen, setIsLeaderboardModalOpen] = useState(false);
 
+  const isTasksModalOpen = useDashboardStore((s) => s.isTasksModalOpen);
+  const setIsTasksModalOpen = useDashboardStore((s) => s.setIsTasksModalOpen);
+  const isTimetableModalOpen = useDashboardStore((s) => s.isTimetableModalOpen);
+  const setIsTimetableModalOpen = useDashboardStore((s) => s.setIsTimetableModalOpen);
+  const isLeaderboardModalOpen = useDashboardStore((s) => s.isLeaderboardModalOpen);
+  const setIsLeaderboardModalOpen = useDashboardStore((s) => s.setIsLeaderboardModalOpen);
   const isNotesOpen = useDashboardStore((s) => s.isNotesOpen);
   const isPlansOpen = useDashboardStore((s) => s.isPlansOpen);
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
+  const { plainDesktop } = useDesktopOverlayVisibility();
+
+  const lastSyncedModalsRef = useRef<SharedOverlayModalsState>(
+    pickSharedOverlayModalsState(useDashboardStore.getState()),
+  );
 
   const shrinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevExpandedAnyRef = useRef(false);
@@ -167,9 +183,54 @@ export default function OverlayPage() {
     void loadBounds();
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
 
+    const applyRemoteModals = (remote: SharedOverlayModalsState) => {
+      lastSyncedModalsRef.current = remote;
+      useDashboardStore.setState({
+        isNotesOpen: remote.isNotesOpen,
+        isPlansOpen: remote.isPlansOpen,
+        isStatsOpen: remote.isStatsOpen,
+        isSettingsOpen: remote.isSettingsOpen,
+        isTasksModalOpen: remote.isTasksModalOpen,
+        isTimetableModalOpen: remote.isTimetableModalOpen,
+        isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
+        settingsActiveTab: remote.settingsActiveTab,
+        connectInitialTab: remote.connectInitialTab,
+        viewingFriend: remote.viewingFriend,
+      });
+      if (remote.isNotesOpen) {
+        void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
+      }
+      if (remote.isTasksModalOpen) {
+        void import('@/store/taskStore').then((m) => m.useTaskStore.persist.rehydrate());
+      }
+      if (remote.isTimetableModalOpen) {
+        void import('@/store/timetableStore').then((m) => m.useTimetableStore.persist.rehydrate());
+      }
+    };
+
+    const initialShared = readSharedOverlayModalsState();
+    if (initialShared) {
+      applyRemoteModals(initialShared);
+    }
+
+    const unsubModals = useDashboardStore.subscribe((state) => {
+      const next = pickSharedOverlayModalsState(state);
+      if (sharedModalsEqual(lastSyncedModalsRef.current, next)) return;
+      lastSyncedModalsRef.current = next;
+      writeSharedOverlayModalsState(next, 'overlay');
+      if (isTauriDesktop()) {
+        void tauriInvoke('set_overlay_modals_open', { open: hasAnySharedOverlayModalOpen(next) });
+      }
+    });
+
     const onStorage = (e: StorageEvent) => {
       if (e.key === OVERLAY_DASHBOARD_READY_KEY || e.key === 'dashboard_sync_token' || e.key === 'token') {
         setIsDashboardReady(readIsDashboardAuthorizedReady());
+      } else if (e.key === SHARED_MODALS_STATE_KEY) {
+        const remote = readSharedOverlayModalsState();
+        if (remote && !sharedModalsEqual(lastSyncedModalsRef.current, remote)) {
+          applyRemoteModals(remote);
+        }
       } else if (e.key === OVERLAY_WIDGETS_STORAGE_KEY && e.newValue) {
         try {
           setConfig(normalizeOverlayWidgetsConfig(JSON.parse(e.newValue)));
@@ -203,6 +264,10 @@ export default function OverlayPage() {
           setSnapshot(msg.snapshot);
         } else if (msg?.type === 'OVERLAY_CONFIG_UPDATED') {
           setConfig(normalizeOverlayWidgetsConfig(msg.config));
+        } else if (msg?.type === 'SHARED_MODALS_SYNC') {
+          if (msg.sender !== 'overlay') {
+            applyRemoteModals(msg.state);
+          }
         } else if (msg?.type === 'STORE_REHYDRATE') {
           if (msg.target === 'notes') {
             void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
@@ -218,6 +283,7 @@ export default function OverlayPage() {
     }
 
     return () => {
+      unsubModals();
       window.removeEventListener('storage', onStorage);
       channel?.close();
     };
@@ -490,12 +556,22 @@ export default function OverlayPage() {
       // Close all Companion menus/modals and Top Pill drawer except floating Notes when clicking outside onto background/other apps
       setIsPillExpanded(false);
       setIsCompanionRadialMenuOpen(false);
-      setIsTasksModalOpen(false);
-      setIsTimetableModalOpen(false);
-      setIsLeaderboardModalOpen(false);
       useDashboardStore.setState((s) =>
-        s.isGrindBotOpen || s.isStatsOpen || s.isSettingsOpen
-          ? { isGrindBotOpen: false, isStatsOpen: false, isSettingsOpen: false, viewingFriend: null }
+        s.isGrindBotOpen ||
+        s.isStatsOpen ||
+        s.isSettingsOpen ||
+        s.isTasksModalOpen ||
+        s.isTimetableModalOpen ||
+        s.isLeaderboardModalOpen
+          ? {
+              isGrindBotOpen: false,
+              isStatsOpen: false,
+              isSettingsOpen: false,
+              isTasksModalOpen: false,
+              isTimetableModalOpen: false,
+              isLeaderboardModalOpen: false,
+              viewingFriend: null,
+            }
           : s,
       );
     };
@@ -510,7 +586,7 @@ export default function OverlayPage() {
       window.removeEventListener('grindboard-notes-drag-state', onNotesDragState);
       window.removeEventListener('grindboard-overlay-outside-click', onOutsideClick);
     };
-  }, [config, syncLayoutToTauri]);
+  }, [config, plainDesktop, syncLayoutToTauri]);
 
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
@@ -554,7 +630,7 @@ export default function OverlayPage() {
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >
-      {config.topPill && !isCompanionFullscreen && (
+      {config.topPill && !plainDesktop && !isCompanionFullscreen && (
         <div
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
@@ -580,7 +656,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {config.companion && (
+      {config.companion && !plainDesktop && (
         <div
           style={{
             left: compX - activeOrigin.x,

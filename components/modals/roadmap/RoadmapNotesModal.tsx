@@ -25,6 +25,10 @@ import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExpo
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
 import { ROADMAP_NOTES_RECT_STORAGE_KEY, useFloatingNotesWindow } from '@/lib/notesWindow';
+import {
+  FloatingNotesDockBubble,
+  NotesSnapEdgePreview,
+} from '@/components/notes/FloatingNotesDockBubble';
 
 interface RoadmapNotesModalProps {
   note: RoadmapItem;
@@ -127,9 +131,13 @@ export default function RoadmapNotesModal({
     isMobileModal,
     isFullscreen,
     setIsFullscreen,
+    snapHint,
     snapMaximizeHint,
+    dockState,
+    setDockState,
     windowRect,
     startWindowInteraction,
+    startBubbleInteraction,
     applyQuickSize,
     saveCurrentRect,
   } = useFloatingNotesWindow(ROADMAP_NOTES_RECT_STORAGE_KEY, false);
@@ -920,6 +928,27 @@ export default function RoadmapNotesModal({
         .notes-scope .katex { font-size: 1.08em; }
       `}</style>
 
+      <NotesSnapEdgePreview snapHint={snapHint} />
+
+      {dockState && !isMobileModal ? (
+        <FloatingNotesDockBubble
+          dockState={dockState}
+          title={liveNote.title || 'Roadmap Notes'}
+          kind="roadmap"
+          isLight={isLight}
+          onBubblePointerDown={startBubbleInteraction}
+          onExpand={() => setDockState(null)}
+          onClose={() => {
+            if (autoSaveTimerRef.current) {
+              clearTimeout(autoSaveTimerRef.current);
+              autoSaveTimerRef.current = null;
+            }
+            saveCurrentRect();
+            setDockState(null);
+            onClose();
+          }}
+        />
+      ) : (
       <div
         data-overlay-interactive="true"
         style={
@@ -1511,6 +1540,7 @@ export default function RoadmapNotesModal({
           </>
         )}
       </div>
+      )}
 
       <NoteExportModal
         isOpen={Boolean(exportTarget)}

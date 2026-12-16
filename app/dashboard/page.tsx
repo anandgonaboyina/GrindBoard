@@ -46,7 +46,7 @@ import { useNoteStore } from "@/store/noteStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
-import { useWallpaperOccluded } from "@/lib/desktopOverlay";
+import { isTauriDesktop, useWallpaperOccluded } from "@/lib/desktopOverlay";
 import { setSyncingFromCloud } from "@/store/dashboardStore/sync";
 
 export default function Dashboard() {
@@ -55,6 +55,12 @@ export default function Dashboard() {
   const dragStartX = useRef<number | null>(null);
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
   const isWallpaperOccluded = useWallpaperOccluded();
+  const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const isSharedTimetableOpen = useDashboardStore((s) => s.isTimetableModalOpen);
+
+  useEffect(() => {
+    setIsDesktopApp(isTauriDesktop());
+  }, []);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -289,10 +295,10 @@ export default function Dashboard() {
         <div className={isPanicHidden ? 'hidden' : 'block'}>
 
           {/* Independent UI Components */}
-          {showStats && <div className={(!isHidden || !hideConfig.stats) ? 'block' : 'hidden'}><StatsModal /></div>}
+          {!isDesktopApp && showStats && <div className={(!isHidden || !hideConfig.stats) ? 'block' : 'hidden'}><StatsModal /></div>}
           <DayStartModal />
-          {showNotes && <div className={(!isHidden || !hideConfig.notes) ? 'block' : 'hidden'}><NotesManager /></div>}
-          {showPlans && <div className={(!isHidden || !hideConfig.plans) ? 'block' : 'hidden'}><RoadmapManager /></div>}
+          {!isDesktopApp && showNotes && <div className={(!isHidden || !hideConfig.notes) ? 'block' : 'hidden'}><NotesManager /></div>}
+          {!isDesktopApp && showPlans && <div className={(!isHidden || !hideConfig.plans) ? 'block' : 'hidden'}><RoadmapManager /></div>}
 
           {/* Bottom Left Stack: Target Countdowns & Deadline Ticker */}
           <div style={{ bottom: isMobile ? `${148 + dockOffset}px` : `${80 + dockOffset}px`, zIndex: 50 }} className="fixed left-1.5 sm:left-4 flex flex-col items-start gap-2.5 pointer-events-none transition-all duration-300">
@@ -399,12 +405,26 @@ export default function Dashboard() {
           {showTimetable && (
             <div className={(!isHidden || !hideConfig.timetable) ? 'block' : 'hidden'}>
               <div style={{ zIndex: widgetZIndices.timetable || 50, bottom: isMobile ? `${96 + dockOffset}px` : `${160 + dockOffset}px` }} className="block absolute left-1/2 -translate-x-1/2 w-[calc(100vw)] md:w-auto flex flex-col items-center scale-[0.9] md:scale-100 origin-bottom pointer-events-none transition-all duration-300">
-                <div onPointerDown={() => bringToFront('timetable')} className={`flex flex-col items-center gap-2 absolute bottom-0 origin-bottom w-full md:w-auto transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${isTimetableOpen ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto' : 'opacity-0 translate-y-12 scale-90 pointer-events-none'}`}>
-                  <Timetable />
-                  <button onClick={() => setIsTimetableOpen(false)} className="bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/60 hover:text-white hover:bg-black/60 transition-colors flex items-center gap-2 shadow-xl"><ChevronDown size={18} /></button>
-                </div>
-                <div data-tour="timetable-btn" onPointerDown={() => bringToFront('timetable')} className={`absolute bottom-0 origin-bottom transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${!isTimetableOpen ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto delay-300' : 'opacity-0 translate-y-8 scale-50 pointer-events-none'}`}>
-                  <button onClick={() => setIsTimetableOpen(true)} className="bg-black/20 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/80 hover:text-white hover:bg-black/40 transition-colors flex items-center gap-2 shadow-xl hover:scale-105 group"><CalendarDays size={20} className="text-purple-400" /><Tooltip text="Timetable" position="top" /></button>
+                {!isDesktopApp && (
+                  <div onPointerDown={() => bringToFront('timetable')} className={`flex flex-col items-center gap-2 absolute bottom-0 origin-bottom w-full md:w-auto transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${isTimetableOpen ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto' : 'opacity-0 translate-y-12 scale-90 pointer-events-none'}`}>
+                    <Timetable />
+                    <button onClick={() => setIsTimetableOpen(false)} className="bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/60 hover:text-white hover:bg-black/60 transition-colors flex items-center gap-2 shadow-xl"><ChevronDown size={18} /></button>
+                  </div>
+                )}
+                <div data-tour="timetable-btn" onPointerDown={() => bringToFront('timetable')} className={`absolute bottom-0 origin-bottom transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${!(isDesktopApp ? isSharedTimetableOpen : isTimetableOpen) ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto delay-300' : 'opacity-0 translate-y-8 scale-50 pointer-events-none'}`}>
+                  <button
+                    onClick={() => {
+                      if (isDesktopApp) {
+                        useDashboardStore.getState().setIsTimetableModalOpen(true);
+                      } else {
+                        setIsTimetableOpen(true);
+                      }
+                    }}
+                    className="bg-black/20 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/80 hover:text-white hover:bg-black/40 transition-colors flex items-center gap-2 shadow-xl hover:scale-105 group"
+                  >
+                    <CalendarDays size={20} className="text-purple-400" />
+                    <Tooltip text="Timetable" position="top" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -429,7 +449,7 @@ export default function Dashboard() {
         </div>
 
         <BurnoutRadar/>
-        <SettingsModal />
+        {!isDesktopApp && <SettingsModal />}
         <StartupUpdateChecker />
         <GrindBot />
         <OverlaySyncBridge

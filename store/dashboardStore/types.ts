@@ -167,6 +167,12 @@ export interface DashboardState {
   toggleTaskManager: () => void;
   isStatsOpen: boolean;
   toggleStats: () => void;
+  isTasksModalOpen: boolean;
+  setIsTasksModalOpen: (open: boolean) => void;
+  isTimetableModalOpen: boolean;
+  setIsTimetableModalOpen: (open: boolean) => void;
+  isLeaderboardModalOpen: boolean;
+  setIsLeaderboardModalOpen: (open: boolean) => void;
   isTimerOpen: boolean;
   toggleTimer: () => void;
   isCalendarOpen: boolean;

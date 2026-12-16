@@ -683,6 +683,7 @@ mod win_wallpaper {
         OnceLock::new();
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
+    pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -2066,7 +2067,7 @@ mod win_wallpaper {
 
     fn compute_plain_desktop(fg: HWND, main_hwnd: HWND, last_plain: Option<bool>) -> bool {
         if is_overlay_or_child(fg) {
-            false
+            last_plain.unwrap_or(false)
         } else if !main_hwnd.is_invalid()
             && (fg == main_hwnd || unsafe { IsChild(main_hwnd, fg).as_bool() })
         {
@@ -2806,6 +2807,7 @@ mod win_wallpaper {
 
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
+    pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
@@ -3053,17 +3055,54 @@ async fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
-    cfg.quick_toggles = false;
+fn reconcile_overlay_window(app: &AppHandle, defer_window_ops: bool) -> Result<(), String> {
     let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
-    if !ready {
-        close_single_overlay_window(app);
-    } else if cfg.any_enabled() {
-        ensure_single_overlay_window(app, !plain_desktop)?;
-    } else {
-        close_single_overlay_window(app);
+    let modals_open = win_wallpaper::OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed);
+    let cfg = app
+        .state::<OverlayManagerState>()
+        .config
+        .lock()
+        .map(|g| *g)
+        .unwrap_or_default();
+
+    let should_exist = ready && (cfg.any_enabled() || modals_open);
+    let should_show = ready && ((!plain_desktop && cfg.any_enabled()) || modals_open);
+
+    if !should_exist {
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+        }
+        if defer_window_ops {
+            let app_owned = app.clone();
+            tauri::async_runtime::spawn(async move {
+                close_single_overlay_window(&app_owned);
+            });
+        } else {
+            close_single_overlay_window(app);
+        }
+        return Ok(());
     }
+
+    if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::set_overlay_visible(&existing, should_show);
+        return Ok(());
+    }
+
+    if defer_window_ops {
+        // Never build a new WebviewWindow synchronously inside run_on_main_thread (deadlocks WebView2)
+        let app_owned = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ensure_single_overlay_window(&app_owned, should_show);
+        });
+        Ok(())
+    } else {
+        ensure_single_overlay_window(app, should_show)
+    }
+}
+
+fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Result<OverlayWidgetsConfig, String> {
+    cfg.quick_toggles = false;
 
     let state = app.state::<OverlayManagerState>();
     if let Ok(mut guard) = state.config.lock() {
@@ -3082,48 +3121,13 @@ fn sync_overlay_windows(app: &AppHandle, mut cfg: OverlayWidgetsConfig) -> Resul
         }
     }
 
+    reconcile_overlay_window(app, false)?;
     Ok(cfg)
 }
 
 fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
     notify_main_plain_desktop(app, plain_desktop);
-    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
-        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-            win_wallpaper::set_overlay_visible(&win, false);
-        }
-        let app_owned = app.clone();
-        tauri::async_runtime::spawn(async move {
-            close_single_overlay_window(&app_owned);
-        });
-        return;
-    }
-    let cfg = app
-        .state::<OverlayManagerState>()
-        .config
-        .lock()
-        .map(|g| *g)
-        .unwrap_or_default();
-    if !cfg.any_enabled() {
-        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-            win_wallpaper::set_overlay_visible(&win, false);
-        }
-        let app_owned = app.clone();
-        tauri::async_runtime::spawn(async move {
-            close_single_overlay_window(&app_owned);
-        });
-    } else if plain_desktop {
-        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-            win_wallpaper::set_overlay_visible(&win, false);
-        }
-    } else if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        win_wallpaper::set_overlay_visible(&win, true);
-    } else {
-        // Never build a new WebviewWindow synchronously inside run_on_main_thread (deadlocks WebView2)
-        let app_owned = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = ensure_single_overlay_window(&app_owned, true);
-        });
-    }
+    let _ = reconcile_overlay_window(app, true);
 }
 
 fn notify_main_plain_desktop(app: &AppHandle, plain_desktop: bool) {
@@ -3172,17 +3176,17 @@ async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), 
     win_wallpaper::DASHBOARD_READY_EXPLICIT.store(true, Ordering::SeqCst);
     win_wallpaper::DASHBOARD_READY.store(ready, Ordering::SeqCst);
     if !ready {
+        win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
         close_all_overlay_windows(&app);
         return Ok(());
     }
-    let cfg = app
-        .state::<OverlayManagerState>()
-        .config
-        .lock()
-        .map(|g| *g)
-        .unwrap_or_default();
-    let _ = sync_overlay_windows(&app, cfg)?;
-    Ok(())
+    reconcile_overlay_window(&app, false)
+}
+
+#[tauri::command]
+async fn set_overlay_modals_open(app: AppHandle, open: bool) -> Result<(), String> {
+    win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(open, Ordering::SeqCst);
+    reconcile_overlay_window(&app, false)
 }
 
 #[tauri::command]
@@ -3246,6 +3250,7 @@ fn is_scroll_helper_running(app: AppHandle) -> bool {
 async fn reload_grindboard(app: AppHandle) -> Result<(), String> {
     win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
     win_wallpaper::DASHBOARD_READY_EXPLICIT.store(false, Ordering::SeqCst);
+    win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
     close_all_overlay_windows(&app);
     let window = app
         .get_webview_window("main")
@@ -3308,6 +3313,7 @@ pub fn run() {
             get_overlay_widgets,
             update_overlay_layout,
             set_overlay_dashboard_ready,
+            set_overlay_modals_open,
             get_primary_work_area_bounds,
             set_overlay_focusable,
             set_desktop_companion_rect,

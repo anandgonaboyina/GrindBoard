@@ -89,7 +89,7 @@ export default function ConfirmationModal({
   const needsInput = requireText || isPrompt;
 
   return createPortal(
-    <div data-confirmation-modal="true" className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
+    <div data-confirmation-modal="true" data-portal-modal="true" className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
         className={`absolute inset-0 bg-black/50 backdrop-blur-sm ${isLoading ? 'cursor-not-allowed' : ''}`}
@@ -98,6 +98,7 @@ export default function ConfirmationModal({
 
       {/* Modal */}
       <div
+        data-overlay-interactive="true"
         className={`relative w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden flex flex-col transform transition-all animate-in fade-in zoom-in-95 duration-200 backdrop-blur-xl ${isDark ? "bg-black/60 border-white/10 shadow-black/50" : "bg-white/70 border-white/40 shadow-xl"
           }`}
       >
