@@ -18,6 +18,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "anandgonaboyina",
     "targets": ["nsis", "msi"],
     "icon": [
       "icons/32x32.png",
@@ -32,7 +33,13 @@
     ],
     "windows": {
       "nsis": {
-        "installerHooks": "nsis/hooks.nsh"
+        "installMode": "currentUser",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "headerImage": "icons/nsis-header.bmp",
+        "installerIcon": "icons/icon.ico",
+        "displayLanguageSelector": false,
+        "installerHooks": "windows/installer.nsh",
+        "template": "windows/installer.nsi"
       },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

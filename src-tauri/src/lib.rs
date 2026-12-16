@@ -2914,6 +2914,78 @@ fn enable_scroll_helper(app: AppHandle) -> Result<(), String> {
     start_scroll_helper(&app)
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallerPrefs {
+    #[serde(default = "default_true")]
+    auto_start: bool,
+    #[serde(default = "default_true")]
+    wallpaper_mode: bool,
+    #[serde(default = "default_true")]
+    overlay_widgets: bool,
+    #[serde(default)]
+    idle_quote_overlay: bool,
+    #[serde(default)]
+    applied: bool,
+}
+
+struct InstallerPrefsState(Mutex<Option<InstallerPrefs>>);
+
+fn installer_prefs_candidates(app: &AppHandle) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        paths.push(
+            PathBuf::from(local_app_data)
+                .join("GrindBoard Wallpaper")
+                .join("installer-prefs.json"),
+        );
+    }
+    let data_dir_path = resolve_webview_data_dir_handle(app).join("installer-prefs.json");
+    if !paths.contains(&data_dir_path) {
+        paths.push(data_dir_path);
+    }
+    paths
+}
+
+fn load_and_mark_unapplied_installer_prefs(app: &AppHandle) -> Option<InstallerPrefs> {
+    for path in installer_prefs_candidates(app) {
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(prefs) = serde_json::from_str::<InstallerPrefs>(&raw) else {
+            continue;
+        };
+        if prefs.applied {
+            continue;
+        }
+        let mut marked = prefs;
+        marked.applied = true;
+        if let Ok(json) = serde_json::to_string(&marked) {
+            let _ = std::fs::write(&path, json);
+        }
+        return Some(prefs);
+    }
+    None
+}
+
+#[tauri::command]
+fn consume_installer_prefs(app: AppHandle) -> Option<InstallerPrefs> {
+    let from_state = app
+        .state::<InstallerPrefsState>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    if from_state.is_some() {
+        return from_state;
+    }
+    load_and_mark_unapplied_installer_prefs(&app)
+}
+
 fn load_saved_overlay_config(app: &AppHandle) -> OverlayWidgetsConfig {
     let path = resolve_webview_data_dir_handle(app).join("overlay_widgets.json");
     if let Ok(raw) = std::fs::read_to_string(path) {
@@ -3289,6 +3361,7 @@ pub fn run() {
             None,
         ))
         .manage(ScrollHelperState(Mutex::new(None)))
+        .manage(InstallerPrefsState(Mutex::new(None)))
         .manage(native_alarm_audio::NativeAlarmState::default())
         .manage(WallpaperModeState {
             attached: AtomicBool::new(true),
@@ -3314,6 +3387,7 @@ pub fn run() {
             update_overlay_layout,
             set_overlay_dashboard_ready,
             set_overlay_modals_open,
+            consume_installer_prefs,
             get_primary_work_area_bounds,
             set_overlay_focusable,
             set_desktop_companion_rect,
@@ -3328,6 +3402,36 @@ pub fn run() {
             let data_dir = resolve_webview_data_dir(app);
             let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(app_handle);
 
+            let pending_installer_prefs = load_and_mark_unapplied_installer_prefs(app_handle);
+            let want_wallpaper_mode = pending_installer_prefs
+                .map(|p| p.wallpaper_mode)
+                .unwrap_or(true);
+
+            let autostart_marker_name = if cfg!(debug_assertions) {
+                ".autostart_v1_dev_initialized"
+            } else {
+                ".autostart_v1_release_initialized"
+            };
+            let autostart_marker = data_dir.join(autostart_marker_name);
+
+            if let Some(prefs) = pending_installer_prefs {
+                let init_overlay = OverlayWidgetsConfig {
+                    top_pill: prefs.overlay_widgets,
+                    companion: prefs.overlay_widgets,
+                    quick_toggles: false,
+                };
+                persist_overlay_config(app_handle, &init_overlay);
+                if prefs.auto_start {
+                    let _ = app.autolaunch().enable();
+                } else {
+                    let _ = app.autolaunch().disable();
+                }
+                let _ = std::fs::write(&autostart_marker, b"1");
+                if let Ok(mut guard) = app.state::<InstallerPrefsState>().0.lock() {
+                    *guard = Some(prefs);
+                }
+            }
+
             let main_window = WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -3337,8 +3441,8 @@ pub fn run() {
             .decorations(false)
             .resizable(false)
             .shadow(false)
-            .skip_taskbar(true)
-            .focused(false)
+            .skip_taskbar(want_wallpaper_mode)
+            .focused(!want_wallpaper_mode)
             .visible(true)
             .data_directory(data_dir.clone())
             .additional_browser_args(WEBVIEW_BROWSER_ARGS)
@@ -3350,14 +3454,17 @@ pub fn run() {
             let _ = main_window.set_position(PhysicalPosition::new(mon_x, mon_y));
             let _ = main_window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
 
-            let wallpaper_attached =
+            let wallpaper_attached = if want_wallpaper_mode {
                 match win_wallpaper::attach_window_to_workerw(app_handle, &main_window) {
                     Ok(()) => true,
                     Err(err) => {
                         eprintln!("WorkerW attach skipped/fallback: {err}");
                         false
                     }
-                };
+                }
+            } else {
+                false
+            };
             app.state::<WallpaperModeState>()
                 .attached
                 .store(wallpaper_attached, Ordering::SeqCst);
@@ -3386,14 +3493,7 @@ pub fn run() {
             win_wallpaper::install_desktop_input_hook(app_handle);
             win_wallpaper::install_foreground_watcher(app_handle);
 
-            // Enable Start with Windows by default on first run (separate marker for release vs dev so
-            // testing dev does not prevent release installer from registering the installed exe path).
-            let autostart_marker_name = if cfg!(debug_assertions) {
-                ".autostart_v1_dev_initialized"
-            } else {
-                ".autostart_v1_release_initialized"
-            };
-            let autostart_marker = data_dir.join(autostart_marker_name);
+            // Enable Start with Windows by default on first run (unless installer-prefs already initialized it)
             if !autostart_marker.exists() {
                 if app.autolaunch().enable().is_ok() {
                     let _ = std::fs::write(&autostart_marker, b"1");

@@ -7,6 +7,7 @@ import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/l
 import { useTaskStore } from '@/store/taskStore';
 import { unlockAlarmAudio } from '@/lib/alarmAudio';
 import { markIdleActivity } from '@/lib/idleState';
+import { isTauriDesktop, saveOverlayWidgetsConfig, tauriInvoke } from '@/lib/desktopOverlay';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
@@ -910,7 +911,41 @@ export const useDashboardStore = create<DashboardState>()(
       },
       onRehydrateStorage: () => (state, error) => {
         if (error) console.error("Hydration failed!", error);
-        Promise.resolve().then(() => { if (state && typeof state.setHasHydrated === 'function') state.setHasHydrated(true); else useDashboardStore.getState().setHasHydrated(true); });
+        Promise.resolve().then(() => {
+          if (state && typeof state.setHasHydrated === 'function') state.setHasHydrated(true);
+          else useDashboardStore.getState().setHasHydrated(true);
+
+          if (
+            typeof window !== 'undefined' &&
+            !window.location.pathname.startsWith('/overlay') &&
+            !window.location.pathname.startsWith('/idle-overlay') &&
+            !window.location.pathname.startsWith('/notes') &&
+            isTauriDesktop()
+          ) {
+            void tauriInvoke<{
+              autoStart?: boolean;
+              wallpaperMode?: boolean;
+              overlayWidgets?: boolean;
+              idleQuoteOverlay?: boolean;
+            } | null>('consume_installer_prefs').then((prefs) => {
+              if (!prefs || typeof prefs !== 'object') return;
+              const store = useDashboardStore.getState();
+              if (typeof prefs.idleQuoteOverlay === 'boolean') {
+                store.setIdleOverlayEnabled(prefs.idleQuoteOverlay);
+              }
+              if (typeof prefs.overlayWidgets === 'boolean') {
+                void saveOverlayWidgetsConfig(
+                  {
+                    topPill: prefs.overlayWidgets,
+                    companion: prefs.overlayWidgets,
+                    quickToggles: false,
+                  },
+                  { syncRust: true },
+                );
+              }
+            });
+          }
+        });
       },
     }
   )

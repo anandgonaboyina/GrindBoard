@@ -98,6 +98,14 @@ export default function OverlayFullModals({
   } | null>(null);
 
   useEffect(() => {
+    const setOverlayDragActive = (active: boolean) => {
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+        window.dispatchEvent(
+          new CustomEvent('grindboard-notes-drag-state', { detail: { active } }),
+        );
+      }
+    };
+
     const onMove = (e: PointerEvent) => {
       const act = taskDragRef.current;
       if (!act || !tasksCardRef.current) return;
@@ -116,6 +124,7 @@ export default function OverlayFullModals({
           localStorage.setItem('grindboard_taskmanager_widget_pos', JSON.stringify(taskPosRef.current));
         } catch {}
       }
+      setOverlayDragActive(false);
       if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
         window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
       }
@@ -124,6 +133,10 @@ export default function OverlayFullModals({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      if (taskDragRef.current) {
+        taskDragRef.current = null;
+        setOverlayDragActive(false);
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -144,6 +157,11 @@ export default function OverlayFullModals({
       origX: taskPos?.x ?? rect.left,
       origY: taskPos?.y ?? rect.top,
     };
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      window.dispatchEvent(
+        new CustomEvent('grindboard-notes-drag-state', { detail: { active: true } }),
+      );
+    }
   };
 
   useEffect(() => {
@@ -187,12 +205,12 @@ export default function OverlayFullModals({
               !isMobile && taskPos
                 ? {
                     position: 'fixed',
-                    left: Math.max(8, Math.min(window.innerWidth - 460, taskPos.x)),
-                    top: Math.max(8, Math.min(window.innerHeight - 240, taskPos.y)),
+                    left: Math.max(8, Math.min(window.innerWidth - 452, taskPos.x)),
+                    top: Math.max(8, Math.min(window.innerHeight - 180, taskPos.y)),
                   }
                 : undefined
             }
-            className="pointer-events-auto relative w-[min(92vw,440px)] max-w-[440px] max-h-[82dvh] flex flex-col animate-in zoom-in-95 duration-200"
+            className={`pointer-events-auto ${!isMobile && taskPos ? 'fixed' : 'relative animate-in zoom-in-95 duration-200'} w-[min(92vw,440px)] max-w-[440px] max-h-[82dvh] flex flex-col`}
           >
             <DynamicTaskManager
               isOverlayModal={true}
