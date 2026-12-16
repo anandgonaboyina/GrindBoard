@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { User as UserIcon, Loader2, Eye, EyeOff, KeyRound, Mail, Lock, ArrowLeft } from 'lucide-react';
+import { clearDemoSessionStorage } from '@/lib/demoSession';
 
 interface AuthFormProps {
   initialMode?: 'login' | 'register';
@@ -43,6 +44,7 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
   // --- MEGA CLEANUP FUNCTION ---
   // Safely wipes all Grindboard local data before logging in a new user
   const wipePreviousLocalData = () => {
+    clearDemoSessionStorage();
     const keysToWipe = [
       'dashboard-storage',
       'dashboard_last_modified',

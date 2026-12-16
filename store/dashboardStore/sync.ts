@@ -1,6 +1,7 @@
 import { createJSONStorage } from 'zustand/middleware';
 import { useDashboardStore } from './index';
 import { getSyncToken, getSyncLastModified, setSyncLastModified, mergeDailyTimes } from './helpers';
+import { DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 
 export let failedToLoadDB = false;
 export let hasUnsavedChanges = false;
@@ -67,7 +68,7 @@ export async function fetchStoreFromCloudShared(opts: {
   lastModified?: number;
   data?: { state?: Record<string, any> };
 } | null> {
-  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) {
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled() || isDemoSessionActive()) {
     return null;
   }
   const token = getSyncToken();
@@ -195,7 +196,7 @@ const FOCUS_SYNC_LOCK_KEY = 'unsaved_focus_sync_lock';
 const FOCUS_SYNC_LOCK_TTL_MS = 15000;
 
 export const syncFocusQueue = async () => {
-  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) return;
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled() || isDemoSessionActive()) return;
   if (isSyncingQueue) return;
 
   const token = getSyncToken();
@@ -260,7 +261,7 @@ export const syncFocusQueue = async () => {
 };
 
 export const pushStreakToDB = (dateKey: string, minutes: number) => {
-  if (typeof window === 'undefined' || minutes <= 0 || isOverlaySyncDisabled()) return;
+  if (typeof window === 'undefined' || minutes <= 0 || isOverlaySyncDisabled() || isDemoSessionActive()) return;
 
   const token = getSyncToken();
   const syncId = createFocusSyncId(dateKey);
@@ -302,7 +303,7 @@ export const pushStreakToDB = (dateKey: string, minutes: number) => {
 // CROSS-DEVICE TIMER CHECK
 // ----------------------------------------------------------------------
 export const checkTimerStillActiveInDB = async (type: 'timer' | 'stopwatch'): Promise<'active' | 'stopped' | 'unknown'> => {
-  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled()) return 'unknown';
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled() || isDemoSessionActive()) return 'unknown';
   const token = getSyncToken();
   if (!token) return 'unknown';
 
@@ -330,9 +331,10 @@ export const checkTimerStillActiveInDB = async (type: 'timer' | 'stopwatch'): Pr
 // MAIN STATE SAVE: Only handles DashboardStorage now!
 // ----------------------------------------------------------------------
 export const performSave = async () => {
-  if (isOverlaySyncDisabled()) {
+  if (isOverlaySyncDisabled() || isDemoSessionActive()) {
     saveTimeout = null;
     pendingValue = null;
+    hasUnsavedChanges = false;
     return;
   }
   await syncFocusQueue();
@@ -650,7 +652,7 @@ export const performSave = async () => {
 };
 
 export const forcePushTimerState = () => {
-  if (typeof window !== 'undefined' && !isOverlaySyncDisabled()) {
+  if (typeof window !== 'undefined' && !isOverlaySyncDisabled() && !isDemoSessionActive()) {
     if (pendingValue) {
       if (!isSaving) { saveTimeout = setTimeout(performSave, 0); }
       const token = getSyncToken();
@@ -705,7 +707,7 @@ export const forcePushTimerState = () => {
 };
 
 export const triggerInstantSave = () => {
-  if (typeof window !== 'undefined' && !isOverlaySyncDisabled()) {
+  if (typeof window !== 'undefined' && !isOverlaySyncDisabled() && !isDemoSessionActive()) {
     if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
     saveTimeout = setTimeout(performSave, 2000);
   }
@@ -713,7 +715,7 @@ export const triggerInstantSave = () => {
 
 if (typeof window !== 'undefined') {
   const triggerAutoSyncOnOnline = () => {
-    if (isOverlaySyncDisabled()) return;
+    if (isOverlaySyncDisabled() || isDemoSessionActive()) return;
     try {
       syncFocusQueue();
       const stateObj = useDashboardStore.getState();
@@ -749,6 +751,15 @@ export const clearAllDataAPI = async () => { };
 export const fileStorage = createJSONStorage(() => ({
   getItem: async (_name: string): Promise<string | null> => {
     if (typeof window === 'undefined') return null;
+
+    if (isDemoSessionActive()) {
+      const demoDataStr = window.sessionStorage.getItem(DEMO_STORAGE_KEYS.dashboard);
+      lastSavedValue = demoDataStr;
+      lastSyncedPayloadHash = computeStablePayloadHash(demoDataStr);
+      hasCloudStoreSynced = true;
+      return demoDataStr;
+    }
+
     const localDataStr = localStorage.getItem('dashboard-storage');
 
     // /overlay and local-only rehydrations must NEVER hit /api/store or write back to localStorage.
@@ -887,6 +898,11 @@ export const fileStorage = createJSONStorage(() => ({
     if (typeof window === 'undefined' || isSyncingFromCloud || isRemoteHydration || isAuthTransition) return;
     if (useDashboardStore?.getState && !useDashboardStore.getState()._hasHydrated) return;
 
+    if (isDemoSessionActive()) {
+      try { window.sessionStorage.setItem(DEMO_STORAGE_KEYS.dashboard, value); } catch {}
+      return;
+    }
+
     const nextHash = computeStablePayloadHash(value);
     if (value === lastSavedValue || (nextHash && nextHash === lastSyncedPayloadHash)) {
       try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
@@ -905,6 +921,10 @@ export const fileStorage = createJSONStorage(() => ({
   },
   removeItem: async (_name: string): Promise<void> => {
     if (typeof window === 'undefined') return;
+    if (isDemoSessionActive()) {
+      window.sessionStorage.removeItem(DEMO_STORAGE_KEYS.dashboard);
+      return;
+    }
     localStorage.removeItem('dashboard-storage');
   },
 }));

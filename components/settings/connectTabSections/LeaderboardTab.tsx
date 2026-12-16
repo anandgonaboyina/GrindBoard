@@ -10,6 +10,7 @@ import { LeaderboardInfo } from '@/components/modals/info/LeaderboardInfo';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { getCompanionMeta } from '@/lib/grindBotCharacters';
 import { computeLeaderboardMood, type GrindBotMood } from '@/lib/grindBotEngine';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 interface LeaderboardTabProps {
   setSelectedImageOverlay: (overlay: any) => void;
@@ -210,7 +211,17 @@ function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimeli
 }
 
 export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isActive = false }: LeaderboardTabProps) {
-  const { hideYouInLeaderboard, theme, grindBotSkin: myGrindBotSkin } = useDashboardStore();
+  const {
+    hideYouInLeaderboard,
+    theme,
+    grindBotSkin: myGrindBotSkin,
+    isDemoMode,
+    demoDisplayName,
+    history: storeHistory,
+    dailyTimes: storeDailyTimes,
+    timerEndAt,
+    stopwatchStartTime,
+  } = useDashboardStore();
   const isMobileViewport = useIsMobile(640);
   const [leaderboardData, setLeaderboardData] = useState<any[]>([]);
   const [leaderboardFilter, setLeaderboardFilter] = useState<'today' | 'week' | 'month'>('today');
@@ -257,7 +268,8 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
   const fetchLeaderboard = async () => {
     setLeaderboardLoading(true);
     try {
-      const token = localStorage.getItem('dashboard_sync_token');
+      const inDemo = isDemoMode || isDemoSessionActive();
+      const token = !inDemo ? localStorage.getItem('dashboard_sync_token') : null;
       const offset = new Date().getTimezoneOffset();
       const res = await fetch(`/api/leaderboard?offset=${offset}`, {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {}
@@ -271,6 +283,119 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
     }
   };
 
+  const mergedLeaderboardData = useMemo(() => {
+    const inDemo = isDemoMode || isDemoSessionActive();
+    if (!inDemo) return leaderboardData;
+
+    const history = storeHistory || {};
+    const dailyTimes = storeDailyTimes || {};
+    const todayStr = getLocalDateString();
+    const yDate = new Date();
+    yDate.setDate(yDate.getDate() - 1);
+    const yesterdayStr = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, '0')}-${String(yDate.getDate()).padStart(2, '0')}`;
+
+    const nowDate = new Date();
+    const year = nowDate.getFullYear();
+    const month = nowDate.getMonth();
+    const day = nowDate.getDay();
+    const dateNum = nowDate.getDate();
+
+    const currentDow = day === 0 ? 7 : day;
+    const monday = new Date(year, month, dateNum - currentDow + 1);
+    const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    let thisWeekFocused = 0;
+    let lastWeekFocused = 0;
+    for (let i = 0; i < 7; i++) {
+      const dThis = new Date(monday);
+      dThis.setDate(monday.getDate() + i);
+      thisWeekFocused += history[fmt(dThis)] || 0;
+
+      const dLast = new Date(monday);
+      dLast.setDate(monday.getDate() - 7 + i);
+      lastWeekFocused += history[fmt(dLast)] || 0;
+    }
+
+    let thisMonthFocused = 0;
+    let lastMonthFocused = 0;
+    const daysInThisMonth = new Date(year, month + 1, 0).getDate();
+    for (let i = 1; i <= daysInThisMonth; i++) {
+      thisMonthFocused += history[fmt(new Date(year, month, i))] || 0;
+    }
+    const daysInPrevMonth = new Date(year, month, 0).getDate();
+    for (let i = 1; i <= daysInPrevMonth; i++) {
+      lastMonthFocused += history[fmt(new Date(year, month - 1, i))] || 0;
+    }
+
+    let maxStreak = 0;
+    let tempStreak = 0;
+    const sortedDates = Object.keys(history).sort();
+    for (let i = 0; i < sortedDates.length; i++) {
+      const dStr = sortedDates[i];
+      if ((history[dStr] || 0) >= 60) {
+        if (i > 0) {
+          const prevDate = new Date(sortedDates[i - 1]);
+          const currDate = new Date(dStr);
+          const diffDays = Math.round((currDate.getTime() - prevDate.getTime()) / 86400000);
+          tempStreak = diffDays === 1 ? tempStreak + 1 : 1;
+        } else {
+          tempStreak = 1;
+        }
+        if (tempStreak > maxStreak) maxStreak = tempStreak;
+      } else {
+        tempStreak = 0;
+      }
+    }
+
+    let currentStreak = 0;
+    const checkDate = new Date();
+    if ((history[todayStr] || 0) < 60) {
+      checkDate.setDate(checkDate.getDate() - 1);
+    }
+    while ((history[fmt(checkDate)] || 0) >= 60) {
+      currentStreak++;
+      checkDate.setDate(checkDate.getDate() - 1);
+    }
+    if (currentStreak > maxStreak) maxStreak = currentStreak;
+
+    const todayDaily = dailyTimes[todayStr] || {};
+    const isActivelyGrinding = Boolean(timerEndAt || stopwatchStartTime);
+    const localName = (demoDisplayName || 'Guest Grinder').trim() || 'Guest Grinder';
+
+    const localDemoRow = {
+      id: 'demo-visitor-me',
+      displayName: `${localName} (You)`,
+      stealthName: localName,
+      isMe: true,
+      todayFocused: history[todayStr] || 0,
+      yesterdayFocused: history[yesterdayStr] || 0,
+      thisWeekFocused,
+      lastWeekFocused,
+      thisMonthFocused,
+      lastMonthFocused,
+      wakeupTime: todayDaily.wakeupTime || null,
+      workStartedTime: todayDaily.workStartedTime || null,
+      bedTime: isActivelyGrinding ? Date.now() : (todayDaily.workStartedTime || todayDaily.wakeupTime || Date.now()),
+      yesterdayBedTime: null,
+      profilePicture: null,
+      grindBotSkin: myGrindBotSkin || 'orb',
+      streak: currentStreak,
+      maxStreak,
+    };
+
+    const filteredRemote = leaderboardData.filter((u) => !u.isMe && u.id !== 'demo-visitor-me');
+    return [...filteredRemote, localDemoRow];
+  }, [
+    isDemoMode,
+    demoDisplayName,
+    leaderboardData,
+    storeHistory,
+    storeDailyTimes,
+    timerEndAt,
+    stopwatchStartTime,
+    myGrindBotSkin,
+  ]);
+
   const getVal = useCallback((u: any) => {
     if (leaderboardFilter === 'today') return leaderboardPeriod === 'current' ? u.todayFocused : u.yesterdayFocused;
     if (leaderboardFilter === 'week') return leaderboardPeriod === 'current' ? u.thisWeekFocused : u.lastWeekFocused;
@@ -278,7 +403,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
   }, [leaderboardFilter, leaderboardPeriod]);
 
   const sortedAndFilteredData = useMemo(() => {
-    const sorted = [...leaderboardData].sort((a, b) => {
+    const sorted = [...mergedLeaderboardData].sort((a, b) => {
       const valA = getVal(a) || 0;
       const valB = getVal(b) || 0;
       if (valA !== valB) return valB - valA;
@@ -304,7 +429,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
 
     if (!leaderboardSearch.trim()) return sorted;
     return sorted.filter(u => u.displayName.toLowerCase().includes(leaderboardSearch.toLowerCase()));
-  }, [leaderboardData, getVal, leaderboardSearch]);
+  }, [mergedLeaderboardData, getVal, leaderboardSearch]);
 
   function LeaderboardLoadingSkeleton() {
     return (

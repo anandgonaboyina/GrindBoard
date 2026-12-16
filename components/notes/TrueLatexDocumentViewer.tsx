@@ -21,8 +21,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
-import { copyText } from './LatexMarkdownEngine';
+import { copyText, InlineLatexPreview, useKatex } from './LatexMarkdownEngine';
 import { buildLatexAiRepairPrompt } from '@/lib/latexAiPrompts';
+import { isDemoSessionActive } from '@/lib/demoSession';
 import {
   compileLatexDocument,
   precacheOfflineLatexPack,
@@ -395,19 +396,29 @@ export function TrueLatexDocumentViewer({
     wasmAssetsCount: number;
     cachedPdfsCount: number;
   }>({ wasmReady: false, fullPackReady: false, wasmAssetsCount: 0, cachedPdfsCount: 0 });
+  const isDemoMode = isDemoSessionActive();
+  const katexReady = useKatex();
+  const [demoRecompilePing, setDemoRecompilePing] = useState(false);
 
   const compileReqIdRef = useRef(0);
 
   const refreshOfflineStats = async () => {
+    if (isDemoMode) return;
     const s = await getLatexOfflineStatus();
     setOfflineStats(s);
   };
 
   useEffect(() => {
+    if (isDemoMode) return;
     refreshOfflineStats();
-  }, [downloadState.active]);
+  }, [downloadState.active, isDemoMode]);
 
   const runCompile = async (forceRecompile = false) => {
+    if (isDemoMode) {
+      setDemoRecompilePing(true);
+      setTimeout(() => setDemoRecompilePing(false), 2600);
+      return;
+    }
     const reqId = ++compileReqIdRef.current;
     const doc = ensureCompleteLatexDocument(content, engine);
     setErrorMsg(null);
@@ -444,10 +455,11 @@ export function TrueLatexDocumentViewer({
   };
 
   useEffect(() => {
+    if (isDemoMode) return;
     if (!content.trim()) return;
     runCompile(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content, engine]);
+  }, [content, engine, isDemoMode]);
 
   const handleDownloadPdf = () => {
     if (!pdfBytes) return;
@@ -516,6 +528,55 @@ export function TrueLatexDocumentViewer({
     status.phase === 'downloading-engine' ||
     status.phase === 'initializing' ||
     status.phase === 'compiling';
+
+  if (isDemoMode) {
+    return (
+      <div className="w-full space-y-3">
+        <div
+          className={`px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+            demoRecompilePing
+              ? isLight
+                ? 'bg-sky-100 border-sky-400 text-sky-900'
+                : 'bg-sky-500/20 border-sky-400/60 text-sky-100'
+              : isLight
+                ? 'bg-sky-50 border-sky-200 text-sky-800'
+                : 'bg-sky-950/35 border-sky-500/30 text-sky-200'
+          } transition-colors`}
+        >
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => runCompile(true)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              isLight
+                ? 'bg-white border-sky-200 hover:bg-sky-100 text-sky-700'
+                : 'bg-slate-900 border-slate-700 hover:bg-slate-800 text-sky-300'
+            }`}
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Recompile</span>
+          </button>
+        </div>
+
+        <div
+          className={`rounded-2xl border p-4 sm:p-6 shadow-sm ${
+            isLight
+              ? 'bg-white border-slate-200 text-slate-800'
+              : 'bg-slate-950/85 border-slate-800 text-slate-100'
+          }`}
+        >
+          <InlineLatexPreview
+            text={content}
+            katexReady={Boolean(katexReady)}
+            isLight={isLight}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full space-y-3">

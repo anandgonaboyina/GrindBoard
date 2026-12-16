@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { hasCloudStoreSynced, triggerInstantSave } from '@/store/dashboardStore/sync';
+import { DEMO_TOUR_PENDING_KEY, isDemoSessionActive } from '@/lib/demoSession';
 import { ChevronLeft, ChevronRight, Clock, Flame, Calendar, ListTodo, Sparkles, Settings, CheckCircle2, Map, BarChart2, StickyNote, Timer as TimerIcon, Newspaper, Trophy, Users, Image as ImageIcon, EyeOff, Target, CalendarDays, MonitorPlay, Download, Sliders, ExternalLink, PartyPopper, Check, X, Eye } from 'lucide-react';
 import WallpaperTutorialModal, { WALLPAPER_TUTORIAL_STEPS } from './WallpaperTutorialModal';
 
@@ -271,9 +272,10 @@ export default function GuidedTour() {
 
   useEffect(() => {
     if (isTourOpen) {
-      const hasSeenLocal = typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true';
+      const demoPending = isDemoSessionActive() && window.sessionStorage.getItem(DEMO_TOUR_PENDING_KEY) === '1';
+      const hasSeenLocal = !isDemoSessionActive() && typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true';
       const hasSeenCloudOrStore = hasSeenOnboarding || Boolean(useDashboardStore.getState().hasSeenOnboarding);
-      if (hasSeenLocal || hasSeenCloudOrStore) {
+      if (!demoPending && (hasSeenLocal || hasSeenCloudOrStore)) {
         setIsReplaying(true);
       } else {
         setIsReplaying(false);
@@ -289,6 +291,24 @@ export default function GuidedTour() {
 
     const tryAutoOpen = () => {
       if (cancelled) return;
+
+      // Demo Mode startup: trigger ONLY Tour Guide cleanly ~400ms after mount
+      if (isDemoSessionActive()) {
+        const pendingDemoTour = typeof window !== 'undefined' && window.sessionStorage.getItem(DEMO_TOUR_PENDING_KEY) === '1';
+        if (pendingDemoTour) {
+          try { window.sessionStorage.removeItem(DEMO_TOUR_PENDING_KEY); } catch {}
+          if (!isTourOpen) {
+            openTimer = setTimeout(() => {
+              if (!cancelled) {
+                useDashboardStore.setState({ isDayStartModalOpen: false, isGrindBotOpen: false });
+                setIsTourOpen(true);
+              }
+            }, 400);
+          }
+        }
+        return true;
+      }
+
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
       // Wait for cloud sync on online login so new browsers pull DB hasSeenOnboarding first
       if (isOnline && !hasCloudStoreSynced) {
@@ -556,7 +576,7 @@ export default function GuidedTour() {
 
   const handleComplete = () => {
     ensureWorkspaceVisible();
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isDemoSessionActive()) {
       localStorage.removeItem('grindboard_newly_registered');
       localStorage.setItem('grindboard_has_seen_onboarding', 'true');
     }
@@ -570,7 +590,7 @@ export default function GuidedTour() {
 
   const handleCloseTour = () => {
     ensureWorkspaceVisible();
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isDemoSessionActive()) {
       localStorage.removeItem('grindboard_newly_registered');
       localStorage.setItem('grindboard_has_seen_onboarding', 'true');
     }

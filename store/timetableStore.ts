@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 
 const DEFAULT_TIMETABLE_GRID = {
     "Mon": { "09:00 AM": "DSA", "10:00 AM": "Web Dev", "11:00 AM": "OS", "12:00 PM": "Lunch", "01:00 PM": "Math", "02:00 PM": "Physics", "03:00 PM": "Project", "04:00 PM": "Free", "05:00 PM": "Free" },
@@ -52,7 +53,7 @@ interface TimetableState {
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
 export const syncTimetableQueue = async () => {
-    if (typeof window === 'undefined' || !navigator.onLine) return;
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -81,7 +82,7 @@ export const syncTimetableQueue = async () => {
 let syncTimetableTimeout: any = null;
 
 const queueTimetableAction = (action: TimetableAction) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     
     let queue: TimetableAction[] = [];
     try {
@@ -119,6 +120,7 @@ if (typeof window !== 'undefined') {
     
     // Fallback sync for tab closes
     window.addEventListener('beforeunload', () => {
+        if (isDemoSessionActive()) return;
         const queueStr = localStorage.getItem('timetable_offline_queue');
         const token = localStorage.getItem('dashboard_sync_token');
         if (queueStr && token && navigator.onLine) {
@@ -451,6 +453,7 @@ export const useTimetableStore = create<TimetableState>()(
         }),
         {
             name: 'timetable-storage',
+            storage: createDemoAwareStorage('timetable-storage', DEMO_STORAGE_KEYS.timetable),
             partialize: (state) => Object.fromEntries(
                 Object.entries(state).filter(([key]) => !['isTimetableOpen', '_hasHydrated'].includes(key))
             ),

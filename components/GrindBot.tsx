@@ -17,6 +17,7 @@ import {
   useDesktopOverlayVisibility,
   useWallpaperOccluded,
 } from '@/lib/desktopOverlay';
+import { isDemoSessionActive } from '@/lib/demoSession';
 import {
   formatCooldownMMSS,
   readIdleConfigSnapshot,
@@ -388,21 +389,27 @@ export default function GrindBot({
 
     const timer = setTimeout(async () => {
       try {
-        const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
-        if (!token) return;
+        const inDemo = isDemoSessionActive();
+        const token = !inDemo ? (localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')) : null;
+        if (!token && !inDemo) return;
         const offset = new Date().getTimezoneOffset();
         const res = await fetch(`/api/leaderboard?offset=${offset}`, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           cache: 'no-store',
         });
         if (!res.ok) return;
         const json = await res.json();
         if (Array.isArray(json.leaderboard)) {
-          const { rank, total } = computeTodayRankFromLeaderboard(json.leaderboard, todayMins);
+          const rows = inDemo
+            ? [...json.leaderboard.filter((u: any) => !u.isMe), { id: 'demo-visitor-me', isMe: true, todayFocused: todayMins }]
+            : json.leaderboard;
+          const { rank, total } = computeTodayRankFromLeaderboard(rows, todayMins);
           if (rank !== null) {
             setTodayRank(rank);
             setTotalRankedPlayers(total);
-            localStorage.setItem('grindboard_cached_today_rank', String(rank));
+            if (!inDemo) {
+              localStorage.setItem('grindboard_cached_today_rank', String(rank));
+            }
           }
         }
       } catch {

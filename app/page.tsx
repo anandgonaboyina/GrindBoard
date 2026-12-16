@@ -23,12 +23,11 @@ import {
   X,
 } from 'lucide-react';
 
-import ConfirmationModal from '@/components/ConfirmationModal';
 import AuthForm from '@/components/auth/AuthForm';
 import AuthModal from '@/components/auth/AuthModal';
+import DemoEntryModal from '@/components/landing/DemoEntryModal';
 import HeroProductPreview from '@/components/landing/HeroProductPreview';
 import RevealOnScroll from '@/components/landing/RevealOnScroll';
-import { preloadWallpaperSource } from '@/hooks';
 import {
   OVERLAY_DASHBOARD_READY_KEY,
   broadcastOverlayMessage,
@@ -208,19 +207,7 @@ export default function CloudLogin() {
     expiresAt: number;
   } | null>(null);
 
-  const [isLoading, setIsLoading] = useState(false);
   const [showDemoModal, setShowDemoModal] = useState(false);
-  const [demoAuthData, setDemoAuthData] = useState<{
-    token: string;
-    username: string;
-    demoSeed?: {
-      deadlines: any[];
-      countdowns: any[];
-      tasks: any[];
-      notes: any[];
-      todayStr: string;
-    };
-  } | null>(null);
 
   // Rotate hero headline automatically every 3.8s
   useEffect(() => {
@@ -377,146 +364,18 @@ export default function CloudLogin() {
     window.scrollTo({ top, behavior: 'smooth' });
   };
 
-  const handleDemoLogin = async () => {
+  const handleOpenDemoModal = () => {
     setShowDemoModal(true);
-    setIsLoading(true);
-    preloadWallpaperSource('/wallpapers/naruto.webp');
-    preloadWallpaperSource('/wallpapers/defaultWallpaper2.jpeg');
-
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ isDemo: true }),
-      });
-      const data = await res.json();
-
-      if (res.ok && data.token) {
-        setDemoAuthData({
-          token: data.token,
-          username: data.username,
-          demoSeed: data.demoSeed,
-        });
-      } else {
-        setShowDemoModal(false);
-      }
-    } catch {
-      setShowDemoModal(false);
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   const renderDemoModal = () => (
-    <ConfirmationModal
+    <DemoEntryModal
       isOpen={showDemoModal}
-      onClose={() => {
-        const myAppKeys = ['theme', 'user_session', 'userSettings', 'dashboardLayout'];
-        myAppKeys.forEach((key) => localStorage.removeItem(key));
+      onClose={() => setShowDemoModal(false)}
+      onLaunched={() => {
         setShowDemoModal(false);
+        router.push('/dashboard');
       }}
-      isLoading={isLoading}
-      confirmDisabled={!demoAuthData}
-      onConfirm={() => {
-        if (demoAuthData) {
-          const seed = demoAuthData.demoSeed;
-          const demoState = {
-            state: {
-              wallpaper: '/wallpapers/naruto.webp',
-              bgIndex: 1,
-              peekModeWallpaper: '/wallpapers/defaultWallpaper2.jpeg',
-              panicWallpaperSwitch: true,
-              customDesktopWallpapers: [
-                '/wallpapers/naruto.webp',
-                '/wallpapers/defaultWallpaper2.jpeg',
-              ],
-              activeDesktopCustomIndex: 0,
-              deadlines: seed?.deadlines || [],
-              countdowns: seed?.countdowns || [],
-              isHidden: false,
-              isPanicHidden: false,
-            },
-            version: 0,
-          };
-          localStorage.setItem('dashboard-storage', JSON.stringify(demoState));
-          if (seed?.tasks) {
-            localStorage.setItem(
-              'tasks-storage',
-              JSON.stringify({
-                state: {
-                  tasks: seed.tasks,
-                  tomorrowTasks: [],
-                  tasksDate: seed.todayStr,
-                  lastModified: Date.now(),
-                },
-                version: 0,
-              }),
-            );
-          }
-          if (seed?.notes) {
-            localStorage.setItem(
-              'notes-storage',
-              JSON.stringify({
-                state: {
-                  notes: seed.notes,
-                  activeNoteId: seed.notes[0]?.id || null,
-                  lastModified: Date.now(),
-                },
-                version: 0,
-              }),
-            );
-          }
-          localStorage.removeItem('dashboard_last_modified');
-          localStorage.setItem('dashboard_token', demoAuthData.token);
-          localStorage.setItem('dashboard_sync_token', demoAuthData.token);
-          localStorage.setItem('dashboard_username', demoAuthData.username);
-          localStorage.setItem('demo_session_start', Date.now().toString());
-          localStorage.removeItem('dashboard_role');
-          try {
-            sessionStorage.setItem('grindboard_instant_demo', '1');
-          } catch {}
-          router.push('/dashboard');
-        }
-      }}
-      title="Welcome to the Demo!"
-      message={
-        <div className="flex flex-col gap-4 text-sm mt-2">
-          {isLoading ? (
-            <p className="font-semibold text-emerald-500 animate-pulse">
-              Provisioning your demo environment...
-            </p>
-          ) : (
-            <p className="font-semibold text-emerald-500">Demo environment is ready!</p>
-          )}
-          <p className="opacity-90">
-            You&apos;re about to explore the app using demo credentials. You will be automatically
-            logged out when the <strong>25-minute</strong> demo period expires.
-          </p>
-          <div className="opacity-80">
-            <p className="font-bold mb-2">Here is what you can do:</p>
-            <ul className="list-disc pl-5 space-y-1">
-              <li>
-                Create and complete tasks in the <strong>Task Manager</strong> and{' '}
-                <strong>Focus Circles</strong>
-              </li>
-              <li>
-                Track your rank live on the <strong>Global Leaderboard</strong>
-              </li>
-              <li>
-                Use the <strong>Timer</strong>, <strong>Timetable</strong>, and{' '}
-                <strong>GrindBot Quests</strong>
-              </li>
-              <li>Add countdowns, deadlines, and daily routine logs</li>
-              <li>Customize wallpapers, audio alerts, and shortcuts in Settings</li>
-            </ul>
-          </div>
-          <p className="text-xs opacity-60 italic mt-2">
-            Note: Changes made in demo mode will not be permanently saved.
-          </p>
-        </div>
-      }
-      hideCancel={true}
-      confirmText={isLoading ? 'Setting up...' : "Understood, Let's Go!"}
     />
   );
 
@@ -553,12 +412,11 @@ export default function CloudLogin() {
 
           <button
             type="button"
-            onClick={handleDemoLogin}
-            disabled={isLoading}
-            className="w-full py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+            onClick={handleOpenDemoModal}
+            className="w-full py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{isLoading ? 'Preparing Demo...' : 'Explore 25m Live Demo Mode'}</span>
+            <span>Explore 25m Live Demo Mode</span>
           </button>
         </div>
 
@@ -788,12 +646,11 @@ export default function CloudLogin() {
 
             <button
               type="button"
-              onClick={handleDemoLogin}
-              disabled={isLoading}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 border border-emerald-500/25 transition-all cursor-pointer disabled:opacity-60"
+              onClick={handleOpenDemoModal}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 border border-emerald-500/25 transition-all cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
-              <span>{isLoading ? 'Loading Sandbox...' : 'Explore Live Demo'}</span>
+              <span>Try Live Demo</span>
             </button>
           </div>
 
@@ -1163,8 +1020,7 @@ export default function CloudLogin() {
         isOpen={authModalOpen}
         initialMode={authModalMode}
         onClose={() => setAuthModalOpen(false)}
-        onTryDemo={handleDemoLogin}
-        demoLoading={isLoading}
+        onTryDemo={handleOpenDemoModal}
       />
 
       {renderDemoModal()}

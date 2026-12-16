@@ -5,12 +5,14 @@ import { getLocalDateString } from '@/utils/date';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getSyncToken } from '@/store/dashboardStore/helpers';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 export default function DayStartModal() {
   const {
     dailyTimes,
     updateDailyTime,
     isDayStartModalOpen,
+    isDemoMode,
     _hasHydrated,
   } = useDashboardStore();
 
@@ -97,6 +99,12 @@ export default function DayStartModal() {
 
     const runCheck = async () => {
       if (isCelebrationActiveRef.current) return;
+      if (isDemoMode || isDemoSessionActive()) {
+        if (useDashboardStore.getState().isDayStartModalOpen) {
+          useDashboardStore.setState({ isDayStartModalOpen: false });
+        }
+        return;
+      }
 
       const storeState = useDashboardStore.getState();
       const currentDailyTimes = storeState.dailyTimes?.[today] || {};
@@ -215,7 +223,7 @@ export default function DayStartModal() {
     };
     // Intentionally exclude dailyTimes so logging inside modal does not re-trigger & close the 5s celebration
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [_hasHydrated, today]);
+  }, [_hasHydrated, today, isDemoMode]);
 
   const closeCelebrationNow = () => {
     isCelebrationActiveRef.current = false;

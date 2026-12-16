@@ -8,6 +8,7 @@ import {
 import { compileLatexDocument } from '@/lib/latexWasmEngine';
 import { getLatexOfflineStatus } from '@/lib/latexCache';
 import { buildLatexAiRepairPrompt } from '@/lib/latexAiPrompts';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 /* ============================================================================
  * Utilities & Legacy HTML Normalizer
@@ -609,6 +610,11 @@ function TikzDiagramBlock({
   const [offlineAvailable, setOfflineAvailable] = useState<boolean | null>(null);
 
   const compileDiagram = React.useCallback(async (allowDownload = false) => {
+    if (isDemoSessionActive()) {
+      setErrorMsg('Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     try {

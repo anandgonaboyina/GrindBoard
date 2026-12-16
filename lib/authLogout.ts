@@ -1,6 +1,7 @@
 'use client';
 
 import { setAuthTransition, setBypassCloudSync } from '@/store/dashboardStore/sync';
+import { clearDemoSessionStorage, isDemoSessionActive } from '@/lib/demoSession';
 
 const EXACT_AUTH_STORAGE_KEYS = [
   'token',
@@ -51,14 +52,23 @@ const PRESERVED_LATEX_STORAGE_KEYS = new Set(['grindboard_latex_wasm_r2_url']);
 export async function performSignOut(redirectPath = '/'): Promise<void> {
   if (typeof window === 'undefined') return;
 
-  // Read username BEFORE wiping localStorage so demo-mode cleanup still knows who was signed in
-  const username = localStorage.getItem('dashboard_username');
-  const demoEnv = (process.env.NEXT_PUBLIC_DEMO_USERNAME || process.env.DEMO_USERNAME || '').toLowerCase();
-  const isDemoUser = Boolean(demoEnv && username?.toLowerCase() === demoEnv);
+  const isDemoUser = isDemoSessionActive();
 
-  // Prevent Zustand persist / sync hooks from re-writing localStorage during teardown
+  // Prevent Zustand persist / sync hooks from re-writing storage during teardown
   setAuthTransition(true);
   setBypassCloudSync(true);
+
+  if (isDemoUser) {
+    // Ephemeral demo sessions live exclusively in sessionStorage; preserve any real user's localStorage
+    clearDemoSessionStorage();
+    try {
+      sessionStorage.clear();
+    } catch {
+      /* ignore */
+    }
+    window.location.replace(redirectPath);
+    return;
+  }
 
   EXACT_AUTH_STORAGE_KEYS.forEach((key) => {
     try {
@@ -94,15 +104,6 @@ export async function performSignOut(redirectPath = '/'): Promise<void> {
     sessionStorage.clear();
   } catch {
     /* ignore */
-  }
-
-  if (isDemoUser) {
-    try {
-      const { clearAllMediaFromDB } = await import('@/lib/indexedDB');
-      await clearAllMediaFromDB();
-    } catch {
-      /* ignore */
-    }
   }
 
   window.location.replace(redirectPath);

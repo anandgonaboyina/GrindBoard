@@ -227,10 +227,11 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       setIsAwaitingCloudInjection(false);
     }
 
-    // Instant Guest/Demo entry: pre-seeded locally, skip blocking network waterfalls
+    // Instant Guest/Demo entry: pre-seeded locally in sessionStorage, skip blocking network waterfalls
     let isInstantDemo = false;
     try {
-      if (sessionStorage.getItem('grindboard_instant_demo') === '1' && localData) {
+      const demoMeta = sessionStorage.getItem('grindboard_demo_session');
+      if (sessionStorage.getItem('grindboard_instant_demo') === '1' || demoMeta) {
         isInstantDemo = true;
         sessionStorage.removeItem('grindboard_instant_demo');
       }
@@ -273,10 +274,6 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       forceHydrateAllStores();
       setIsAwaitingCloudInjection(false);
       setIsExtraDataFetched(true);
-      // Quietly refresh any background collections without blocking dashboard paint
-      setTimeout(() => {
-        void syncRemoteData();
-      }, 600);
       return;
     }
 

@@ -147,9 +147,12 @@ const FriendsTab = memo(function FriendsTab({ setPendingRequestsCount, setConfir
   const [friendSettingsModal, setFriendSettingsModal] = useState<any>(null);
 
   const fetchFriendsData = useCallback(async () => {
-    setIsFriendsLoading(true);
     const token = localStorage.getItem('dashboard_sync_token');
-    if (!token) return;
+    if (!token) {
+      setIsFriendsLoading(false);
+      return;
+    }
+    setIsFriendsLoading(true);
     try {
       const res = await fetch('/api/friends', { headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store' });
       const data = await res.json();

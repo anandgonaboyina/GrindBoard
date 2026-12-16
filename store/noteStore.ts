@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 
 export interface Note {
     id: string;
@@ -37,7 +38,7 @@ interface NoteState {
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
 export const syncNotesQueue = async () => {
-    if (typeof window === 'undefined' || !navigator.onLine) return;
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
     if (!token) return;
 
@@ -64,7 +65,7 @@ export const syncNotesQueue = async () => {
 };
 
 const queueNoteAction = (action: NoteAction) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     
     let queue: NoteAction[] = [];
     try {
@@ -186,6 +187,7 @@ export const useNoteStore = create<NoteState>()(
             }),
 
             fetchNotes: async () => {
+                if (isDemoSessionActive()) return;
                 // GUARD 1: Try flushing queue first to avoid overwriting local changes
                 const queueStr = localStorage.getItem('notes_offline_queue');
                 if (queueStr && JSON.parse(queueStr).length > 0) {
@@ -255,9 +257,10 @@ export const useNoteStore = create<NoteState>()(
         }),
         {
             name: 'notes-storage',
+            storage: createDemoAwareStorage('notes-storage', DEMO_STORAGE_KEYS.notes),
             onRehydrateStorage: () => (state) => {
                 if (state) {
-                    if (typeof window !== 'undefined') {
+                    if (typeof window !== 'undefined' && !isDemoSessionActive()) {
                         const savedLastId = localStorage.getItem('grindboard_last_active_note_id');
                         if (savedLastId && state.notes?.some(n => n.id === savedLastId)) {
                             state.setActiveNote(savedLastId);

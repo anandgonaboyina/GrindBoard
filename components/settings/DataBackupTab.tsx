@@ -17,11 +17,7 @@ interface DataBackupTabProps {
 export default React.memo(function DataBackupTab({ setInfoModalKey, showAlertModal, setConfirmModal }: DataBackupTabProps) {
   const [isProcessingBackup, setIsProcessingBackup] = useState(false);
   const clearAllData = useDashboardStore((state) => state.clearAllData);
-  const [isDemoUser, setIsDemoUser] = useState(false);
-  
-  React.useEffect(() => {
-    setIsDemoUser(localStorage.getItem('dashboard_username')?.toLowerCase() === process.env.DEMO_USERNAME);
-  }, []);
+  const isDemoUser = useDashboardStore((state) => state.isDemoMode);
 
   const processBackupDownload = useCallback((data: any, filename: string, typeName: string) => {
     setIsProcessingBackup(true);

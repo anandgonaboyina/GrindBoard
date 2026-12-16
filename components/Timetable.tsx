@@ -118,10 +118,7 @@ export default function Timetable() {
   const [viewMode, setViewMode] = useState<"weekdays" | "weekends">(
     () => (new Date().getDay() === 0 || new Date().getDay() === 6) ? "weekends" : "weekdays"
   );
-  const [isDemoUser, setIsDemoUser] = useState(false);
-  useEffect(() => {
-    setIsDemoUser(localStorage.getItem('dashboard_username')?.toLowerCase() === process.env.DEMO_USERNAME);
-  }, []);
+  const isDemoUser = useDashboardStore((s) => s.isDemoMode);
   const [editingCell, setEditingCell] = useState<{ day: string, time: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showSwapDaysModal, setShowSwapDaysModal] = useState(false);

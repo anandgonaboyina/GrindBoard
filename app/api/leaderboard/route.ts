@@ -8,16 +8,14 @@ const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
 export async function GET(request: Request) {
   try {
     const authHeader = request.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const token = authHeader.split(' ')[1];
-    let decoded;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET) as { userId: string, username: string };
-    } catch (e) {
-      return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
+    let decoded: { userId: string; username: string } | null = null;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      try {
+        decoded = jwt.verify(token, JWT_SECRET) as { userId: string; username: string };
+      } catch {
+        decoded = null;
+      }
     }
 
     const client = await clientPromise;
@@ -33,13 +31,15 @@ export async function GET(request: Request) {
         projection: { _id: 1, username: 1, alias: 1, profilePicture: 1 } // Only grab exactly what we need
       }).toArray(),
       
-      db.collection('Friendship').find({
-        $or: [
-          { senderId: decoded.userId },
-          { receiverId: decoded.userId }
-        ],
-        status: 'ACCEPTED'
-      }).toArray(),
+      decoded
+        ? db.collection('Friendship').find({
+            $or: [
+              { senderId: decoded.userId },
+              { receiverId: decoded.userId }
+            ],
+            status: 'ACCEPTED'
+          }).toArray()
+        : Promise.resolve([]),
       
       db.collection('Stats').find({}, { 
         projection: { userId: 1, history: 1 } 
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
     ]);
 
     const friendIds = new Set(friendships.map(f => 
-      f.senderId === decoded.userId ? f.receiverId : f.senderId
+      decoded && f.senderId === decoded.userId ? f.receiverId : f.senderId
     ));
 
     const userHistories: Record<string, Record<string, number>> = {};
@@ -156,8 +156,8 @@ export async function GET(request: Request) {
       const thisMonthFocused = thisMonthDays.reduce((acc, date) => acc + (history[date] || 0), 0);
       const lastMonthFocused = lastMonthDays.reduce((acc, date) => acc + (history[date] || 0), 0);
 
-      const isMe = uIdStr === decoded.userId;
-      const isFriend = friendIds.has(uIdStr);
+      const isMe = Boolean(decoded && uIdStr === decoded.userId);
+      const isFriend = Boolean(decoded && friendIds.has(uIdStr));
       
       let displayName = `User${index + 1000}`;
       if (isMe) {

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 
 interface SettingsAction {
     type: 'UPDATE_SETTINGS';
@@ -29,7 +30,7 @@ interface SettingsState {
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
 export const syncSettingsQueue = async () => {
-    if (typeof window === 'undefined' || !navigator.onLine) return;
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -68,7 +69,7 @@ export const syncSettingsQueue = async () => {
 let syncSettingsTimeout: any = null;
 
 const queueSettingsAction = (action: SettingsAction) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     try {
         if (!useSettingsStore.getState()._hasHydrated) {
             console.warn("Blocked a ghost save! Settings haven't hydrated yet.", action.type);
@@ -139,6 +140,7 @@ export const useSettingsStore = create<SettingsState>()(
             }),
 
             fetchSettings: async () => {
+                if (isDemoSessionActive()) return;
                 const queueStr = localStorage.getItem('settings_offline_queue');
                 if (queueStr && JSON.parse(queueStr).length > 0) {
                     await syncSettingsQueue();
@@ -189,6 +191,7 @@ export const useSettingsStore = create<SettingsState>()(
         }),
         {
             name: 'settings-storage',
+            storage: createDemoAwareStorage('settings-storage', DEMO_STORAGE_KEYS.settings),
             onRehydrateStorage: () => (state) => {
                 if (state) state.setHasHydrated(true);
             }

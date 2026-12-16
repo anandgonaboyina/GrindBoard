@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { getLocalDateString } from '@/utils/date';
 import { useDashboardStore } from './dashboardStore';
+import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 
 export interface Task {
     id: string;
@@ -48,7 +49,7 @@ interface TaskState {
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
 export const syncTasksQueue = async () => {
-    if (typeof window === 'undefined' || !navigator.onLine) return;
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -75,7 +76,7 @@ export const syncTasksQueue = async () => {
 };
 
 const queueTaskAction = (action: TaskAction) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
 
     // UNIVERSAL HYDRATION LOCK: Never allow queueing database changes if local data hasn't loaded
     try {
@@ -319,6 +320,7 @@ export const useTaskStore = create<TaskState>()(
             }),
 
             fetchTasks: async () => {
+                if (isDemoSessionActive()) return;
                 // GUARD: Try pushing offline queue first before fetching
                 const queueStr = localStorage.getItem('tasks_offline_queue');
                 if (queueStr && JSON.parse(queueStr).length > 0) {
@@ -378,6 +380,7 @@ export const useTaskStore = create<TaskState>()(
         }),
         {
             name: 'tasks-storage',
+            storage: createDemoAwareStorage('tasks-storage', DEMO_STORAGE_KEYS.tasks),
             onRehydrateStorage: () => (state) => {
                 if (state) state.setHasHydrated(true);
             }

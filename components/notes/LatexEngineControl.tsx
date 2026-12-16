@@ -33,6 +33,7 @@ import {
   formatEta,
 } from '@/lib/latexWasmEngine';
 import { getLatexOfflineStatus, clearAllOfflineWasmAssets } from '@/lib/latexCache';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 interface OfflineStats {
   wasmReady: boolean;
@@ -160,6 +161,7 @@ export function LatexEngineDrawer({
   const [urlSaved, setUrlSaved] = useState(false);
   const [packBusy, setPackBusy] = useState(false);
   const [packNotice, setPackNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const isDemoMode = isDemoSessionActive();
   const [testRunning, setTestRunning] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -180,6 +182,13 @@ export function LatexEngineDrawer({
   }, [downloadState.active, compileState.active]);
 
   const handleDownloadFullPack = async () => {
+    if (isDemoMode) {
+      setPackNotice({
+        ok: true,
+        text: 'Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.',
+      });
+      return;
+    }
     if (packBusy || downloadState.active) return;
     setTestResult(null);
     setPackNotice(null);
@@ -239,6 +248,13 @@ export function LatexEngineDrawer({
   };
 
   const handleTestCompile = async () => {
+    if (isDemoMode) {
+      setPackNotice({
+        ok: true,
+        text: 'Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.',
+      });
+      return;
+    }
     if (testRunning) return;
     setTestRunning(true);
     setTestResult(null);

@@ -8,6 +8,7 @@ import { useTaskStore } from '@/store/taskStore';
 import { unlockAlarmAudio } from '@/lib/alarmAudio';
 import { markIdleActivity } from '@/lib/idleState';
 import { isTauriDesktop, saveOverlayWidgetsConfig, tauriInvoke } from '@/lib/desktopOverlay';
+import { getDemoSessionMeta, isDemoSessionActive, updateDemoSessionMeta } from '@/lib/demoSession';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
@@ -24,7 +25,7 @@ import {
 // ATOMIC OFFLINE QUEUES
 // ----------------------------------------------------------------------
 const processQueue = async (queueName: string, url: string) => {
-    if (typeof window === 'undefined' || !navigator.onLine) return;
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -53,7 +54,7 @@ const processQueue = async (queueName: string, url: string) => {
 export const syncSettingsQueue = () => processQueue('settings_offline_queue', '/api/settings');
 let syncSettingsTimeout: NodeJS.Timeout | null = null;
 export const queueSettingsAction = (updates: Record<string, any>) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     let queue: any[] = [];
     try { const qs = localStorage.getItem('settings_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     if (queue.length > 0 && queue[queue.length - 1].type === 'UPDATE_SETTINGS') {
@@ -85,7 +86,7 @@ export const queueSetting = (key: string, value: any) => {
 // Deadlines
 export const syncDeadlinesQueue = () => processQueue('deadlines_offline_queue', '/api/deadlines');
 const queueDeadlineAction = (action: any) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     let queue: any[] = [];
     try { const qs = localStorage.getItem('deadlines_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     queue.push(action);
@@ -97,7 +98,7 @@ let deadlineTypingTimer: NodeJS.Timeout | null = null;
 // Countdowns
 export const syncCountdownsQueue = () => processQueue('countdowns_offline_queue', '/api/countdowns');
 const queueCountdownAction = (action: any) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     let queue: any[] = [];
     try { const qs = localStorage.getItem('countdowns_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     queue.push(action);
@@ -108,7 +109,7 @@ const queueCountdownAction = (action: any) => {
 // Daily Routine
 export const syncDailyRoutineQueue = () => processQueue('daily_routine_offline_queue', '/api/daily-routine');
 const queueDailyRoutineAction = (action: any) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     let queue: any[] = [];
     try { const qs = localStorage.getItem('daily_routine_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     queue.push(action);
@@ -120,7 +121,7 @@ const queueDailyRoutineAction = (action: any) => {
 export const syncRoadmapsQueue = () => processQueue('roadmaps_offline_queue', '/api/roadmap');
 let roadmapDebounceTimer: NodeJS.Timeout | null = null;
 const queueRoadmapAction = (action: any) => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     localStorage.setItem('roadmaps_offline_queue', JSON.stringify([action]));
     if (navigator.onLine) {
         if (roadmapDebounceTimer) clearTimeout(roadmapDebounceTimer);
@@ -153,6 +154,7 @@ export const useDashboardStore = create<DashboardState>()(
             typeof window === 'undefined' ||
             !navigator.onLine ||
             isOverlaySyncDisabled() ||
+            isDemoSessionActive() ||
             (typeof document !== 'undefined' && document.hidden)
           ) {
             return;
@@ -183,6 +185,14 @@ export const useDashboardStore = create<DashboardState>()(
         },
       isHidden: false,
       _hasHydrated: false,
+      isDemoMode: false,
+      demoDisplayName: 'Guest Grinder',
+      demoExpiresAt: null,
+      setDemoDisplayName: (name) => {
+        const clean = name.trim() || 'Guest Grinder';
+        updateDemoSessionMeta({ demoDisplayName: clean });
+        set({ demoDisplayName: clean });
+      },
       theme: 'dark',
       notesThemeOverride: 'light',
       timetableThemeOverride: 'light',
@@ -230,7 +240,13 @@ export const useDashboardStore = create<DashboardState>()(
       toggleGrindBotOpen: () => set((state) => ({ isGrindBotOpen: !state.isGrindBotOpen })),
 
       grindBotSkin: 'orb',
-      setGrindBotSkin: (skin) => set(() => { queueSetting('grindBotSkin', skin); return { grindBotSkin: skin }; }),
+      setGrindBotSkin: (skin) => set(() => {
+        if (isDemoSessionActive()) {
+          updateDemoSessionMeta({ demoCompanionSkin: skin });
+        }
+        queueSetting('grindBotSkin', skin);
+        return { grindBotSkin: skin };
+      }),
       grindBotAutoOpen: 'always',
       setGrindBotAutoOpen: (mode) => set(() => { queueSetting('grindBotAutoOpen', mode); return { grindBotAutoOpen: mode }; }),
       grindBotDailyFocusGoalMins: 240,
@@ -900,8 +916,21 @@ export const useDashboardStore = create<DashboardState>()(
         if (persistedState.history && typeof persistedState.history === 'object') safeState.history = { ...currentState.history, ...persistedState.history };
         if (persistedState.dailyTimes && typeof persistedState.dailyTimes === 'object') safeState.dailyTimes = mergeDailyTimes(currentState.dailyTimes || {}, persistedState.dailyTimes || {});
         
-        const hasSeenLocal = (typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true');
+        const hasSeenLocal = !isDemoSessionActive() && typeof window !== 'undefined' && localStorage.getItem('grindboard_has_seen_onboarding') === 'true';
         safeState.hasSeenOnboarding = Boolean(persistedState?.hasSeenOnboarding || currentState?.hasSeenOnboarding || hasSeenLocal);
+        const demoMeta = getDemoSessionMeta();
+        if (demoMeta) {
+          safeState.isDemoMode = true;
+          safeState.demoDisplayName = demoMeta.demoDisplayName || persistedState?.demoDisplayName || 'Guest Grinder';
+          safeState.demoExpiresAt = demoMeta.demoExpiresAt || persistedState?.demoExpiresAt || null;
+          if (demoMeta.demoCompanionSkin) {
+            safeState.grindBotSkin = demoMeta.demoCompanionSkin as any;
+          }
+        } else {
+          safeState.isDemoMode = false;
+          safeState.demoDisplayName = 'Guest Grinder';
+          safeState.demoExpiresAt = null;
+        }
         
         if (persistedState.clockOffsets && typeof persistedState.clockOffsets === 'object') safeState.clockOffsets = { ...currentState.clockOffsets, ...persistedState.clockOffsets };
         if (persistedState.widgetOffsets && typeof persistedState.widgetOffsets === 'object') safeState.widgetOffsets = { ...currentState.widgetOffsets, ...persistedState.widgetOffsets };

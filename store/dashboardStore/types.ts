@@ -448,6 +448,11 @@ export interface DashboardState {
   clearOldData: (days: number) => Promise<void>;
   clearAllData: () => Promise<void>;
 
+  isDemoMode: boolean;
+  demoDisplayName: string;
+  demoExpiresAt: number | null;
+  setDemoDisplayName: (name: string) => void;
+
   _hasHydrated: boolean;
   setHasHydrated: (state: boolean) => void;
 }

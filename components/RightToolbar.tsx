@@ -119,9 +119,7 @@ export default function RightToolbar() {
             <Tooltip text="Unlock Peek Mode" position="left">
               <button
                 onClick={() => {
-                  const username = localStorage.getItem('dashboard_username');
-                  const demoEnv = (process.env.NEXT_PUBLIC_DEMO_USERNAME || process.env.DEMO_USERNAME || '').toLowerCase();
-                  if (demoEnv && username?.toLowerCase() === demoEnv) {
+                  if (useDashboardStore.getState().isDemoMode) {
                     useDashboardStore.getState().unlockDashboardModes();
                   } else {
                     setUnlockError('');

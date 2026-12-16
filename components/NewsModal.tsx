@@ -144,10 +144,12 @@ export default function NewsModal() {
     setMarking(true);
     try {
       const highestTimestamp = Math.max(...news.map(n => n.createdAt || 0));
-      if (typeof window !== 'undefined') localStorage.setItem('grindboard_last_seen_news', highestTimestamp.toString());
-      if (updateLastSeenNews) updateLastSeenNews(highestTimestamp);
+      const { isDemoSessionActive } = await import('@/lib/demoSession');
+      const inDemo = isDemoSessionActive();
+      if (typeof window !== 'undefined' && !inDemo) localStorage.setItem('grindboard_last_seen_news', highestTimestamp.toString());
+      if (updateLastSeenNews && !inDemo) updateLastSeenNews(highestTimestamp);
 
-      const token = localStorage.getItem('dashboard_sync_token');
+      const token = !inDemo ? localStorage.getItem('dashboard_sync_token') : null;
       if (token) {
         await fetch('/api/users', {
           method: 'PATCH',

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useDashboardStore } from "@/store/dashboardStore";
 import { performSignOut } from "@/lib/authLogout";
+import { isDemoSessionActive } from '@/lib/demoSession';
 import { UserCircle, Users, Trophy, X } from 'lucide-react';
 import ConfirmationModal from '../ConfirmationModal';
 import ConnectGroupsTab from './connectTabSections/ConnectGroupsTab';
@@ -14,7 +15,7 @@ import FriendsTab from './connectTabSections/FriendsTab';
 import LeaderboardTab from './connectTabSections/LeaderboardTab';
 
 export default function ConnectTab() {
-  const { connectInitialTab, setConnectInitialTab } = useDashboardStore();
+  const { connectInitialTab, setConnectInitialTab, isDemoMode, demoDisplayName } = useDashboardStore();
   const [activeTab, setActiveTab] = useState<'profile' | 'friends' | 'leaderboard' | 'groups'>(connectInitialTab || 'profile');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [username, setUsername] = useState('');
@@ -31,11 +32,16 @@ export default function ConnectTab() {
   }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
 
   useEffect(() => {
-    const token = localStorage.getItem('dashboard_sync_token');
-    const storedUsername = localStorage.getItem('dashboard_username');
-    if (token && storedUsername) {
+    if (isDemoMode || isDemoSessionActive()) {
       setIsLoggedIn(true);
-      setUsername(storedUsername);
+      setUsername(demoDisplayName || 'Guest Grinder');
+    } else {
+      const token = localStorage.getItem('dashboard_sync_token');
+      const storedUsername = localStorage.getItem('dashboard_username');
+      if (token && storedUsername) {
+        setIsLoggedIn(true);
+        setUsername(storedUsername);
+      }
     }
 
     const handleOpenLeaderboard = () => setActiveTab('leaderboard');
@@ -48,7 +54,7 @@ export default function ConnectTab() {
       window.removeEventListener('open-leaderboard', handleOpenLeaderboard);
       window.removeEventListener('group-requests-updated', handleGroupRequestsUpdate);
     };
-  }, []);
+  }, [isDemoMode, demoDisplayName]);
 
   useEffect(() => {
     if (connectInitialTab) {

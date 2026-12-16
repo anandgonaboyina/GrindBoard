@@ -12,6 +12,7 @@ import {
   saveCachedCompiledPdf,
   getLatexOfflineStatus,
 } from './latexCache';
+import { isDemoSessionActive } from './demoSession';
 
 export type LatexEngineType = 'pdflatex' | 'xelatex' | 'lualatex';
 
@@ -35,6 +36,7 @@ export interface LatexCompileResponse {
   log: string;
   fromCache?: boolean;
   offlineBlocked?: boolean;
+  demoBlocked?: boolean;
   error?: string;
 }
 
@@ -633,6 +635,12 @@ export async function ensureAssetsCached(
 }
 
 export async function precacheOfflineLatexPack(): Promise<{ ok: boolean; error?: string }> {
+  if (isDemoSessionActive()) {
+    return {
+      ok: false,
+      error: 'Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.',
+    };
+  }
   const baseUrl = getConfiguredLatexWasmBaseUrl();
   const manifest = await fetchManifest(baseUrl);
   // texlive-extra.data is a strict 100% superset of basic + recommended; skip optional biber until needed
@@ -833,6 +841,16 @@ export function compileLatexDocument(
     onStatus?: (status: LatexCompileStatus) => void;
   } = {}
 ): Promise<LatexCompileResponse> {
+  if (isDemoSessionActive()) {
+    const msg = 'Instant preview in Demo Mode · Sign up free to run the full LaTeX compiler.';
+    options.onStatus?.({ phase: 'done', message: msg, percent: 100 });
+    return Promise.resolve({
+      success: false,
+      log: msg,
+      demoBlocked: true,
+      error: msg,
+    });
+  }
   const run = async (): Promise<LatexCompileResponse> => {
     const engine: LatexEngineType = options.engine || 'pdflatex';
     const reportStatus = (nextStatus: LatexCompileStatus) => {

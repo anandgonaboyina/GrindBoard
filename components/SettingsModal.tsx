@@ -61,13 +61,7 @@ export default function SettingsModal() {
   const [isUserManualOpen, setIsUserManualOpen] = useState(false);
   const [infoModalKey, setInfoModalKey] = useState<string | null>(null);
   const [isRedirectingToRegister, setIsRedirectingToRegister] = useState(false);
-  const [isDemoUser, setIsDemoUser] = useState(false);
-
-  useEffect(() => {
-    setIsDemoUser(
-      localStorage.getItem('dashboard_username')?.toLowerCase() === process.env.DEMO_USERNAME
-    );
-  }, []);
+  const isDemoUser = useDashboardStore((s) => s.isDemoMode);
   useEffect(() => {
   if (isSettingsOpen) {
     if (connectInitialTab) {
@@ -577,30 +571,8 @@ export default function SettingsModal() {
                   disabled={isRedirectingToRegister}
                   onClick={() => {
                     setIsRedirectingToRegister(true);
-                    Object.keys(localStorage).forEach((key) => {
-                      if (
-                        key.startsWith('dashboard') ||
-                        key.startsWith('tasks') ||
-                        key.startsWith('notes') ||
-                        key.startsWith('timetable') ||
-                        key.startsWith('settings')
-                      ) {
-                        localStorage.removeItem(key);
-                      }
-                    });
-                    localStorage.removeItem('stopwatch_paused_secs');
-                    localStorage.removeItem('stopwatch_last_active');
-                    fetch('/api/session', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ token: '', username: '' }),
-                    }).catch(() => {});
-                    import('@/lib/indexedDB').then(({ clearAllMediaFromDB }) => {
-                      clearAllMediaFromDB()
-                        .catch(console.error)
-                        .finally(() => {
-                          window.location.href = '/?mode=register';
-                        });
+                    import('@/lib/authLogout').then(({ performSignOut }) => {
+                      void performSignOut('/?mode=register');
                     });
                   }}
                   className={`flex items-center gap-1 md:gap-1.5 px-2.5 py-1.5 ${
