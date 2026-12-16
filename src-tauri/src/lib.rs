@@ -1233,6 +1233,13 @@ mod win_wallpaper {
             let sx = (latest >> 32) as i32;
             let sy = (latest & 0xFFFF_FFFF) as u32 as i32;
             let (css_x, css_y) = screen_to_css_coords(&app_clone, main_hwnd, sx, sy);
+            let btn_str = if LBUTTON_DOWN.load(Ordering::Relaxed) {
+                "left"
+            } else if MBUTTON_DOWN.load(Ordering::Relaxed) {
+                "middle"
+            } else {
+                "none"
+            };
             call_cdp(
                 &app_clone,
                 "Input.dispatchMouseEvent",
@@ -1240,7 +1247,7 @@ mod win_wallpaper {
                     "type": "mouseMoved",
                     "x": css_x,
                     "y": css_y,
-                    "button": "none",
+                    "button": btn_str,
                     "buttons": cdp_buttons_mask(),
                     "modifiers": cdp_modifiers(),
                 }),
@@ -1343,6 +1350,11 @@ mod win_wallpaper {
 
         let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
+
+        // Never intercept synthetic/injected mouse events from AutoHotkey, X-Mouse, or gesture scripts
+        if (ms.flags & 0x03) != 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
 
         // Guarantee button-up always releases desktop drag/press state regardless of active window
         if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
@@ -1481,8 +1493,15 @@ mod win_wallpaper {
         let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
             && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
 
-        // Forward right-clicks ONLY when hovering desktop Companion; otherwise let Windows Explorer show its desktop menu
+        // Forward right-clicks ONLY when hovering desktop Companion without an active left-button chord;
+        // otherwise pass through untouched so Explorer context menus and LButton+RButton hotkey scripts work.
         if matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP) {
+            let left_held = LBUTTON_DOWN.load(Ordering::Relaxed) || is_key_down(0x01);
+            if left_held {
+                RBUTTON_ON_COMPANION.store(false, Ordering::SeqCst);
+                DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             if msg == WM_RBUTTONDOWN {
                 if over_desktop && point_in_desktop_companion_rect(ms.pt) {
                     RBUTTON_ON_COMPANION.store(true, Ordering::SeqCst);
@@ -1520,6 +1539,14 @@ mod win_wallpaper {
                 CallNextHookEx(None, code, wparam, lparam)
             }
             WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+                if is_alt_pressed()
+                    || is_key_down(VK_CONTROL.0)
+                    || is_key_down(VK_LWIN.0)
+                    || is_key_down(VK_RWIN.0)
+                    || is_key_down(0x02)
+                {
+                    return CallNextHookEx(None, code, wparam, lparam);
+                }
                 let (btn_id, btn_name) = if msg == WM_LBUTTONDOWN {
                     LBUTTON_DOWN.store(true, Ordering::SeqCst);
                     (1u8, "left")
@@ -1934,7 +1961,20 @@ mod win_wallpaper {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = kb.vkCode;
 
-        // Always pass Win-key, PrintScreen, Alt+Tab/Esc/F4, and bare modifier keys to Windows
+        // Always pass injected keystrokes (AutoHotkey/macro outputs), Win/Alt/function shortcuts,
+        // mouse-chord keys, and non-editor Ctrl shortcuts straight through to Windows.
+        if (kb.flags.0 & 0x12) != 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if LBUTTON_DOWN.load(Ordering::Relaxed)
+            || MBUTTON_DOWN.load(Ordering::Relaxed)
+            || RBUTTON_ON_COMPANION.load(Ordering::Relaxed)
+            || is_key_down(0x01)
+            || is_key_down(0x02)
+            || is_key_down(0x04)
+        {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
         if vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32 {
             DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
             return CallNextHookEx(None, code, wparam, lparam);
@@ -1943,8 +1983,22 @@ mod win_wallpaper {
             return CallNextHookEx(None, code, wparam, lparam);
         }
         let alt_down = (kb.flags.0 & LLKHF_ALTDOWN.0) != 0 || is_alt_pressed();
-        if alt_down && matches!(vk as u16, x if x == VK_TAB.0 || x == VK_ESCAPE.0 || x == 0x73) {
-            DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+        if alt_down {
+            if matches!(vk as u16, x if x == VK_TAB.0 || x == VK_ESCAPE.0 || x == 0x73) {
+                DESKTOP_FOCUSED.store(false, Ordering::SeqCst);
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if is_key_down(VK_CONTROL.0) {
+            let is_editor_ctrl = matches!(
+                vk,
+                0x41 | 0x42 | 0x43 | 0x49 | 0x4B | 0x53 | 0x56 | 0x58 | 0x59 | 0x5A
+            );
+            if !is_editor_ctrl {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+        }
+        if (0x70..=0x87).contains(&vk) {
             return CallNextHookEx(None, code, wparam, lparam);
         }
         if is_modifier_vk(vk) {

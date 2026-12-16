@@ -912,6 +912,8 @@ export default function RoadmapNotesModal({
       }
     >
       <style>{`
+        .notes-scope { user-select: text; -webkit-user-select: text; }
+        .notes-scope textarea, .notes-scope input[type="text"], .notes-scope [contenteditable="true"] { user-select: text !important; -webkit-user-select: text !important; }
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
         .notes-scope .katex-display { margin: 0.3em 0; }
@@ -950,9 +952,9 @@ export default function RoadmapNotesModal({
                 ? 'Drag down to restore floating window (or double-click)'
                 : 'Drag to move • Drag to top edge to maximize'
             }
-            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
+            className={`w-full h-6 px-3 flex items-center justify-center gap-2 shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
               snapMaximizeHint
-                ? 'bg-sky-500/20 border-sky-400/60'
+                ? 'bg-sky-500/25 border-sky-400/60'
                 : isLight
                   ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
                   : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
@@ -965,6 +967,11 @@ export default function RoadmapNotesModal({
                   : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
               }`}
             />
+            {snapMaximizeHint && (
+              <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+                Release to Maximize
+              </span>
+            )}
           </div>
         )}
 

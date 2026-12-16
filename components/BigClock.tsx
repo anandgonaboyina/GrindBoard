@@ -336,6 +336,7 @@ export function TopFloatingPill({
     isOverlayMode || idlePointingNow || (showTodayWork && (!isHidden || !hideConfig.todayFocusPill));
   const timerPillVisible = isOverlayMode || !isHidden || !hideConfig.timerPill;
 
+  const availH = workAreaHeightCss || viewportSize.h;
   const activeDx = dragPreview ? dragPreview.dx : pillLayout.dx;
   const activeY = dragPreview ? dragPreview.y : pillLayout.y;
   const isCompactMobile = isMobile && !isOverlayMode;
@@ -349,7 +350,7 @@ export function TopFloatingPill({
   const effectiveY = isCompactMobile
     ? 10
     : isExpanded
-      ? Math.max(4, Math.min(activeY, Math.max(12, viewportSize.h - 300)))
+      ? Math.max(4, Math.min(activeY, Math.max(12, availH - 360)))
       : activeY;
   const hasMoved = !isCompactMobile && (activeDx !== 0 || activeY !== 10);
 
@@ -526,7 +527,8 @@ export function TopFloatingPill({
           <div
             role="region"
             aria-label="Timer and Stopwatch Dropdown"
-            className="w-fit min-w-[230px] max-w-[calc(100vw-12px)] max-h-[calc(100dvh-64px)] rounded-2xl bg-[#09090b] text-white border border-white/25 ring-1 ring-black/80 overflow-hidden flex flex-col items-center box-border"
+            style={{ maxHeight: `${Math.max(360, availH - effectiveY - 24)}px` }}
+            className="w-fit min-w-[230px] max-w-[calc(100vw-12px)] rounded-2xl bg-[#09090b] text-white border border-white/25 ring-1 ring-black/80 overflow-hidden flex flex-col items-center box-border"
           >
             {/* Compact Tab & Action Bar */}
             <div className="w-full flex items-center justify-between gap-1 px-1.5 py-1 bg-[#111216] border-b border-white/15 shrink-0 min-w-0">
@@ -643,7 +645,7 @@ export function TopFloatingPill({
             top: `${effectiveY}px`,
             transform: `translateX(calc(-50% + ${effectiveDx}px))`,
           }}
-          className={`no-drag fixed z-[110] flex flex-col items-center pointer-events-none ${
+          className={`no-drag fixed z-[10200] flex flex-col items-center pointer-events-none ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
           }`}
         >

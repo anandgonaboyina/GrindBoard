@@ -169,7 +169,7 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
       const s = act.startRect;
       if (act.mode === 'drag') {
         if (act.startedFullscreen) {
-          if (dy <= 12) return;
+          if (dy < 16) return;
           const { w, h } = getBoundsContainer();
           const curX = isStandaloneWindow ? e.screenX : e.clientX;
           const curY = isStandaloneWindow ? e.screenY : e.clientY;
@@ -195,13 +195,14 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
           applyFloatingRect(restoredRect, false, false);
           return;
         }
-        const topEdgeY = isStandaloneWindow ? e.screenY : e.clientY;
-        const nearTop = topEdgeY <= 12;
+        const curY = isStandaloneWindow ? e.screenY : e.clientY;
+        const nextY = s.y + dy;
+        const nearTop = curY <= 44 || (nextY <= 10 && dy <= -24);
         if (snapMaximizeHintRef.current !== nearTop) {
           snapMaximizeHintRef.current = nearTop;
           setSnapMaximizeHint(nearTop);
         }
-        applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false, false);
+        applyFloatingRect({ ...s, x: s.x + dx, y: nextY }, false, false);
       } else {
         const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
         const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;

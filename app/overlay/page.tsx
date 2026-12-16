@@ -284,6 +284,7 @@ export default function OverlayPage() {
     const useFullSpan =
       isAnyFullModalOpen ||
       isAnyDragging ||
+      isPillExpanded ||
       isCompanionRadialMenuOpen ||
       isFloatingNotesOnly ||
       isNotesInteractingRef.current;
@@ -385,7 +386,7 @@ export default function OverlayPage() {
     const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxY - nextOriginY) * dpr)));
 
     emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects, visualRects);
-  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, isPillExpanded, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   // Allow keyboard / wheel / Escape inside full overlay modals, restore WS_EX_NOACTIVATE on close
   useEffect(() => {
@@ -408,6 +409,12 @@ export default function OverlayPage() {
     prevExpandedAnyRef.current = expandedAny;
 
     const raf = requestAnimationFrame(() => syncLayoutToTauri());
+    const expandTimers: ReturnType<typeof setTimeout>[] = [];
+
+    if (expandedAny && !wasExpanded) {
+      expandTimers.push(setTimeout(() => syncLayoutToTauri(), 160));
+      expandTimers.push(setTimeout(() => syncLayoutToTauri(), 340));
+    }
 
     if (wasExpanded && !expandedAny) {
       shrinkTimerRef.current = setTimeout(() => {
@@ -417,6 +424,7 @@ export default function OverlayPage() {
 
     return () => {
       cancelAnimationFrame(raf);
+      expandTimers.forEach(clearTimeout);
       if (shrinkTimerRef.current) clearTimeout(shrinkTimerRef.current);
     };
   }, [
@@ -499,7 +507,7 @@ export default function OverlayPage() {
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
   const activeOrigin =
-    isAnyFullModalOpen || isAnyDragging || isCompanionRadialMenuOpen || isFloatingNotesOnly
+    isAnyFullModalOpen || isAnyDragging || isPillExpanded || isCompanionRadialMenuOpen || isFloatingNotesOnly
       ? { x: 0, y: 0 }
       : windowOriginCss;
 
@@ -525,14 +533,14 @@ export default function OverlayPage() {
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >
-      {config.topPill && !isAnyFullModalOpen && (
+      {config.topPill && !isCompanionFullscreen && (
         <div
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
             top: activePillY - activeOrigin.y,
             transform: 'translateX(-50%)',
           }}
-          className="fixed z-30 pointer-events-none"
+          className="fixed z-[10200] pointer-events-none"
         >
           <DynamicTopFloatingPill
             isOverlayMode={true}

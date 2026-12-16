@@ -29,12 +29,9 @@ import { LatexEngineToolbarButton, LatexEngineDrawer } from '@/components/notes/
 import { CopyExportDropdown, NoteExportModal } from '@/components/notes/NoteExportModal';
 import { useLatexDownloadState, formatBytes, formatSpeed, formatEta } from '@/lib/latexWasmEngine';
 import { buildLatexAiRulesPrompt } from '@/lib/latexAiPrompts';
-import { isTauriDesktop } from '@/lib/desktopOverlay';
 import {
-  clampNotesRect,
-  readSavedNotesRect,
-  saveNotesRect,
-  type NotesWindowRect,
+  NOTES_RECT_STORAGE_KEY,
+  useFloatingNotesWindow,
 } from '@/lib/notesWindow';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -496,7 +493,7 @@ function DayEditorBlock({
         onKeyDown={handleKeyDown}
         spellCheck={false}
         placeholder={isToday ? 'Write pure LaTeX notes, formulas ($...$), tables, or TikZ diagrams... (Hold right-click & drag to scroll)' : `Pure LaTeX notes for ${date}...`}
-        className={`block w-full resize-none overflow-hidden outline-none text-xs sm:text-sm font-medium leading-relaxed p-3 sm:p-4 rounded-xl sm:rounded-2xl border transition-all ${
+        className={`block w-full resize-none overflow-hidden outline-none select-text text-xs sm:text-sm font-medium leading-relaxed p-3 sm:p-4 rounded-xl sm:rounded-2xl border transition-all ${
           scrollMode ? 'cursor-grab active:cursor-grabbing select-none' : ''
         } ${
           isActive
@@ -657,21 +654,16 @@ function NotepadModal({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(true);
   // Desktop collapsible chatbot-style sidebar state
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(true);
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false,
-  );
-  const isOverlayRoute =
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
-  const isMobileModal = isMobileViewport && !isStandaloneWindow && !isOverlayRoute;
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const sync = () => setIsMobileViewport(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
+  const {
+    isMobileModal,
+    isFullscreen,
+    setIsFullscreen,
+    snapMaximizeHint,
+    windowRect,
+    startWindowInteraction,
+    applyQuickSize,
+    saveCurrentRect,
+  } = useFloatingNotesWindow(NOTES_RECT_STORAGE_KEY, isStandaloneWindow);
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -681,203 +673,6 @@ function NotepadModal({
   const [mathPanel, setMathPanel] = useState(false);
   const [pendingWriteMath, setPendingWriteMath] = useState<{ l: string; t: string; title: string } | null>(null);
   const [showLatexPanel, setShowLatexPanel] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [snapMaximizeHint, setSnapMaximizeHint] = useState(false);
-  const snapMaximizeHintRef = useRef(false);
-  const isFullscreenRef = useRef(isFullscreen);
-  isFullscreenRef.current = isFullscreen;
-  const [windowRect, setWindowRect] = useState<NotesWindowRect>(() => {
-    const isOverlay =
-      typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay');
-    return readSavedNotesRect(
-      (isStandaloneWindow || isOverlay) && typeof window !== 'undefined'
-        ? window.screen?.availWidth || window.innerWidth
-        : undefined,
-      (isStandaloneWindow || isOverlay) && typeof window !== 'undefined'
-        ? window.screen?.availHeight || window.innerHeight
-        : undefined,
-    );
-  });
-  const windowRectRef = useRef<NotesWindowRect>(windowRect);
-  windowRectRef.current = windowRect;
-  const interactionRef = useRef<{
-    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br';
-    startScreenX: number;
-    startScreenY: number;
-    startClientX: number;
-    startClientY: number;
-    startRect: NotesWindowRect;
-    startedFullscreen: boolean;
-    capturedEl: HTMLElement | null;
-    pointerId: number;
-  } | null>(null);
-
-  const getBoundsContainer = () => {
-    if (typeof window === 'undefined') return { w: 1280, h: 800 };
-    const isOverlay = window.location.pathname.startsWith('/overlay');
-    if (isStandaloneWindow || isOverlay) {
-      return {
-        w: Math.max(window.innerWidth, window.screen?.availWidth || 1440),
-        h: Math.max(window.innerHeight, window.screen?.availHeight || 900),
-      };
-    }
-    return { w: window.innerWidth, h: window.innerHeight };
-  };
-
-  // Re-sync saved floating bounds on mount (prevents stale compact overlay viewport clamping)
-  useEffect(() => {
-    const { w, h } = getBoundsContainer();
-    setWindowRect(readSavedNotesRect(w, h));
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
-      const id = requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
-      });
-      return () => cancelAnimationFrame(id);
-    }
-  }, [isStandaloneWindow]);
-
-  const applyFloatingRect = (next: NotesWindowRect, persist = true, notifyOverlay = true) => {
-    const { w, h } = getBoundsContainer();
-    const clamped = clampNotesRect(next, w, h);
-    setWindowRect(clamped);
-    if (persist) saveNotesRect(clamped);
-    if (
-      notifyOverlay &&
-      typeof window !== 'undefined' &&
-      window.location.pathname.startsWith('/overlay')
-    ) {
-      window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
-    }
-  };
-
-  useEffect(() => {
-    const emitDragState = (active: boolean) => {
-      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
-        window.dispatchEvent(new CustomEvent('grindboard-notes-drag-state', { detail: { active } }));
-      }
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      const act = interactionRef.current;
-      if (!act) return;
-      const dx = isStandaloneWindow ? e.screenX - act.startScreenX : e.clientX - act.startClientX;
-      const dy = isStandaloneWindow ? e.screenY - act.startScreenY : e.clientY - act.startClientY;
-      const s = act.startRect;
-      if (act.mode === 'drag') {
-        if (act.startedFullscreen) {
-          if (dy <= 12) return;
-          const { w, h } = getBoundsContainer();
-          const curX = isStandaloneWindow ? e.screenX : e.clientX;
-          const curY = isStandaloneWindow ? e.screenY : e.clientY;
-          const restoredRect = clampNotesRect(
-            {
-              width: s.width,
-              height: s.height,
-              x: curX - Math.round(s.width / 2),
-              y: Math.max(8, curY - 12),
-            },
-            w,
-            h,
-          );
-          act.startedFullscreen = false;
-          act.startRect = restoredRect;
-          act.startScreenX = e.screenX;
-          act.startScreenY = e.screenY;
-          act.startClientX = e.clientX;
-          act.startClientY = e.clientY;
-          setIsFullscreen(false);
-          setSnapMaximizeHint(false);
-          snapMaximizeHintRef.current = false;
-          applyFloatingRect(restoredRect, false, false);
-          return;
-        }
-        const topEdgeY = isStandaloneWindow ? e.screenY : e.clientY;
-        const nearTop = topEdgeY <= 12;
-        if (snapMaximizeHintRef.current !== nearTop) {
-          snapMaximizeHintRef.current = nearTop;
-          setSnapMaximizeHint(nearTop);
-        }
-        applyFloatingRect({ ...s, x: s.x + dx, y: s.y + dy }, false, false);
-      } else {
-        const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
-        const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;
-        applyFloatingRect({ ...s, width: nextW, height: nextH }, false, false);
-      }
-    };
-    const onPointerUp = () => {
-      const act = interactionRef.current;
-      if (!act) return;
-      interactionRef.current = null;
-      if (act.capturedEl) {
-        try {
-          act.capturedEl.releasePointerCapture(act.pointerId);
-        } catch {}
-      }
-      if (snapMaximizeHintRef.current) {
-        snapMaximizeHintRef.current = false;
-        setSnapMaximizeHint(false);
-        setIsFullscreen(true);
-      } else {
-        saveNotesRect(windowRectRef.current);
-      }
-      emitDragState(false);
-    };
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-    window.addEventListener('blur', onPointerUp);
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-      window.removeEventListener('blur', onPointerUp);
-    };
-  }, [isStandaloneWindow]);
-
-  const startWindowInteraction = (
-    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
-    e: React.PointerEvent<HTMLElement>,
-  ) => {
-    if (isMobileModal) return;
-    if (isFullscreenRef.current && mode !== 'drag') return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (mode === 'drag') {
-      const target = e.target as HTMLElement | null;
-      if (target && target.closest('button, input, textarea, select, [data-no-drag="true"]')) {
-        return;
-      }
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    const el = e.currentTarget;
-    try {
-      el.setPointerCapture(e.pointerId);
-    } catch {}
-    interactionRef.current = {
-      mode,
-      startScreenX: e.screenX,
-      startScreenY: e.screenY,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startRect: windowRectRef.current,
-      startedFullscreen: isFullscreenRef.current,
-      capturedEl: el,
-      pointerId: e.pointerId,
-    };
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
-      window.dispatchEvent(new CustomEvent('grindboard-notes-drag-state', { detail: { active: true } }));
-    }
-  };
-
-  const applyQuickSize = (preset: 'S' | 'M' | 'L') => {
-    setIsFullscreen(false);
-    const dims =
-      preset === 'S'
-        ? { width: 540, height: 460 }
-        : preset === 'M'
-          ? { width: 840, height: 600 }
-          : { width: 1080, height: 740 };
-    applyFloatingRect({ ...windowRectRef.current, ...dims }, true);
-  };
   const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedRules, setCopiedRules] = useState(false);
@@ -1475,6 +1270,8 @@ function NotepadModal({
       }
     >
       <style>{`
+        .notes-scope { user-select: text; -webkit-user-select: text; }
+        .notes-scope textarea, .notes-scope input[type="text"], .notes-scope [contenteditable="true"] { user-select: text !important; -webkit-user-select: text !important; }
         .notes-scope, .notes-scope * { scrollbar-width: none; -ms-overflow-style: none; }
         .notes-scope::-webkit-scrollbar, .notes-scope *::-webkit-scrollbar { display: none; width: 0; height: 0; }
         .notes-scope .katex-display { margin: 0.3em 0; }
@@ -1520,9 +1317,9 @@ function NotepadModal({
                 ? 'Drag down to restore floating window (or double-click)'
                 : 'Drag to move • Drag to top edge to maximize'
             }
-            className={`w-full h-6 px-3 flex items-center justify-center shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
+            className={`w-full h-6 px-3 flex items-center justify-center gap-2 shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
               snapMaximizeHint
-                ? 'bg-sky-500/20 border-sky-400/60'
+                ? 'bg-sky-500/25 border-sky-400/60'
                 : isLight
                   ? 'bg-slate-100/90 border-slate-200 hover:bg-slate-200/70'
                   : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
@@ -1535,6 +1332,11 @@ function NotepadModal({
                   : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
               }`}
             />
+            {snapMaximizeHint && (
+              <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+                Release to Maximize
+              </span>
+            )}
           </div>
         )}
 
@@ -1737,7 +1539,7 @@ function NotepadModal({
                     if (typeof window !== 'undefined' && activeNote?.id) {
                       localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
                     }
-                    saveNotesRect(windowRectRef.current);
+                    saveCurrentRect();
                     setIsMobileDrawerOpen(false);
                     toggleNotes();
                   }}
@@ -2021,7 +1823,7 @@ function NotepadModal({
                     />
                   ))
                 ) : (
-                  <div className="space-y-6">
+                  <div className="space-y-6 select-text">
                     {existingDates.map(date => {
                       const dayText = normalizeEntryText(entries[date] || '');
                       const isToday = date === todayStr;

@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  CheckCircle2, Copy, ClipboardCopy, Plus, Minus, Trash2, Sparkles, Loader2, Code2
+  CheckCircle2, Copy, ClipboardCopy, Plus, Minus, Trash2, Sparkles, Loader2, Code2, X
 } from 'lucide-react';
 import { compileLatexDocument } from '@/lib/latexWasmEngine';
 import { getLatexOfflineStatus } from '@/lib/latexCache';
@@ -356,6 +357,10 @@ function MathRenderer({
 
   const handleClick = async (e: React.MouseEvent) => {
     if (forEditable) return;
+    const existingSel = window.getSelection();
+    if (existingSel && !existingSel.isCollapsed && existingSel.toString().length > 0) {
+      return;
+    }
     e.stopPropagation();
     const node = ref.current;
     if (node) {
@@ -2476,12 +2481,95 @@ export function VisualNoteEditor({
   const [editingMath, setEditingMath] = useState<{
     el: HTMLElement;
     latex: string;
+    origLatex: string;
     isDisplay: boolean;
     selStart?: number;
     selEnd?: number;
+    removeOnCancel?: boolean;
   } | null>(null);
   const mathInputRef = useRef<HTMLTextAreaElement>(null);
   const [activeTableEl, setActiveTableEl] = useState<HTMLTableElement | null>(null);
+
+  const renderMathIntoEl = (el: HTMLElement, rawLatex: string, isDisplay: boolean) => {
+    const clean = rawLatex.trim();
+    if (!clean) return;
+    el.setAttribute('data-latex', clean);
+    const rendered = renderKatexString(clean, isDisplay);
+    el.innerHTML = rendered || `<code class="font-mono text-xs">${clean.replace(/</g, '&lt;')}</code>`;
+  };
+
+  const tryAutoRenderInlineMathAtCaret = () => {
+    if (!katexReady || !editorRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const container = range.startContainer;
+    if (container.nodeType !== Node.TEXT_NODE) return;
+    const parentEl = container.parentElement;
+    if (!parentEl || parentEl.closest('[data-latex], [data-code-block], code, pre')) return;
+
+    const text = container.textContent || '';
+    const offset = range.startOffset;
+    const before = text.slice(0, offset);
+    if (!before.endsWith('$')) return;
+
+    let matchStart = -1;
+    let expr = '';
+    let isDisplay = false;
+
+    const dispMatch = before.match(/\$\$([^$\n]+?)\$\$$/);
+    if (dispMatch && dispMatch[1].trim()) {
+      isDisplay = true;
+      expr = dispMatch[1].trim();
+      matchStart = before.length - dispMatch[0].length;
+    } else {
+      const inlineMatch = before.match(/(?:^|[^\\$])\$([^\s$][^$\n]*?)\$$/);
+      if (inlineMatch && inlineMatch[1].trim()) {
+        const prefixLen = inlineMatch[0].length - inlineMatch[1].length - 2;
+        expr = inlineMatch[1].trim();
+        // Avoid converting simple single dollar values like $50$ unless it contains math tokens or single variable
+        if (!/^\d+(?:[.,]\d+)?$/.test(expr)) {
+          matchStart = before.length - inlineMatch[0].length + prefixLen;
+        }
+      }
+    }
+
+    if (matchStart < 0 || !expr) return;
+    const rendered = renderKatexString(expr, isDisplay);
+    if (!rendered) return;
+
+    const afterText = text.slice(offset);
+    const prefixText = text.slice(0, matchStart);
+    const frag = document.createDocumentFragment();
+    if (prefixText) frag.appendChild(document.createTextNode(prefixText));
+
+    const chip = document.createElement(isDisplay ? 'div' : 'span');
+    chip.setAttribute('data-latex', expr);
+    chip.setAttribute('data-display', isDisplay ? 'true' : 'false');
+    chip.contentEditable = 'false';
+    chip.className = isDisplay
+      ? `my-2.5 px-3.5 py-2.5 rounded-xl border text-center cursor-pointer ${
+          isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-900/90 border-slate-800 text-slate-100'
+        }`
+      : `inline-block align-baseline px-1 rounded cursor-pointer ${
+          isLight ? 'text-indigo-900 bg-indigo-50/70' : 'text-indigo-200 bg-indigo-500/15'
+        }`;
+    chip.innerHTML = rendered;
+    frag.appendChild(chip);
+
+    const trailingNode = document.createTextNode(afterText ? afterText : '\u00A0');
+    frag.appendChild(trailingNode);
+
+    const parent = container.parentNode;
+    if (!parent) return;
+    parent.replaceChild(frag, container);
+
+    const nextRange = document.createRange();
+    nextRange.setStart(trailingNode, afterText ? 0 : 1);
+    nextRange.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(nextRange);
+  };
 
   useEffect(() => {
     if (!editingMath || !mathInputRef.current) return;
@@ -2692,9 +2780,11 @@ export function VisualNoteEditor({
           setEditingMath({
             el: inserted,
             latex: innerLatex,
+            origLatex: innerLatex,
             isDisplay,
             selStart: aIdx !== -1 ? aIdx : 0,
             selEnd: bIdx !== -1 ? Math.max(0, bIdx - 1) : innerLatex.length,
+            removeOnCancel: true,
           });
         }
       }
@@ -2740,9 +2830,11 @@ export function VisualNoteEditor({
     const mathEl = target.closest('[data-latex]') as HTMLElement | null;
     if (mathEl) {
       e.stopPropagation();
+      const existingLatex = mathEl.getAttribute('data-latex') || '';
       setEditingMath({
         el: mathEl,
-        latex: mathEl.getAttribute('data-latex') || '',
+        latex: existingLatex,
+        origLatex: existingLatex,
         isDisplay: mathEl.getAttribute('data-display') === 'true'
       });
       return;
@@ -2753,18 +2845,29 @@ export function VisualNoteEditor({
     setActiveTableEl(tbl);
   };
 
+  const cancelMathEdit = () => {
+    if (!editingMath) return;
+    if (editingMath.removeOnCancel) {
+      editingMath.el.remove();
+      scheduleEmit();
+    } else if (editingMath.origLatex.trim()) {
+      renderMathIntoEl(editingMath.el, editingMath.origLatex, editingMath.isDisplay);
+      scheduleEmit();
+    }
+    setEditingMath(null);
+  };
+
   const applyMathEdit = () => {
     if (!editingMath) return;
     const clean = editingMath.latex.trim();
     if (!clean) {
       editingMath.el.remove();
     } else {
-      editingMath.el.setAttribute('data-latex', clean);
-      const rendered = renderKatexString(clean, editingMath.isDisplay);
-      editingMath.el.innerHTML = rendered || `<code class="font-mono text-xs">${clean.replace(/</g, '&lt;')}</code>`;
+      renderMathIntoEl(editingMath.el, clean, editingMath.isDisplay);
     }
     setEditingMath(null);
-    scheduleEmit();
+    hasEditedRef.current = true;
+    emitChangeNow();
   };
 
   const mutateTable = (action: 'addRow' | 'delRow' | 'addCol' | 'delCol') => {
@@ -2844,6 +2947,7 @@ export function VisualNoteEditor({
         data-placeholder={placeholder}
         style={{ minHeight: `${minHeight}px` }}
         onInput={() => {
+          tryAutoRenderInlineMathAtCaret();
           scheduleEmit();
           onHistoryStateChange?.();
         }}
@@ -2890,74 +2994,121 @@ export function VisualNoteEditor({
         }`}
       />
 
-      {/* Inline LaTeX Formula Editor Popover when user clicks a math formula */}
-      {editingMath && (
+      {/* Overlay LaTeX Formula Editor Modal when user clicks a math formula (prevents scrolling to bottom of note) */}
+      {editingMath && typeof document !== 'undefined' && createPortal(
         <div
-          className={`mt-2 p-2.5 rounded-xl border shadow-xl flex flex-col gap-2 ${
-            isLight ? 'bg-white border-indigo-200 text-slate-800' : 'bg-slate-900 border-indigo-500/40 text-slate-100'
-          }`}
+          data-overlay-interactive="true"
+          data-portal-modal="true"
+          data-no-drag="true"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) cancelMathEdit();
+          }}
+          className="fixed inset-0 z-[10120] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150 pointer-events-auto"
         >
-          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-indigo-400">
-            <span>Edit LaTeX Formula</span>
-            <button
-              type="button"
-              onClick={() => {
-                editingMath.el.remove();
-                setEditingMath(null);
-                scheduleEmit();
-              }}
-              className="text-red-400 hover:text-red-300 flex items-center gap-1"
-            >
-              <Trash2 className="w-3 h-3" /> Remove
-            </button>
-          </div>
-          <textarea
-            ref={mathInputRef}
-            rows={editingMath.latex.includes('\n') ? 4 : 2}
-            value={editingMath.latex}
-            onChange={e => setEditingMath({ ...editingMath, latex: e.target.value })}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                applyMathEdit();
-              } else if (e.key === 'Escape') {
-                setEditingMath(null);
-              }
-            }}
-            placeholder="Enter LaTeX variables or equation..."
-            className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs outline-none resize-y ${
-              isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-100'
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md p-4 rounded-2xl border shadow-2xl flex flex-col gap-3 ${
+              isLight ? 'bg-white border-indigo-200 text-slate-800' : 'bg-slate-900 border-indigo-500/40 text-slate-100'
             }`}
-          />
-          {katexReady && editingMath.latex.trim() && (
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-indigo-400">
+                Edit LaTeX Formula
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    editingMath.el.remove();
+                    setEditingMath(null);
+                    hasEditedRef.current = true;
+                    emitChangeNow();
+                  }}
+                  className="text-red-400 hover:text-red-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Remove
+                </button>
+                <button
+                  type="button"
+                  onClick={cancelMathEdit}
+                  className={`p-1 rounded-lg transition-colors cursor-pointer ${isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'}`}
+                  aria-label="Close formula editor"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Instant Live Rendered Formula Appearance */}
             <div
-              className={`px-3 py-2 rounded-lg border text-center overflow-x-auto ${
-                isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950/70 border-slate-800 text-slate-100'
+              className={`min-h-[56px] px-3.5 py-3 rounded-xl border flex items-center justify-center text-center overflow-x-auto select-text ${
+                isLight ? 'bg-indigo-50/50 border-indigo-200/80 text-slate-900' : 'bg-slate-950/85 border-indigo-500/30 text-slate-100'
               }`}
-              dangerouslySetInnerHTML={{
-                __html:
-                  renderKatexString(editingMath.latex.trim(), editingMath.isDisplay) ||
-                  `<span class="text-[11px] font-mono opacity-60">Preview unavailable</span>`,
+            >
+              {editingMath.latex.trim() ? (
+                <div
+                  className="text-base sm:text-lg"
+                  dangerouslySetInnerHTML={{
+                    __html:
+                      (katexReady && renderKatexString(editingMath.latex.trim(), editingMath.isDisplay)) ||
+                      `<code class="text-xs font-mono opacity-80">${editingMath.latex.trim().replace(/</g, '&lt;')}</code>`,
+                  }}
+                />
+              ) : (
+                <span className="text-xs opacity-50 italic">Live formula preview</span>
+              )}
+            </div>
+
+            <textarea
+              ref={mathInputRef}
+              rows={editingMath.latex.includes('\n') ? 4 : 2}
+              value={editingMath.latex}
+              onChange={e => {
+                const nextLatex = e.target.value;
+                setEditingMath((prev) => (prev ? { ...prev, latex: nextLatex } : null));
+                if (nextLatex.trim()) {
+                  renderMathIntoEl(editingMath.el, nextLatex, editingMath.isDisplay);
+                }
               }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  applyMathEdit();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelMathEdit();
+                }
+              }}
+              placeholder="Enter LaTeX variables or equation..."
+              className={`w-full px-3 py-2 rounded-xl border font-mono text-xs outline-none resize-y select-text ${
+                isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-100'
+              }`}
             />
-          )}
-          <div className="flex justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => setEditingMath(null)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300'}`}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={applyMathEdit}
-              className="px-3 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white"
-            >
-              Apply Formula
-            </button>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] opacity-60">Enter to apply • Esc to cancel</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={cancelMathEdit}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300'}`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={applyMathEdit}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                >
+                  Apply Formula
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
