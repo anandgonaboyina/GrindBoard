@@ -30,7 +30,10 @@ import {
   AVAILABLE_GRINDBOT_CHARACTERS,
   PENDING_QUOTA_CHARACTERS,
   getCompanionMeta,
+  isProCompanionSkin,
 } from '@/lib/grindBotCharacters';
+import { useBillingStore } from '@/store/billingStore';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 /* ───────────────────────── constants & design tokens ───────────────────────── */
 
@@ -1352,6 +1355,14 @@ export function ManageAndStyleView({
 
   const resolvedTodayKey = todayKey || getLocalDateStr();
   const activeHero = getCompanionMeta(grindBotSkin);
+  const billingPlans = useBillingStore((s) => s.plans);
+  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  const isDemoMode = useDashboardStore((s) => s.isDemoMode);
+  const allowProCompanions =
+    isDemoMode ||
+    isDemoSessionActive() ||
+    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowProCompanions);
 
   const [questFilter, setQuestFilter] = useState<'open' | 'all'>('open');
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -1836,6 +1847,14 @@ export function CompanionPickerModal({
   }, [seriesFilter]);
 
   const activeHero = getCompanionMeta(grindBotSkin);
+  const billingPlans = useBillingStore((s) => s.plans);
+  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  const isDemoMode = useDashboardStore((s) => s.isDemoMode);
+  const allowProCompanions =
+    isDemoMode ||
+    isDemoSessionActive() ||
+    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowProCompanions);
 
   if (!mounted || !isOpen) return null;
 
@@ -1909,13 +1928,21 @@ export function CompanionPickerModal({
           >
             {filteredChars.map((s) => {
               const active = grindBotSkin === s.id;
+              const isLockedPro = !allowProCompanions && isProCompanionSkin(s.id);
               return (
                 <button
                   key={s.id}
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => setGrindBotSkin(s.id as GrindCompanionSkin)}
+                  onClick={() => {
+                    if (isLockedPro) {
+                      onClose();
+                      openUpgradeModal('pro');
+                      return;
+                    }
+                    setGrindBotSkin(s.id as GrindCompanionSkin);
+                  }}
                   style={
                     active
                       ? { borderColor: s.accentHex, boxShadow: `0 0 20px ${s.glowRgba}` }
@@ -1924,10 +1951,17 @@ export function CompanionPickerModal({
                   className={`relative flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all cursor-pointer ${FOCUS_RING} ${
                     active
                       ? 'bg-slate-900 text-white'
-                      : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/70 hover:border-slate-700'
+                      : isLockedPro
+                        ? 'bg-slate-950/60 border-slate-800/80 text-slate-400 hover:text-white hover:border-sky-500/40'
+                        : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/70 hover:border-slate-700'
                   }`}
                 >
-                  {active && (
+                  {isLockedPro && (
+                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-bold tracking-wider">
+                      PRO
+                    </span>
+                  )}
+                  {!isLockedPro && active && (
                     <span
                       aria-hidden="true"
                       className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center"
@@ -1939,7 +1973,9 @@ export function CompanionPickerModal({
                   <span className="text-xs font-semibold text-center leading-tight mt-0.5">
                     {s.name}
                   </span>
-                  <span className="text-[11px] text-slate-400">{s.tag}</span>
+                  <span className="text-[11px] text-slate-400">
+                    {isLockedPro ? 'Pro Pass' : s.tag}
+                  </span>
                 </button>
               );
             })}

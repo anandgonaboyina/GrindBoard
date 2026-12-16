@@ -55,6 +55,11 @@ export async function POST(request: Request) {
       email,
       alias: "",
       password: hashedPassword,
+      plan: 'free',
+      planExpiresAt: null,
+      isLifetime: false,
+      isSupporter: false,
+      role: 'user',
       createdAt: new Date()
     });
 

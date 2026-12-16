@@ -1,0 +1,549 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Crown,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+  Zap,
+} from 'lucide-react';
+import AuthModal from '@/components/auth/AuthModal';
+import { isDemoSessionActive } from '@/lib/demoSession';
+import { useBillingStore, type ClientPlanConfig } from '@/store/billingStore';
+import type { BillingDurationKey } from '@/models/PlanConfig';
+
+const DURATION_OPTIONS: Array<{ key: BillingDurationKey; label: string; sub?: string }> = [
+  { key: '1m', label: '1 Month' },
+  { key: '6m', label: '6 Months' },
+  { key: '12m', label: '1 Year', sub: 'Best Value' },
+  { key: 'lifetime', label: 'Lifetime', sub: 'One-time' },
+];
+
+interface QuoteResponse {
+  planId: 'plus' | 'pro';
+  durationKey: BillingDurationKey;
+  currency: 'INR' | 'USD';
+  originalAmount: number;
+  offerAmount: number;
+  offerApplied: boolean;
+  couponCode: string | null;
+  validCoupon: boolean;
+  couponDiscount: number;
+  finalAmount: number;
+  message: string;
+}
+
+interface PricingSectionProps {
+  initialPlan?: 'plus' | 'pro';
+  compact?: boolean;
+  onUpgradeComplete?: () => void;
+}
+
+function formatCurrency(amount: number, currency: 'INR' | 'USD'): string {
+  if (currency === 'INR') return `₹${amount.toLocaleString('en-IN')}`;
+  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
+}
+
+function buildPlanFeatures(plan: ClientPlanConfig): string[] {
+  const notesText =
+    plan.maxSyncedNotes === -1
+      ? 'Unlimited cloud-synced Notes'
+      : `${plan.maxSyncedNotes} cloud-synced Note${plan.maxSyncedNotes === 1 ? '' : 's'} (unlimited local)`;
+  const roadmapsText =
+    plan.maxSyncedRoadmaps === -1
+      ? 'Unlimited cloud-synced Roadmaps'
+      : `${plan.maxSyncedRoadmaps} cloud-synced Roadmap${plan.maxSyncedRoadmaps === 1 ? '' : 's'} (unlimited local)`;
+  const sizeText =
+    plan.maxItemSizeKb >= 1024
+      ? `Up to ${Math.round(plan.maxItemSizeKb / 1024)} MB per cloud item`
+      : `Up to ${plan.maxItemSizeKb} KB per cloud item`;
+  const historyText =
+    plan.analyticsHistoryDays === -1
+      ? 'All-time focus history & heatmaps'
+      : `${plan.analyticsHistoryDays}-day analytics & heatmap window`;
+
+  const items = [notesText, roadmapsText, sizeText, historyText];
+  if (plan.allowProCompanions) items.push('All 22+ Pro Companion skins & auras');
+  else items.push('6 Starter Companion skins');
+
+  if (plan.allowCloudAudioWallpaper) items.push('Custom alarm uploads & cloud wallpaper URLs');
+  return items;
+}
+
+export default function PricingSection({
+  initialPlan = 'pro',
+  compact = false,
+  onUpgradeComplete,
+}: PricingSectionProps) {
+  const { plans, spotlight, userEntitlement, fetchBillingPlans, setEntitlement } = useBillingStore();
+
+  const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
+  const [durationKey, setDurationKey] = useState<BillingDurationKey>('12m');
+  const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro'>(initialPlan);
+  const [couponInput, setCouponInput] = useState('');
+  const [quote, setQuote] = useState<QuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const inDemo = typeof window !== 'undefined' && isDemoSessionActive();
+
+  useEffect(() => {
+    setSelectedPlan(initialPlan);
+  }, [initialPlan]);
+
+  useEffect(() => {
+    if (!inDemo) {
+      void fetchBillingPlans();
+    }
+  }, [fetchBillingPlans, inDemo]);
+
+  const activePaidPlanConfig = useMemo(
+    () => plans.find((p) => p.planId === selectedPlan) || plans.find((p) => p.planId === 'pro') || plans[0],
+    [plans, selectedPlan],
+  );
+
+  // Compute server quote cleanly whenever selection changes
+  const refreshServerQuote = async (codeOverride?: string) => {
+    setQuoteLoading(true);
+    try {
+      const res = await fetch('/api/billing/quote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planId: selectedPlan,
+          durationKey,
+          currency,
+          couponCode: codeOverride !== undefined ? codeOverride : couponInput,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.quote) {
+        setQuote(data.quote);
+      }
+    } catch {
+      // Fall back silently to plan card values
+    } finally {
+      setQuoteLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!inDemo) {
+      void refreshServerQuote(couponInput);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlan, durationKey, currency]);
+
+  const handleTestModeUpgrade = async () => {
+    setStatusMessage(null);
+    if (inDemo) {
+      setAuthModalOpen(true);
+      return;
+    }
+
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')
+        : null;
+    if (!token) {
+      setAuthModalOpen(true);
+      return;
+    }
+
+    setCheckoutLoading(true);
+    try {
+      const checkoutRes = await fetch('/api/billing/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          planId: selectedPlan,
+          durationKey,
+          currency,
+          couponCode: quote?.validCoupon ? quote.couponCode : couponInput.trim() || null,
+          provider: 'mock',
+        }),
+      });
+
+      const checkoutData = await checkoutRes.json();
+      if (!checkoutRes.ok || !checkoutData.order?.id) {
+        setStatusMessage({ type: 'err', text: checkoutData.error || 'Checkout failed.' });
+        return;
+      }
+
+      const confirmRes = await fetch('/api/billing/mock-confirm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ orderId: checkoutData.order.id }),
+      });
+
+      const confirmData = await confirmRes.json();
+      if (!confirmRes.ok || !confirmData.success) {
+        setStatusMessage({ type: 'err', text: confirmData.error || 'Test confirmation failed.' });
+        return;
+      }
+
+      if (confirmData.entitlement) {
+        setEntitlement({
+          effectivePlan: confirmData.entitlement.plan,
+          rawPlan: confirmData.entitlement.plan,
+          planExpiresAt: confirmData.entitlement.planExpiresAt,
+          isLifetime: confirmData.entitlement.isLifetime,
+          isSupporter: confirmData.entitlement.isSupporter,
+        });
+      }
+      await fetchBillingPlans(true);
+      setStatusMessage({
+        type: 'ok',
+        text: `${selectedPlan.toUpperCase()} Pass (${DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}) activated in Test Mode!`,
+      });
+      onUpgradeComplete?.();
+    } catch {
+      setStatusMessage({ type: 'err', text: 'Network error during Test Mode upgrade.' });
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
+
+  return (
+    <div className="w-full space-y-6">
+      {/* Top Controls: Currency Toggle & Duration Pills */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 sm:p-3">
+        <div
+          role="tablist"
+          aria-label="Pass Duration"
+          className="flex flex-wrap items-center justify-center gap-1.5"
+        >
+          {DURATION_OPTIONS.map((opt) => {
+            const active = durationKey === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setDurationKey(opt.key)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-sky-400 text-slate-950 font-bold shadow-[0_0_20px_rgba(56,189,248,0.25)]'
+                    : 'bg-slate-950/60 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <span>{opt.label}</span>
+                {opt.sub && (
+                  <span
+                    className={`text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-md font-bold ${
+                      active ? 'bg-slate-950/15 text-slate-950' : 'bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {opt.sub}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 shrink-0">
+          {(['INR', 'USD'] as const).map((cur) => {
+            const active = currency === cur;
+            return (
+              <button
+                key={cur}
+                type="button"
+                onClick={() => setCurrency(cur)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {cur === 'INR' ? 'INR ₹' : 'USD $'}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3 Plan Cards Grid */}
+      <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 ${compact ? '' : 'lg:gap-6'}`}>
+        {plans.map((plan) => {
+          const isFree = plan.planId === 'free';
+          const isPro = plan.planId === 'pro';
+          const isSelected = !isFree && selectedPlan === plan.planId;
+          const isCurrent = userEntitlement.authenticated && userEntitlement.effectivePlan === plan.planId;
+          const isHighlighted =
+            (spotlight?.offerTargetPlan === plan.planId && spotlight) ||
+            (plan.recommended && !spotlight);
+
+          const priceObj = plan.durations?.[durationKey] || {
+            basePriceInr: 0,
+            offerPriceInr: null,
+            basePriceUsd: 0,
+            offerPriceUsd: null,
+          };
+          const basePrice = currency === 'INR' ? priceObj.basePriceInr : priceObj.basePriceUsd;
+          const offerPrice = currency === 'INR' ? priceObj.offerPriceInr : priceObj.offerPriceUsd;
+          const hasOffer =
+            !isFree &&
+            plan.offerActive &&
+            offerPrice !== null &&
+            offerPrice !== undefined &&
+            offerPrice < basePrice;
+
+          const effectivePrice = hasOffer ? offerPrice! : basePrice;
+          const features = buildPlanFeatures(plan);
+
+          return (
+            <div
+              key={plan.planId}
+              className={`relative flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+                isSelected
+                  ? 'bg-slate-900 border-sky-400 ring-1 ring-sky-400/50 shadow-[0_0_40px_rgba(56,189,248,0.14)]'
+                  : isHighlighted
+                    ? 'bg-slate-900/95 border-sky-500/50 shadow-[0_12px_40px_rgba(0,0,0,0.5)]'
+                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center border ${
+                        isPro
+                          ? 'bg-sky-500/15 border-sky-400/40 text-sky-400'
+                          : plan.planId === 'plus'
+                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-400'
+                            : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {isPro ? (
+                        <Crown className="w-4 h-4" />
+                      ) : plan.planId === 'plus' ? (
+                        <Zap className="w-4 h-4" />
+                      ) : (
+                        <Sparkles className="w-4 h-4" />
+                      )}
+                    </span>
+                    <h3 className="text-lg font-bold text-white tracking-tight">
+                      {plan.displayName}
+                    </h3>
+                  </div>
+
+                  {hasOffer ? (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                      {plan.offerLabel || 'Offer'}
+                    </span>
+                  ) : isPro ? (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-400/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                      Popular
+                    </span>
+                  ) : null}
+                </div>
+
+                <p className="text-xs text-slate-400 leading-relaxed min-h-[34px]">
+                  {plan.tagline}
+                </p>
+
+                <div className="mt-4 pb-4 border-b border-slate-800/80 flex items-baseline gap-2">
+                  {isFree ? (
+                    <>
+                      <span className="text-3xl font-extrabold text-white tabular-nums">
+                        {formatCurrency(0, currency)}
+                      </span>
+                      <span className="text-xs text-slate-500">forever free</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-3xl font-extrabold text-white tabular-nums">
+                        {formatCurrency(effectivePrice, currency)}
+                      </span>
+                      {hasOffer && (
+                        <span className="text-sm text-slate-500 line-through tabular-nums">
+                          {formatCurrency(basePrice, currency)}
+                        </span>
+                      )}
+                      <span className="text-xs text-slate-400">
+                        / {DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <ul className="mt-4 space-y-2.5 text-xs text-slate-300">
+                  {features.map((feat) => (
+                    <li key={feat} className="flex items-start gap-2">
+                      <Check
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          isPro ? 'text-sky-400' : plan.planId === 'plus' ? 'text-emerald-400' : 'text-slate-500'
+                        }`}
+                      />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6 pt-3">
+                {isFree ? (
+                  <div
+                    className={`w-full py-2.5 px-4 rounded-xl text-center text-xs font-semibold border ${
+                      isCurrent
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {isCurrent ? 'Current Plan' : 'Included Free'}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPlan(plan.planId as 'plus' | 'pro')}
+                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.28)]'
+                        : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+                    }`}
+                  >
+                    {isCurrent
+                      ? userEntitlement.isLifetime
+                        ? 'Lifetime Active ✓'
+                        : isSelected
+                          ? `Extend ${plan.displayName} Selected`
+                          : `Extend ${plan.displayName}`
+                      : isSelected
+                        ? `Selected · ${plan.displayName}`
+                        : `Select ${plan.displayName} Pass`}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Checkout Summary & Server-Verified Coupon Bar */}
+      {activePaidPlanConfig && activePaidPlanConfig.planId !== 'free' && (
+        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2 flex-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                Prepaid Pass
+              </span>
+              <h4 className="text-sm font-bold text-white">
+                GrindBoard {activePaidPlanConfig.displayName} ·{' '}
+                {DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}
+              </h4>
+              {userEntitlement.isSupporter && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                  Supporter
+                </span>
+              )}
+            </div>
+
+            {/* Coupon Input */}
+            <div className="flex flex-wrap items-center gap-2 max-w-md">
+              <div className="relative flex-1 min-w-[160px]">
+                <Tag className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Promo coupon code..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-xs text-white placeholder:text-slate-500 outline-none uppercase"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshServerQuote(couponInput)}
+                disabled={quoteLoading}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {quoteLoading ? '...' : 'Apply'}
+              </button>
+            </div>
+
+            {quote?.message && (
+              <p
+                className={`text-xs font-medium ${
+                  quote.validCoupon ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                {quote.message}
+              </p>
+            )}
+
+            {statusMessage && (
+              <p
+                className={`text-xs font-semibold ${
+                  statusMessage.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {statusMessage.text}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-800">
+            <div className="text-left lg:text-right">
+              <div className="text-[11px] text-slate-400">Total Prepaid Payable</div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-2xl font-extrabold text-white tabular-nums">
+                  {formatCurrency(
+                    quote?.finalAmount ??
+                      (currency === 'INR'
+                        ? activePaidPlanConfig.durations[durationKey].offerPriceInr ??
+                          activePaidPlanConfig.durations[durationKey].basePriceInr
+                        : activePaidPlanConfig.durations[durationKey].offerPriceUsd ??
+                          activePaidPlanConfig.durations[durationKey].basePriceUsd),
+                    currency,
+                  )}
+                </span>
+                {quote && quote.originalAmount > quote.finalAmount && (
+                  <span className="text-xs text-slate-500 line-through tabular-nums">
+                    {formatCurrency(quote.originalAmount, currency)}
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-slate-500">
+                No auto-renewal · Works across Web &amp; Windows .exe
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleTestModeUpgrade}
+              disabled={checkoutLoading}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm shadow-[0_0_24px_rgba(56,189,248,0.28)] transition-all cursor-pointer disabled:opacity-60"
+            >
+              {checkoutLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-4 h-4" />
+              )}
+              <span>
+                {inDemo
+                  ? 'Sign Up to Upgrade'
+                  : 'Test Mode Upgrade (Instant Pass)'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <AuthModal
+        isOpen={authModalOpen}
+        initialMode="register"
+        onClose={() => setAuthModalOpen(false)}
+      />
+    </div>
+  );
+}

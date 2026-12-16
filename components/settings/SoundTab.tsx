@@ -4,6 +4,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
 import { saveAudioToDB, deleteAudioFromDB } from '@/lib/indexedDB';
+import { useBillingStore } from '@/store/billingStore';
+import { isDemoSessionActive } from '@/lib/demoSession';
 import {
   startAlarmLoop,
   startPreviewAudio,
@@ -40,6 +42,15 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
     taskIntervalRingSecs, setTaskIntervalRingSecs,
   } = useDashboardStore();
   const effectiveEnableAlarmSound = enableAlarmSound ?? true;
+
+  const billingPlans = useBillingStore((s) => s.plans);
+  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  const isDemoMode = useDashboardStore((s) => s.isDemoMode);
+  const allowCustomAudio =
+    isDemoMode ||
+    isDemoSessionActive() ||
+    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowCloudAudioWallpaper);
 
   const audioFileInputRef = useRef<HTMLInputElement>(null);
   const [previewingAudioUrl, setPreviewingAudioUrl] = useState<string | null>(null);
@@ -233,15 +244,23 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
 
             <button
               type="button"
-              onClick={() => audioFileInputRef.current?.click()}
-              disabled={(customAlarmSounds || []).length >= 3}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[9px] md:text-[10px] font-bold transition-all border shrink-0 cursor-pointer ${(customAlarmSounds || []).length >= 3
+              onClick={() => {
+                if (!allowCustomAudio) {
+                  openUpgradeModal('pro');
+                  return;
+                }
+                audioFileInputRef.current?.click();
+              }}
+              disabled={allowCustomAudio && (customAlarmSounds || []).length >= 3}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[9px] md:text-[10px] font-bold transition-all border shrink-0 cursor-pointer ${!allowCustomAudio
+                  ? 'bg-sky-500/15 hover:bg-sky-500/25 border-sky-400/40 text-sky-300'
+                  : (customAlarmSounds || []).length >= 3
                   ? 'bg-white/5 border-white/10 text-white/30 cursor-not-allowed'
                   : 'bg-purple-500/10 hover:bg-purple-500/20 border-purple-500/30 text-purple-300 hover:text-white hover:scale-105 active:scale-95'
                 }`}
             >
               <Upload className="w-3 h-3" />
-              <span>Upload ({(customAlarmSounds || []).length}/3)</span>
+              <span>{allowCustomAudio ? `Upload (${(customAlarmSounds || []).length}/3)` : 'PRO Upload'}</span>
             </button>
           </div>
 

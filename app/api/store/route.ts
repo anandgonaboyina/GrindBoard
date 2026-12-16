@@ -3,6 +3,15 @@ export const dynamic = 'force-dynamic';
 import clientPromise from '@/lib/mongodb';
 import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
+import { wipeUserData } from '@/lib/userCleanup';
+import {
+  ensureNotesMigrated,
+  ensureRoadmapsMigrated,
+  getAllUserNotesForHydration,
+  getAllUserRoadmapsForHydration,
+  syncNotesBatchWithQuota,
+  syncRoadmapsBatchWithQuota,
+} from '@/lib/documentSync';
 
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
@@ -182,8 +191,15 @@ export async function GET(request: Request) {
       DEADLINE_KEYS.forEach(key => { if (deadlinesRecord?.[key] !== undefined) reconstructedState[key] = deadlinesRecord[key]; });
       COUNTDOWN_KEYS.forEach(key => { if (countdownsRecord?.[key] !== undefined) reconstructedState[key] = countdownsRecord[key]; });
 
-      if (notesRecord?.notes) reconstructedState.notes = notesRecord.notes;
-      if (roadmapsRecord?.roadmaps) reconstructedState.roadmaps = roadmapsRecord.roadmaps;
+      // Read per-document Notes & Roadmaps cleanly (auto-migrating any legacy blobs once)
+      const [perDocNotes, perDocRoadmaps] = await Promise.all([
+        getAllUserNotesForHydration(user.userId),
+        getAllUserRoadmapsForHydration(user.userId),
+      ]);
+      if (perDocNotes.length > 0) reconstructedState.notes = perDocNotes;
+      else if (notesRecord?.notes) reconstructedState.notes = notesRecord.notes;
+      if (perDocRoadmaps.length > 0) reconstructedState.roadmaps = perDocRoadmaps;
+      else if (roadmapsRecord?.roadmaps) reconstructedState.roadmaps = roadmapsRecord.roadmaps;
 
       returnedData = { state: reconstructedState, version: version || 2 };
     }
@@ -206,20 +222,10 @@ export async function POST(request: Request) {
     const client = await clientPromise;
     const db = client.db();
 
-    // Support both direct { clearAll: true } and wrapped versions
+    // Support both direct { clearAll: true } and wrapped versions via centralized cleanup
     if (payload.clearAll === true || (payload.data && payload.data.clearAll === true)) {
-      await Promise.all([
-        db.collection('DashboardStorage').deleteOne({ userId: user.userId }),
-        db.collection('Settings').deleteOne({ userId: user.userId }),
-        db.collection('Notes').deleteOne({ userId: user.userId }),
-        db.collection('Tasks').deleteOne({ userId: user.userId }),
-        db.collection('Roadmaps').deleteOne({ userId: user.userId }),
-        db.collection('Stats').deleteOne({ userId: user.userId }),
-        db.collection('DailyRoutine').deleteOne({ userId: user.userId }),
-        db.collection('timetables').deleteOne({ userId: user.userId }),
-        db.collection('Deadlines').deleteOne({ userId: user.userId })
-      ]);
-      return NextResponse.json({ success: true, message: 'All data cleared' });
+      await wipeUserData(user.userId, 'clear-data', user.username);
+      return NextResponse.json({ success: true, message: 'All workspace data cleared cleanly (account & pass preserved)' });
     }
 
     if (!body) return NextResponse.json({ error: 'No data provided' }, { status: 400 });
@@ -521,27 +527,26 @@ export async function POST(request: Request) {
       );
     }
 
-    // 5. Notes (Replaced fully if provided)
-    if ((isFullSync || modifiedCollections.includes('Notes')) && notes !== undefined) {
-      await db.collection('Notes').updateOne(
-        { userId: user.userId },
-        { $set: { notes: notes, lastModified: newLastModified },$setOnInsert: { userId: user.userId } },
-        { upsert: true }
-      );
+    // 5. Notes (Stored per-document in NoteDocs with quota enforcement)
+    if ((isFullSync || modifiedCollections.includes('Notes')) && Array.isArray(notes)) {
+      await ensureNotesMigrated(user.userId);
+      await syncNotesBatchWithQuota({
+        userId: user.userId,
+        incomingNotes: notes,
+      });
     }
 
-    // 6. Roadmaps (Still requires manual merging based on internal IDs)
-    if ((isFullSync || modifiedCollections.includes('Roadmaps')) && roadmaps !== undefined) {
-      let roadmapsToSave = roadmaps;
-      if (existingRoadmaps && Array.isArray(existingRoadmaps.roadmaps) && existingRoadmaps.roadmaps.length > 0) {
-        if (!Array.isArray(roadmaps) || roadmaps.length === 0) roadmapsToSave = existingRoadmaps.roadmaps;
-        else roadmapsToSave = mergeArraysByIdServer(roadmaps, existingRoadmaps.roadmaps);
-      }
-      await db.collection('Roadmaps').updateOne(
-        { userId: user.userId },
-        { $set: { roadmaps: roadmapsToSave, lastModified: newLastModified },$setOnInsert: { userId: user.userId } },
-        { upsert: true }
-      );
+    // 6. Roadmaps (Stored per-document in RoadmapDocs with quota enforcement)
+    if ((isFullSync || modifiedCollections.includes('Roadmaps')) && Array.isArray(roadmaps)) {
+      await ensureRoadmapsMigrated(user.userId);
+      const mergedRoadmaps =
+        existingRoadmaps && Array.isArray(existingRoadmaps.roadmaps) && existingRoadmaps.roadmaps.length > 0 && roadmaps.length === 0
+          ? existingRoadmaps.roadmaps
+          : roadmaps;
+      await syncRoadmapsBatchWithQuota({
+        userId: user.userId,
+        incomingRoadmaps: mergedRoadmaps,
+      });
     }
 
     // 7. Stats

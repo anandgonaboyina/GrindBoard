@@ -1,0 +1,243 @@
+'use client';
+
+import { create } from 'zustand';
+import { isDemoSessionActive } from '@/lib/demoSession';
+import type { BillingDurationKey, PlanTierId } from '@/models/PlanConfig';
+
+export interface ClientDurationPrice {
+  basePriceInr: number;
+  offerPriceInr: number | null;
+  basePriceUsd: number;
+  offerPriceUsd: number | null;
+}
+
+export interface ClientPlanConfig {
+  planId: PlanTierId;
+  displayName: string;
+  tagline: string;
+  recommended: boolean;
+  maxSyncedNotes: number;
+  maxSyncedRoadmaps: number;
+  maxItemSizeKb: number;
+  analyticsHistoryDays: number;
+  allowCloudAudioWallpaper: boolean;
+  allowProCompanions: boolean;
+  durations: Record<BillingDurationKey, ClientDurationPrice>;
+  offerActive: boolean;
+  offerLabel: string | null;
+  offerEndsAt: string | null;
+  offerCampaignId: string | null;
+  offerHeadline: string | null;
+  offerSubtext: string | null;
+  offerBannerPngUrl: string | null;
+  offerTargetPlan: 'plus' | 'pro';
+}
+
+export interface ActiveOfferSpotlight {
+  offerCampaignId: string;
+  offerLabel: string;
+  offerHeadline: string;
+  offerSubtext: string;
+  offerBannerPngUrl: string | null;
+  offerEndsAt: string | null;
+  offerTargetPlan: 'plus' | 'pro';
+}
+
+export interface UserEntitlementState {
+  authenticated: boolean;
+  userId?: string;
+  username?: string;
+  email?: string;
+  isAdmin: boolean;
+  effectivePlan: PlanTierId;
+  rawPlan: PlanTierId;
+  planExpiresAt: string | null;
+  isLifetime: boolean;
+  isSupporter: boolean;
+  syncedNotesCount: number;
+  syncedRoadmapsCount: number;
+}
+
+const FALLBACK_PLANS: ClientPlanConfig[] = [
+  {
+    planId: 'free',
+    displayName: 'Free',
+    tagline: 'Essential solo & global focus workspace.',
+    recommended: false,
+    maxSyncedNotes: 1,
+    maxSyncedRoadmaps: 1,
+    maxItemSizeKb: 250,
+    analyticsHistoryDays: 30,
+    allowCloudAudioWallpaper: false,
+    allowProCompanions: false,
+    durations: {
+      '1m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
+      '6m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
+      '12m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
+      lifetime: { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
+    },
+    offerActive: false,
+    offerLabel: null,
+    offerEndsAt: null,
+    offerCampaignId: null,
+    offerHeadline: null,
+    offerSubtext: null,
+    offerBannerPngUrl: null,
+    offerTargetPlan: 'pro',
+  },
+  {
+    planId: 'plus',
+    displayName: 'Plus',
+    tagline: 'Extended cloud slots & 6-month focus insights.',
+    recommended: false,
+    maxSyncedNotes: 20,
+    maxSyncedRoadmaps: 10,
+    maxItemSizeKb: 2048,
+    analyticsHistoryDays: 180,
+    allowCloudAudioWallpaper: false,
+    allowProCompanions: false,
+    durations: {
+      '1m': { basePriceInr: 149, offerPriceInr: null, basePriceUsd: 3, offerPriceUsd: null },
+      '6m': { basePriceInr: 699, offerPriceInr: null, basePriceUsd: 14, offerPriceUsd: null },
+      '12m': { basePriceInr: 1199, offerPriceInr: null, basePriceUsd: 24, offerPriceUsd: null },
+      lifetime: { basePriceInr: 2499, offerPriceInr: null, basePriceUsd: 49, offerPriceUsd: null },
+    },
+    offerActive: false,
+    offerLabel: null,
+    offerEndsAt: null,
+    offerCampaignId: null,
+    offerHeadline: null,
+    offerSubtext: null,
+    offerBannerPngUrl: null,
+    offerTargetPlan: 'plus',
+  },
+  {
+    planId: 'pro',
+    displayName: 'Pro',
+    tagline: 'Unlimited cloud sync, all-time analytics, and Pro companions.',
+    recommended: true,
+    maxSyncedNotes: -1,
+    maxSyncedRoadmaps: -1,
+    maxItemSizeKb: 10240,
+    analyticsHistoryDays: -1,
+    allowCloudAudioWallpaper: true,
+    allowProCompanions: true,
+    durations: {
+      '1m': { basePriceInr: 299, offerPriceInr: null, basePriceUsd: 6, offerPriceUsd: null },
+      '6m': { basePriceInr: 1399, offerPriceInr: null, basePriceUsd: 27, offerPriceUsd: null },
+      '12m': { basePriceInr: 2399, offerPriceInr: null, basePriceUsd: 45, offerPriceUsd: null },
+      lifetime: { basePriceInr: 4999, offerPriceInr: null, basePriceUsd: 95, offerPriceUsd: null },
+    },
+    offerActive: false,
+    offerLabel: null,
+    offerEndsAt: null,
+    offerCampaignId: null,
+    offerHeadline: null,
+    offerSubtext: null,
+    offerBannerPngUrl: null,
+    offerTargetPlan: 'pro',
+  },
+];
+
+interface BillingStoreState {
+  plans: ClientPlanConfig[];
+  spotlight: ActiveOfferSpotlight | null;
+  userEntitlement: UserEntitlementState;
+  loaded: boolean;
+  loading: boolean;
+  lastFetchedAt: number;
+  isUpgradeModalOpen: boolean;
+  upgradeModalPlan: 'plus' | 'pro';
+  fetchBillingPlans: (force?: boolean) => Promise<void>;
+  setEntitlement: (partial: Partial<UserEntitlementState>) => void;
+  openUpgradeModal: (plan?: 'plus' | 'pro') => void;
+  closeUpgradeModal: () => void;
+}
+
+let inFlightBillingPromise: Promise<void> | null = null;
+
+export const useBillingStore = create<BillingStoreState>((set, get) => ({
+  plans: FALLBACK_PLANS,
+  spotlight: null,
+  userEntitlement: {
+    authenticated: false,
+    isAdmin: false,
+    effectivePlan: 'free',
+    rawPlan: 'free',
+    planExpiresAt: null,
+    isLifetime: false,
+    isSupporter: false,
+    syncedNotesCount: 0,
+    syncedRoadmapsCount: 0,
+  },
+  loaded: false,
+  loading: false,
+  lastFetchedAt: 0,
+  isUpgradeModalOpen: false,
+  upgradeModalPlan: 'pro',
+
+  fetchBillingPlans: async (force = false) => {
+    if (typeof window === 'undefined') return;
+    // Demo Mode strictly skips all billing & quota network calls
+    if (isDemoSessionActive()) return;
+    if (inFlightBillingPromise) return inFlightBillingPromise;
+
+    const now = Date.now();
+    if (!force && get().loaded && now - get().lastFetchedAt < 45_000) {
+      return;
+    }
+
+    inFlightBillingPromise = (async () => {
+      set({ loading: true });
+      try {
+        const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
+        const res = await fetch('/api/billing/plans', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          set({
+            plans: Array.isArray(data.plans) && data.plans.length > 0 ? data.plans : FALLBACK_PLANS,
+            spotlight: data.spotlight || null,
+            userEntitlement: data.userEntitlement || get().userEntitlement,
+            loaded: true,
+            lastFetchedAt: Date.now(),
+          });
+        }
+      } catch (e) {
+        console.warn('Billing plans fetch skipped:', e);
+      } finally {
+        set({ loading: false });
+        inFlightBillingPromise = null;
+      }
+    })();
+
+    return inFlightBillingPromise;
+  },
+
+  setEntitlement: (partial) =>
+    set((state) => ({
+      userEntitlement: { ...state.userEntitlement, ...partial },
+    })),
+
+  openUpgradeModal: (plan = 'pro') =>
+    set({
+      isUpgradeModalOpen: true,
+      upgradeModalPlan: plan,
+    }),
+
+  closeUpgradeModal: () =>
+    set({
+      isUpgradeModalOpen: false,
+    }),
+}));
+
+export function getActiveQuotaFromBillingStore(): ClientPlanConfig {
+  const { plans, userEntitlement } = useBillingStore.getState();
+  return (
+    plans.find((p) => p.planId === userEntitlement.effectivePlan) ||
+    plans.find((p) => p.planId === 'free') ||
+    FALLBACK_PLANS[0]
+  );
+}

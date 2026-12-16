@@ -8,7 +8,7 @@ import {
   ArrowRightCircle, MoreVertical, Trash2, Edit3, Link as LinkIcon,
   FoldVertical, UnfoldVertical, Search, ListTodo, FileText,
   Sun, Moon, Layers, Network, GitBranch, ChevronLeft, ChevronRight, Focus,
-  ClipboardCopy, Copy
+  ClipboardCopy, Copy, Cloud, CloudOff
 } from 'lucide-react';
 import AIAssistantModal from '@/components/modals/roadmap/AIAssistantModal';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
@@ -637,7 +637,7 @@ const MindMapBranch = ({
 
 // --- Main Layout Export ---
 export default function RoadmapManager() {
-  const { roadmaps, setRoadmaps, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans, _hasHydrated } = useDashboardStore();
+  const { roadmaps, setRoadmaps, toggleRoadmapPinSync, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans, _hasHydrated } = useDashboardStore();
   const katexReady = useKatex();
 
   // Theme state persisted in localStorage (default: 'dark')
@@ -1615,17 +1615,48 @@ export default function RoadmapManager() {
             
             <div className="flex flex-col gap-2 max-h-[50vh] overflow-y-auto pr-1 custom-scrollbar">
               {roadmaps.map(r => (
-                <button
+                <div
                   key={r.id}
                   onClick={() => { selectRoadmap(r.id); setIsRoadmapSwitcherOpen(false); setStatusFilter(null); setSearchQuery(''); }}
-                  className={`w-full text-left px-4 py-3 rounded-xl text-xs sm:text-sm font-bold flex justify-between items-center transition-all ${activeRoadmapId === r.id ? (isLight ? 'bg-blue-50 border-2 border-blue-200 text-blue-700 shadow-sm' : 'bg-blue-500/10 border-2 border-blue-500/40 text-blue-400 shadow-inner') : (isLight ? 'bg-slate-50 text-slate-600 border-2 border-transparent hover:border-slate-200' : 'bg-slate-800/40 text-slate-300 border-2 border-transparent hover:border-slate-700')}`}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectRoadmap(r.id); setIsRoadmapSwitcherOpen(false); setStatusFilter(null); setSearchQuery(''); } }}
+                  className={`w-full text-left px-4 py-3 rounded-xl text-xs sm:text-sm font-bold flex justify-between items-center transition-all cursor-pointer ${activeRoadmapId === r.id ? (isLight ? 'bg-blue-50 border-2 border-blue-200 text-blue-700 shadow-sm' : 'bg-blue-500/10 border-2 border-blue-500/40 text-blue-400 shadow-inner') : (isLight ? 'bg-slate-50 text-slate-600 border-2 border-transparent hover:border-slate-200' : 'bg-slate-800/40 text-slate-300 border-2 border-transparent hover:border-slate-700')}`}
                 >
-                  <span className="flex items-center gap-2 truncate">
+                  <span className="flex items-center gap-2 min-w-0 flex-1 pr-2">
                     <ListTodo className="w-4 h-4 opacity-50 shrink-0" />
-                    <span className="truncate">{r.name}</span>
+                    <span className="flex flex-col min-w-0">
+                      <span className="truncate">{r.name}</span>
+                      {(r.syncStatus === 'local_only' || r.syncStatus === 'oversized') && (
+                        <span className="text-[10px] font-semibold text-amber-400 truncate">
+                          {r.syncStatus === 'oversized' ? 'Too large · Upgrade to Sync' : 'Local only · Upgrade to Sync'}
+                        </span>
+                      )}
+                    </span>
                   </span>
-                  {activeRoadmapId === r.id && <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />}
-                </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleRoadmapPinSync(r.id);
+                      }}
+                      title={r.isPinnedSync === false ? 'Pin to Cloud Sync Slot' : 'Pinned for Cloud Sync'}
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        r.syncStatus === 'local_only' || r.syncStatus === 'oversized'
+                          ? 'text-amber-400 hover:bg-amber-500/15'
+                          : 'text-sky-400 hover:bg-sky-500/15'
+                      }`}
+                    >
+                      {r.syncStatus === 'local_only' || r.syncStatus === 'oversized' ? (
+                        <CloudOff className="w-4 h-4" />
+                      ) : (
+                        <Cloud className="w-4 h-4" />
+                      )}
+                    </button>
+                    {activeRoadmapId === r.id && <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />}
+                  </div>
+                </div>
               ))}
             </div>
 

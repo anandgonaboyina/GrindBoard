@@ -1,0 +1,64 @@
+export const dynamic = 'force-dynamic';
+import { NextResponse } from 'next/server';
+import { getAuthenticatedUserContext } from '@/lib/authServer';
+import {
+  ensurePlanConfigsSeeded,
+  extractActiveSpotlight,
+  sanitizePlanConfigForClient,
+} from '@/lib/billing';
+import NoteDoc from '@/models/NoteDoc';
+import RoadmapDoc from '@/models/RoadmapDoc';
+
+export async function GET(request: Request) {
+  try {
+    const rawPlans = await ensurePlanConfigsSeeded();
+    const plans = rawPlans.map(sanitizePlanConfigForClient);
+    const spotlight = extractActiveSpotlight(plans);
+
+    const ctx = await getAuthenticatedUserContext(request);
+    if (!ctx) {
+      return NextResponse.json({
+        plans,
+        spotlight,
+        userEntitlement: {
+          authenticated: false,
+          isAdmin: false,
+          effectivePlan: 'free',
+          rawPlan: 'free',
+          planExpiresAt: null,
+          isLifetime: false,
+          isSupporter: false,
+          syncedNotesCount: 0,
+          syncedRoadmapsCount: 0,
+        },
+      });
+    }
+
+    const [syncedNotesCount, syncedRoadmapsCount] = await Promise.all([
+      NoteDoc.countDocuments({ userId: ctx.userId }),
+      RoadmapDoc.countDocuments({ userId: ctx.userId }),
+    ]);
+
+    return NextResponse.json({
+      plans,
+      spotlight,
+      userEntitlement: {
+        authenticated: true,
+        userId: ctx.userId,
+        username: ctx.user?.username || ctx.decoded.username,
+        email: ctx.user?.email || '',
+        isAdmin: ctx.isAdmin,
+        effectivePlan: ctx.effectivePlan,
+        rawPlan: ctx.user?.plan || 'free',
+        planExpiresAt: ctx.user?.planExpiresAt ? new Date(ctx.user.planExpiresAt).toISOString() : null,
+        isLifetime: Boolean(ctx.user?.isLifetime),
+        isSupporter: Boolean(ctx.user?.isSupporter),
+        syncedNotesCount,
+        syncedRoadmapsCount,
+      },
+    });
+  } catch (error) {
+    console.error('Error loading billing plans:', error);
+    return NextResponse.json({ error: 'Failed to load billing plans' }, { status: 500 });
+  }
+}

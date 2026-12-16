@@ -6,6 +6,10 @@ export interface Note {
     id: string;
     title: string;
     entries: Record<string, string>; // date string -> html content
+    isPinnedSync?: boolean;
+    syncStatus?: 'synced' | 'local_only' | 'oversized';
+    sizeBytes?: number;
+    updatedAt?: number;
 }
 
 interface NoteAction {
@@ -29,6 +33,7 @@ interface NoteState {
     updateNoteTitle: (id: string, title: string) => void;
     updateNoteEntry: (id: string, date: string, content: string) => void;
     deleteNote: (id: string) => void;
+    toggleNotePinSync: (id: string) => void;
     setActiveNote: (id: string) => void;
     reorderNotes: (fromIndex: number, toIndex: number) => void;
     fetchNotes: () => Promise<void>;
@@ -57,7 +62,22 @@ export const syncNotesQueue = async () => {
         });
         
         if (res.ok) {
+            const json = await res.json().catch(() => null);
             localStorage.removeItem('notes_offline_queue');
+            if (json && (Array.isArray(json.syncedNoteIds) || Array.isArray(json.skippedNoteIds) || Array.isArray(json.oversizedNoteIds))) {
+                const syncedSet = new Set<string>(json.syncedNoteIds || []);
+                const oversizedSet = new Set<string>(json.oversizedNoteIds || []);
+                useNoteStore.setState((state) => ({
+                    notes: state.notes.map((n) => ({
+                        ...n,
+                        syncStatus: oversizedSet.has(n.id)
+                            ? 'oversized'
+                            : syncedSet.has(n.id)
+                                ? 'synced'
+                                : 'local_only',
+                    })),
+                }));
+            }
         }
     } catch (e) {
         console.warn("[Notes] Failed to push offline queue. Will retry later.", e);
@@ -167,6 +187,14 @@ export const useNoteStore = create<NoteState>()(
                     activeNoteId: state.activeNoteId === id ? newNotes[0].id : state.activeNoteId,
                     lastModified: Date.now()
                 };
+            }),
+
+            toggleNotePinSync: (id) => set((state) => {
+                const updatedNotes = state.notes.map((n) =>
+                    n.id === id ? { ...n, isPinnedSync: !(n.isPinnedSync !== false), updatedAt: Date.now() } : n
+                );
+                queueNoteAction({ type: 'REPLACE_ALL', notes: updatedNotes });
+                return { notes: updatedNotes, lastModified: Date.now() };
             }),
 
             setActiveNote: (id) => {

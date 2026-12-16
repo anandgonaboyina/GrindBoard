@@ -3,6 +3,8 @@ import clientPromise from '@/lib/mongodb';
 import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
 
+import { isUserAdmin } from '@/lib/billing';
+
 const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
 
 export async function GET(request: Request) {
@@ -29,14 +31,19 @@ export async function GET(request: Request) {
       projection: { password: 0 } // 0 means exclude
     }).sort({ lastLogin: -1, createdAt: -1 }).toArray();
 
-    // Hide aliases of other users from non-admins to preserve true anonymity
-    const isSuperAdmin = decoded.role === 'admin' || decoded.username === process.env.ADMIN_USERNAME;
+    const caller = await db.collection('User').findOne(
+      ObjectId.isValid(decoded.userId) ? { _id: new ObjectId(decoded.userId) } : { username: decoded.username },
+      { projection: { email: 1, role: 1, username: 1 } }
+    );
+    const isSuperAdmin = isUserAdmin(caller, decoded);
     const sanitizedUsers = users.map(u => {
-      if (!isSuperAdmin && u._id.toString() !== decoded.userId) {
-        const { alias, ...rest } = u;
-        return rest;
+      const uid = u._id.toString();
+      const isSelf = uid === decoded.userId;
+      const baseUser = !isSuperAdmin && !isSelf ? (() => { const { alias, email, ...rest } = u; return rest; })() : u;
+      if (isSelf) {
+        return { ...baseUser, isAdmin: isSuperAdmin };
       }
-      return u;
+      return baseUser;
     });
 
     return NextResponse.json({ users: sanitizedUsers });

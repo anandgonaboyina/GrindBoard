@@ -742,8 +742,44 @@ if (typeof window !== 'undefined') {
 // ----------------------------------------------------------------------
 // DATA CLEARING APIS
 // ----------------------------------------------------------------------
-export const clearOldDataAPI = async (days: number) => { };
-export const clearAllDataAPI = async () => { };
+export const clearOldDataAPI = async (_days: number) => { };
+export const clearAllDataAPI = async () => {
+  if (typeof window === 'undefined' || isDemoSessionActive()) return;
+  const token = getSyncToken();
+  if (token) {
+    try {
+      await fetch('/api/store', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ clearAll: true }),
+      });
+    } catch (e) {
+      console.warn('Cloud clearAll failed:', e);
+    }
+  }
+  const workspaceKeys = [
+    'dashboard-storage',
+    'notes-storage',
+    'tasks-storage',
+    'timetable-storage',
+    'notes_offline_queue',
+    'tasks_offline_queue',
+    'timetable_offline_queue',
+    'settings_offline_queue',
+    'deadlines_offline_queue',
+    'countdowns_offline_queue',
+    'daily_routine_offline_queue',
+    'roadmaps_offline_queue',
+    'unsaved_focus_mins',
+    'dashboard_sync_last_modified',
+  ];
+  workspaceKeys.forEach((k) => {
+    try { localStorage.removeItem(k); } catch {}
+  });
+};
 
 // ----------------------------------------------------------------------
 // FILE STORAGE (Local cache manager & Cloud Puller)

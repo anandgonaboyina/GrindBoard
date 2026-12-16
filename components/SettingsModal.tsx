@@ -5,8 +5,9 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import {
   Menu, X, Settings as SettingsIcon, Sliders, MonitorPlay,
   RefreshCw, MessageSquare, Bell, EyeOff, Database, Globe,
-  BookOpen, Info, Newspaper, Loader2
+  BookOpen, Info, Newspaper, Loader2, Crown, ShieldAlert
 } from 'lucide-react';
+import { useBillingStore } from '@/store/billingStore';
 
 // Global Modals
 import ConnectTab from '@/components/settings/ConnectTab';
@@ -62,6 +63,14 @@ export default function SettingsModal() {
   const [infoModalKey, setInfoModalKey] = useState<string | null>(null);
   const [isRedirectingToRegister, setIsRedirectingToRegister] = useState(false);
   const isDemoUser = useDashboardStore((s) => s.isDemoMode);
+  const billingEntitlement = useBillingStore((s) => s.userEntitlement);
+  const fetchBillingPlans = useBillingStore((s) => s.fetchBillingPlans);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  useEffect(() => {
+    if (isSettingsOpen && !isDemoUser) {
+      void fetchBillingPlans();
+    }
+  }, [isSettingsOpen, isDemoUser, fetchBillingPlans]);
   useEffect(() => {
   if (isSettingsOpen) {
     if (connectInitialTab) {
@@ -566,6 +575,27 @@ export default function SettingsModal() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {!isDemoUser && billingEntitlement.isAdmin && (
+                <a
+                  href="/admin"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-sky-500/35 text-sky-300 font-bold text-[10px] sm:text-xs transition-colors whitespace-nowrap"
+                  title="Open Admin Console"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">Admin Console</span>
+                </a>
+              )}
+              {!isDemoUser && (
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModal('pro')}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-300 font-bold text-[10px] sm:text-xs transition-colors whitespace-nowrap cursor-pointer"
+                  title="View & Upgrade GrindBoard Plans"
+                >
+                  <Crown className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="uppercase">{billingEntitlement.effectivePlan}</span>
+                </button>
+              )}
               {isDemoUser && (
                 <button
                   disabled={isRedirectingToRegister}

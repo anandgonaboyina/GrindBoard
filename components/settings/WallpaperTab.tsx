@@ -6,6 +6,8 @@ import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, Refr
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
+import { useBillingStore } from '@/store/billingStore';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 interface WallpaperTabProps {
   setConfirmModal: (modal: any) => void;
@@ -29,6 +31,15 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
   }, [slideshowIntervalMins]);
   const presetMinutes = [1, 3, 5, 10, 15, 30];
   const currentMins = slideshowIntervalMins || 5;
+  const isDemoMode = useDashboardStore((s) => s.isDemoMode);
+  const billingPlans = useBillingStore((s) => s.plans);
+  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  const allowCloudUrlWallpaper =
+    isDemoMode ||
+    isDemoSessionActive() ||
+    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowCloudAudioWallpaper);
+
   const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
   const activePoolCount = isMobileViewport
     ? (customMobileWallpapers.length > 0 ? customMobileWallpapers.length : 4)
@@ -253,6 +264,10 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
               </label>
               <button
                 onClick={() => {
+                  if (!allowCloudUrlWallpaper) {
+                    openUpgradeModal('pro');
+                    return;
+                  }
                   setConfirmModal({
                     isOpen: true, title: 'Add Wallpaper URL', message: 'Enter direct image or video URL (https://...):', isPrompt: true, promptPlaceholder: 'https://...',
                     onConfirm: (url?: string) => {
@@ -263,9 +278,13 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
                     }
                   });
                 }}
-                className="flex items-center justify-center gap-1.5 px-3 py-2 bg-black/40 hover:bg-black/60 border border-white/10 rounded-lg text-[9px] md:text-[10px] text-white/60 hover:text-white transition-colors font-semibold"
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 border rounded-lg text-[9px] md:text-[10px] transition-colors font-semibold ${
+                  allowCloudUrlWallpaper
+                    ? 'bg-black/40 hover:bg-black/60 border-white/10 text-white/60 hover:text-white'
+                    : 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-400/35 text-sky-300'
+                }`}
               >
-                <LinkIcon className="w-3.5 h-3.5" /> URL
+                <LinkIcon className="w-3.5 h-3.5" /> {allowCloudUrlWallpaper ? 'URL' : 'PRO URL'}
               </button>
             </div>
           )}

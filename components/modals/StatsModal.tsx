@@ -24,18 +24,31 @@ import PerformanceSidebar from '../stats/PerformanceSidebar';
 import FocusHeatmap from '../stats/FocusHeatmap';
 import TimelineArchive from '../stats/TimelineArchive';
 import { useIsMobile } from '@/hooks';
+import { useBillingStore } from '@/store/billingStore';
+import { isDemoSessionActive } from '@/lib/demoSession';
 
 export default function StatsModal() {
+  const myHistory = useDashboardStore((s) => s.history);
+  const myDailyTimes = useDashboardStore((s) => s.dailyTimes);
   const {
-    history: myHistory,
-    dailyTimes: myDailyTimes,
     isStatsOpen,
     toggleStats,
     viewingFriend,
     setViewingFriend,
     theme,
+    isDemoMode,
   } = useDashboardStore();
   const syncTodayFocus = useDashboardStore((state) => state.syncTodayFocus);
+  const billingPlans = useBillingStore((s) => s.plans);
+  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+
+  const activeTierConfig = useMemo(
+    () => billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0],
+    [billingPlans, effectivePlan],
+  );
+  const analyticsDaysLimit =
+    isDemoMode || isDemoSessionActive() ? -1 : activeTierConfig?.analyticsHistoryDays ?? 30;
 
   const modalCardRef = useRef<HTMLDivElement>(null);
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
@@ -43,8 +56,31 @@ export default function StatsModal() {
   const [deepThresholdHrs, setDeepThresholdHrs] = useState(3);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
 
-  const history = viewingFriend ? viewingFriend.stats?.history || {} : myHistory;
-  const dailyTimes = viewingFriend ? viewingFriend.stats?.dailyTimes || {} : myDailyTimes;
+  const rawHistory = viewingFriend ? viewingFriend.stats?.history || {} : myHistory;
+  const rawDailyTimes = viewingFriend ? viewingFriend.stats?.dailyTimes || {} : myDailyTimes;
+
+  const { history, dailyTimes, hasClampedOlderHistory } = useMemo(() => {
+    if (viewingFriend || analyticsDaysLimit === -1 || analyticsDaysLimit <= 0) {
+      return { history: rawHistory, dailyTimes: rawDailyTimes, hasClampedOlderHistory: false };
+    }
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - analyticsDaysLimit);
+    const offset = cutoff.getTimezoneOffset();
+    const cutoffStr = new Date(cutoff.getTime() - offset * 60 * 1000).toISOString().split('T')[0];
+
+    let clamped = false;
+    const filteredHistory: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rawHistory || {})) {
+      if (k >= cutoffStr) filteredHistory[k] = Number(v) || 0;
+      else clamped = true;
+    }
+    const filteredDaily: Record<string, any> = {};
+    for (const [k, v] of Object.entries(rawDailyTimes || {})) {
+      if (k >= cutoffStr) filteredDaily[k] = v;
+      else clamped = true;
+    }
+    return { history: filteredHistory, dailyTimes: filteredDaily, hasClampedOlderHistory: clamped };
+  }, [rawHistory, rawDailyTimes, viewingFriend, analyticsDaysLimit]);
   const isMobileView = useIsMobile();
 
   useEffect(() => {
@@ -316,6 +352,28 @@ export default function StatsModal() {
 
   const MainAreaElements = (
     <div className="flex flex-col gap-3 p-3 sm:p-4">
+      {!viewingFriend && analyticsDaysLimit > 0 && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+            isLight
+              ? 'bg-sky-50 border-sky-200 text-slate-700'
+              : 'bg-sky-500/10 border-sky-500/30 text-slate-200'
+          }`}
+        >
+          <span>
+            Showing last <strong className="tabular-nums">{analyticsDaysLimit} days</strong>
+            {hasClampedOlderHistory ? ' (older sessions stored safely)' : ''} on{' '}
+            <span className="uppercase font-bold text-sky-400">{effectivePlan}</span>.
+          </span>
+          <button
+            type="button"
+            onClick={() => openUpgradeModal('plus')}
+            className="px-2.5 py-1 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-[11px] transition-colors cursor-pointer"
+          >
+            Unlock Extended History
+          </button>
+        </div>
+      )}
       <section id="stats-section-blueprint" className="flex justify-center w-full scroll-mt-3">
         <WeekdayBlueprint
           history={history}

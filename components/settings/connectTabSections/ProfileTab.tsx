@@ -23,6 +23,7 @@ import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useBillingStore } from '@/store/billingStore';
 import type { GrindCompanionSkin } from '@/store/dashboardStore/types';
 import { getLocalDateString } from '@/utils/date';
 
@@ -60,6 +61,8 @@ export default function ProfileTab({
   } = useDashboardStore();
 
   const effectiveDemoMode = isDemoMode || isDemoSessionActive();
+  const billingEntitlement = useBillingStore((s) => s.userEntitlement);
+  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
 
   const [alias, setAlias] = useState('');
   const [profilePicture, setProfilePicture] = useState('');
@@ -687,6 +690,43 @@ export default function ProfileTab({
       ) : (
         /* ── AUTHENTICATED ACCOUNT SETTINGS ── */
         <div className="rounded-2xl border border-slate-800 bg-slate-900/50 divide-y divide-slate-800/80">
+          {/* Prepaid Pass & Admin Section */}
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-200">GrindBoard Pass</span>
+                <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                  {billingEntitlement.effectivePlan}
+                  {billingEntitlement.isLifetime ? ' · Lifetime' : ''}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {billingEntitlement.isLifetime
+                  ? 'Lifetime access unlocked across Web & Desktop.'
+                  : billingEntitlement.planExpiresAt
+                    ? `Active until ${new Date(billingEntitlement.planExpiresAt).toLocaleDateString()}.`
+                    : 'Upgrade to unlock unlimited cloud Notes, Roadmaps & Pro companions.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {(isAdminUser || billingEntitlement.isAdmin) && (
+                <a
+                  href="/admin"
+                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-sky-500/35 text-xs font-bold text-sky-400 transition-colors"
+                >
+                  Admin Console
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => openUpgradeModal('pro')}
+                className="px-3.5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+              >
+                {billingEntitlement.effectivePlan === 'free' ? 'Upgrade Pass' : 'Manage Pass'}
+              </button>
+            </div>
+          </div>
+
           {/* Avatar Section */}
           <div className="p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -840,12 +880,12 @@ export default function ProfileTab({
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {isAdminUser && (
+              {(isAdminUser || billingEntitlement.isAdmin) && (
                 <a
                   href="/admin"
                   className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-sky-400"
                 >
-                  Admin
+                  Admin Console
                 </a>
               )}
               <button

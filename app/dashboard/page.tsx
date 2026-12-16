@@ -39,7 +39,10 @@ import PersistentTimerAudioManager from "@/components/PersistentTimerAudioManage
 import IdleOverlayController from "@/components/IdleOverlayController";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 import DemoSessionBar from '@/components/modals/DemoSessionBar';
+import UpgradeModal from '@/components/billing/UpgradeModal';
+import OfferSpotlightModal from '@/components/billing/OfferSpotlightModal';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { useBillingStore } from '@/store/billingStore';
 // Logic & Stores
 import { useDashboardStore } from "@/store/dashboardStore";
 import { useTaskStore } from "@/store/taskStore";
@@ -103,6 +106,12 @@ export default function Dashboard() {
   const _hasHydratedSettings = useSettingsStore((state) => state._hasHydrated);
 
   const _hasHydrated = _hasHydratedDashboard && _hasHydratedTask && _hasHydratedTimetable && _hasHydratedNote && _hasHydratedSettings;
+
+  useEffect(() => {
+    if (_hasHydrated && !isDemoSessionActive() && !useDashboardStore.getState().isDemoMode) {
+      void useBillingStore.getState().fetchBillingPlans();
+    }
+  }, [_hasHydrated]);
 
   // Inject decoupled background logic
   const { cycleWallpaper, handleCalendarExpand } = useDashboardLogic(isMobile, _hasHydrated);
@@ -405,6 +414,8 @@ export default function Dashboard() {
         <GlobalBroadcastPopup />
         <GuidedTour />
         <DemoSessionBar isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
+        <UpgradeModal />
+        <OfferSpotlightModal isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
       </main>
       )}
     </>

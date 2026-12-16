@@ -79,6 +79,19 @@ export const READY_COMPANION_IDS = new Set<GrindCompanionSkin>([
   'valt',
 ]);
 
+export const FREE_STARTER_COMPANION_IDS = new Set<GrindCompanionSkin>([
+  'orb',
+  'naruto',
+  'kakashi',
+  'pikachu',
+  'eevee',
+  'valt',
+]);
+
+export function isProCompanionSkin(id: GrindCompanionSkin | string): boolean {
+  return !FREE_STARTER_COMPANION_IDS.has(id as GrindCompanionSkin);
+}
+
 export interface CompanionCharacterMeta {
   id: GrindCompanionSkin;
   name: string;

@@ -118,7 +118,50 @@ const queueDailyRoutineAction = (action: any) => {
 };
 
 // Roadmaps 
-export const syncRoadmapsQueue = () => processQueue('roadmaps_offline_queue', '/api/roadmap');
+export const syncRoadmapsQueue = async () => {
+    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
+    const token = localStorage.getItem('dashboard_sync_token');
+    if (!token) return;
+    const queueStr = localStorage.getItem('roadmaps_offline_queue');
+    if (!queueStr) return;
+    let actions: any[] = [];
+    try { actions = JSON.parse(queueStr); } catch { return; }
+    if (actions.length === 0) return;
+
+    try {
+        const res = await fetch('/api/roadmap', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ actions }),
+        });
+        if (res.ok) {
+            const json = await res.json().catch(() => null);
+            if (json?.lastModified) setSyncLastModified(json.lastModified);
+            localStorage.removeItem('roadmaps_offline_queue');
+            if (json && (Array.isArray(json.syncedRoadmapIds) || Array.isArray(json.skippedRoadmapIds) || Array.isArray(json.oversizedRoadmapIds))) {
+                const syncedSet = new Set<string>(json.syncedRoadmapIds || []);
+                const oversizedSet = new Set<string>(json.oversizedRoadmapIds || []);
+                setSyncingFromCloud(true);
+                try {
+                    useDashboardStore.setState((state) => ({
+                        roadmaps: (state.roadmaps || []).map((r) => ({
+                            ...r,
+                            syncStatus: oversizedSet.has(r.id)
+                                ? 'oversized'
+                                : syncedSet.has(r.id)
+                                    ? 'synced'
+                                    : 'local_only',
+                        })),
+                    }));
+                } finally {
+                    setSyncingFromCloud(false);
+                }
+            }
+        }
+    } catch {
+        console.warn('[Queue] Failed to push roadmaps_offline_queue');
+    }
+};
 let roadmapDebounceTimer: NodeJS.Timeout | null = null;
 const queueRoadmapAction = (action: any) => {
     if (typeof window === 'undefined' || isDemoSessionActive()) return;
@@ -716,6 +759,13 @@ export const useDashboardStore = create<DashboardState>()(
 
       roadmaps: [{ id: 'default-roadmap-id', name: 'My Personal Goals', targetDate: '2026-12-31', nodes: [{ id: 'node-seed-1', title: 'Core Objective 1', description: 'Primary milestone focus area', status: 'in-progress', subItems: [{ id: 'node-seed-1-1', title: 'Action Item A', status: 'completed' }, { id: 'node-seed-1-2', title: 'Action Item B', status: 'pending' }] }, { id: 'node-seed-2', title: 'Core Objective 2', description: 'Secondary milestone focus area', status: 'pending', subItems: [{ id: 'node-seed-2-1', title: 'Sub-task Alpha', status: 'pending' }] }] }],
       setRoadmaps: (roadmaps) => set((state) => { queueRoadmapAction({ type: 'REPLACE_ALL', roadmaps }); return { roadmaps }; }),
+      toggleRoadmapPinSync: (roadmapId) => set((state) => {
+        const updated = (state.roadmaps || []).map((r) =>
+          r.id === roadmapId ? { ...r, isPinnedSync: !(r.isPinnedSync !== false), updatedAt: Date.now() } : r
+        );
+        queueRoadmapAction({ type: 'REPLACE_ALL', roadmaps: updated });
+        return { roadmaps: updated };
+      }),
       syntheticDeadlines: {},
       setSyntheticDeadline: (status, date) => set((state) => { const payload = { syntheticDeadlines: { ...state.syntheticDeadlines, [status]: date } }; queueDeadlineAction({ type: 'UPDATE_SETTINGS', updates: payload }); return payload; }),
       isPlansOpen: false, togglePlans: () => set((state) => ({ isPlansOpen: !state.isPlansOpen })),

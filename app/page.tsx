@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -530,6 +531,12 @@ export default function CloudLogin() {
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <Link
+              href="/pricing"
+              className="hidden md:inline-flex px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-900 transition-colors"
+            >
+              Pricing
+            </Link>
             <button
               type="button"
               onClick={() => openAuthModal('login')}
@@ -998,11 +1005,24 @@ export default function CloudLogin() {
             <span>Global Focus Arena &amp; Windows Wallpaper Engine</span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+            <Link href="/pricing" className="hover:text-white transition-colors">
+              Pricing
+            </Link>
+            <Link href="/terms" className="hover:text-white transition-colors">
+              Terms
+            </Link>
+            <Link href="/privacy" className="hover:text-white transition-colors">
+              Privacy
+            </Link>
+            <Link href="/refund" className="hover:text-white transition-colors">
+              Refund Policy
+            </Link>
+            <span className="text-slate-700 hidden sm:inline">·</span>
             <span className="inline-flex items-center gap-1.5 text-emerald-400/90 font-mono">
               <Shield className="w-3.5 h-3.5" /> AES-256 Encrypted Sync
             </span>
-            <span className="text-slate-700">·</span>
+            <span className="text-slate-700 hidden sm:inline">·</span>
             <a
               href="https://github.com/anandgonaboyina"
               target="_blank"

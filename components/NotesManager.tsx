@@ -10,7 +10,7 @@ import {
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
   Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen,
-  Hand, PenLine, Maximize2, Minimize2
+  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
@@ -519,7 +519,7 @@ function DayEditorBlock({
 
 export default function NotesManager({ isStandaloneWindow = false }: { isStandaloneWindow?: boolean } = {}) {
   const { notesThemeOverride, setNotesThemeOverride, isNotesOpen, toggleNotes } = useDashboardStore();
-  const { notes, setNotes, activeNoteId, addNote, updateNoteTitle, updateNoteEntry, deleteNote, setActiveNote, reorderNotes, fetchNotes } = useNoteStore();
+  const { notes, setNotes, activeNoteId, addNote, updateNoteTitle, updateNoteEntry, deleteNote, toggleNotePinSync, setActiveNote, reorderNotes, fetchNotes } = useNoteStore();
 
   // Default to dark theme unless explicitly overridden
   const effectiveTheme = notesThemeOverride || 'dark';
@@ -1168,10 +1168,37 @@ function NotepadModal({
                     <GripVertical className="w-3.5 h-3.5" />
                   </div>
 
-                  <span className="font-bold truncate text-xs md:text-sm flex-1">{note.title || 'Untitled Note'}</span>
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <span className="font-bold truncate text-xs md:text-sm">{note.title || 'Untitled Note'}</span>
+                    {(note.syncStatus === 'local_only' || note.syncStatus === 'oversized') && (
+                      <span className="text-[9px] font-semibold text-amber-400 truncate">
+                        {note.syncStatus === 'oversized' ? 'Too large · Upgrade to Sync' : 'Local only · Upgrade to Sync'}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0 transition-all">
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      useNoteStore.getState().toggleNotePinSync(note.id);
+                    }}
+                    className={`p-1.5 rounded-lg transition-all ${
+                      note.syncStatus === 'local_only' || note.syncStatus === 'oversized'
+                        ? 'text-amber-400 hover:bg-amber-500/15'
+                        : isLight
+                        ? 'hover:bg-sky-100 hover:text-sky-600 text-slate-400 group-hover:text-sky-500'
+                        : 'hover:bg-sky-500/20 hover:text-sky-300 text-slate-500 group-hover:text-sky-400'
+                    }`}
+                    title={note.isPinnedSync === false ? 'Pin to Cloud Sync Slot' : 'Pinned for Cloud Sync'}
+                  >
+                    {note.syncStatus === 'local_only' || note.syncStatus === 'oversized' ? (
+                      <CloudOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Cloud className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                   <button
                     onClick={e => {
                       e.stopPropagation();

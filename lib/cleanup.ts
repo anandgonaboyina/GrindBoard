@@ -1,4 +1,5 @@
 import clientPromise from '@/lib/mongodb';
+import { wipeUserData } from '@/lib/userCleanup';
 
 export async function deleteInactiveUsers() {
   try {
@@ -11,51 +12,38 @@ export async function deleteInactiveUsers() {
 
     // 1. Find all users who haven't explicitly logged in recently
     const usersWithOldLogins = await db.collection('User')
-      .find({ lastLogin: { $lt: cutoffDate } })
-      .project({ _id: 1 })
+      .find({ lastLogin: { $lt: cutoffDate }, role: { $ne: 'admin' }, isLifetime: { $ne: true } })
+      .project({ _id: 1, username: 1 })
       .toArray();
 
     if (usersWithOldLogins.length === 0) return 0;
-    
+
     const potentialInactiveIds = usersWithOldLogins.map(u => u._id.toString());
 
     // 2. Out of these users, find anyone who IS actually active (dashboard updated recently)
     const activeStores = await db.collection('DashboardStorage')
-      .find({ 
+      .find({
         userId: { $in: potentialInactiveIds },
-        updatedAt: { $gte: cutoffDate } 
+        updatedAt: { $gte: cutoffDate }
       })
       .project({ userId: 1 })
       .toArray();
 
     const activeUserIds = new Set(activeStores.map(s => s.userId));
 
-    // 3. Filter out the active ones
-    const finalIdsToDelete = potentialInactiveIds.filter(id => !activeUserIds.has(id));
+    // 3. Filter out active ones and cascade wipe via centralized wipeUserData
+    const finalUsersToDelete = usersWithOldLogins.filter(
+      (u) => !activeUserIds.has(u._id.toString()),
+    );
 
-    if (finalIdsToDelete.length === 0) return 0;
+    if (finalUsersToDelete.length === 0) return 0;
 
-    const { ObjectId } = require('mongodb');
-    const finalObjectIds = finalIdsToDelete.map(id => {
-      try { return new ObjectId(id); } catch { return id; }
-    });
+    for (const u of finalUsersToDelete) {
+      await wipeUserData(u._id.toString(), 'delete-account', u.username);
+    }
 
-    // Delete everything related to these users
-    await Promise.all([
-      db.collection('User').deleteMany({ _id: { $in: finalObjectIds } }),
-      db.collection('DashboardStorage').deleteMany({ userId: { $in: finalIdsToDelete } }),
-      db.collection('HealthRecord').deleteMany({ userId: { $in: finalIdsToDelete } }),
-      db.collection('Friendship').deleteMany({
-        $or: [
-          { senderId: { $in: finalIdsToDelete } },
-          { receiverId: { $in: finalIdsToDelete } }
-        ]
-      }),
-      db.collection('Feedback').deleteMany({ userId: { $in: finalIdsToDelete } })
-    ]);
-
-    console.log(`Cleaned up ${finalIdsToDelete.length} inactive users.`);
-    return finalIdsToDelete.length;
+    console.log(`Cleaned up ${finalUsersToDelete.length} inactive users.`);
+    return finalUsersToDelete.length;
   } catch (error) {
     console.error('Error cleaning up inactive users:', error);
     return 0;

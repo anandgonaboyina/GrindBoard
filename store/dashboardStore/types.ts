@@ -24,6 +24,10 @@ export type Roadmap = {
   name: string;
   targetDate?: string;
   nodes: RoadmapItem[];
+  isPinnedSync?: boolean;
+  syncStatus?: 'synced' | 'local_only' | 'oversized';
+  sizeBytes?: number;
+  updatedAt?: number;
 };
 
 export interface DailyTime {
@@ -303,6 +307,7 @@ export interface DashboardState {
 
   roadmaps: Roadmap[];
   setRoadmaps: (roadmaps: Roadmap[]) => void;
+  toggleRoadmapPinSync: (roadmapId: string) => void;
   syntheticDeadlines: Record<string, string>;
   setSyntheticDeadline: (status: string, date: string) => void;
   isPlansOpen: boolean;
