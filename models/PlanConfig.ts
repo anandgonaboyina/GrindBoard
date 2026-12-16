@@ -21,7 +21,7 @@ export interface PlanConfigFields {
   maxItemSizeKb: number;
   analyticsHistoryDays: number;
   allowCloudAudioWallpaper: boolean;
-  allowProCompanions: boolean;
+  allowCustomCompanion: boolean;
   // Prepaid Pass pricing by duration
   durations: {
     '1m': DurationPriceTier;
@@ -37,6 +37,7 @@ export interface PlanConfigFields {
   offerHeadline: string | null;
   offerSubtext: string | null;
   offerBannerPngUrl: string | null;
+  offerBannerPublicId: string | null;
   offerTargetPlan: 'plus' | 'pro';
 }
 
@@ -70,7 +71,7 @@ const PlanConfigSchema = new Schema<IPlanConfig>(
     maxItemSizeKb: { type: Number, required: true, default: 250 },
     analyticsHistoryDays: { type: Number, required: true, default: 30 },
     allowCloudAudioWallpaper: { type: Boolean, default: false },
-    allowProCompanions: { type: Boolean, default: false },
+    allowCustomCompanion: { type: Boolean, default: false },
     durations: {
       '1m': { type: DurationPriceSchema, default: () => ({}) },
       '6m': { type: DurationPriceSchema, default: () => ({}) },
@@ -84,6 +85,7 @@ const PlanConfigSchema = new Schema<IPlanConfig>(
     offerHeadline: { type: String, default: null },
     offerSubtext: { type: String, default: null },
     offerBannerPngUrl: { type: String, default: null },
+    offerBannerPublicId: { type: String, default: null },
     offerTargetPlan: { type: String, enum: ['plus', 'pro'], default: 'pro' },
   },
   {

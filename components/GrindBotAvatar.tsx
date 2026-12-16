@@ -8,6 +8,7 @@ import {
   type CompanionAuraEffect,
   type CompanionMotionType,
 } from '@/lib/grindBotCharacters';
+import { useBillingStore } from '@/store/billingStore';
 
 export type GrindBotAvatarSize = number | 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -17,6 +18,7 @@ interface GrindBotAvatarProps {
   size?: GrindBotAvatarSize;
   isPointing?: boolean;
   showEmote?: boolean;
+  customImageUrl?: string | null;
   className?: string;
 }
 
@@ -245,9 +247,24 @@ export const GrindBotAvatar: React.FC<GrindBotAvatarProps> = ({
   size = 76,
   isPointing = false,
   showEmote = true,
+  customImageUrl,
   className = '',
 }) => {
-  const char = getCompanionMeta(skin);
+  const storeCustomUrl = useBillingStore((s) => s.userEntitlement.customCompanionUrl);
+  const cachedCustomUrl =
+    typeof window !== 'undefined' && !isNaN(Number('0'))
+      ? (() => {
+          try {
+            return window.localStorage.getItem('grindboard_custom_companion_url');
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+  const resolvedCustomUrl = customImageUrl ?? storeCustomUrl ?? cachedCustomUrl;
+  const effectiveSkin = skin === 'custom' && !resolvedCustomUrl ? 'orb' : skin;
+  const char = getCompanionMeta(effectiveSkin);
+  const avatarSrc = effectiveSkin === 'custom' && resolvedCustomUrl ? resolvedCustomUrl : char.image;
   const moodMeta = MOOD_META[mood] || MOOD_META.nudge;
   const motionClass = getBodyMotionClass(char.motion, mood);
   const px = typeof size === 'number' ? size : SIZE_PX[size];
@@ -365,10 +382,10 @@ export const GrindBotAvatar: React.FC<GrindBotAvatarProps> = ({
 
       {/* Character sprite */}
       <img
-        src={char.image}
+        src={avatarSrc}
         alt={char.name}
         draggable={false}
-        className={`relative z-10 w-full h-full object-contain transition-transform duration-300 ${motionClass}`}
+        className={`relative z-10 w-full h-full bg-transparent object-contain transition-transform duration-300 ${motionClass}`}
         style={{
           filter: `${moodMeta.filter} drop-shadow(0 6px 12px rgba(0, 0, 0, 0.58)) drop-shadow(0 0 9px ${char.glowRgba})`,
         }}

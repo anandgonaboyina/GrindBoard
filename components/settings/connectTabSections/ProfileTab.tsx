@@ -155,7 +155,7 @@ export default function ProfileTab({
     }
   };
 
-  const updateProfilePicture = async (url: string) => {
+  const updateProfilePicture = async (url: string, publicId?: string | null) => {
     if (effectiveDemoMode) return;
     setProfilePictureLoading(true);
     setProfilePictureSuccess('');
@@ -182,7 +182,10 @@ export default function ProfileTab({
       const res = await fetch('/api/users', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ profilePicture: url }),
+        body: JSON.stringify({
+          profilePicture: url,
+          ...(publicId !== undefined ? { profilePicturePublicId: publicId } : {}),
+        }),
       });
       if (res.ok) {
         setProfilePicture(url);
@@ -260,7 +263,7 @@ export default function ProfileTab({
 
       const data = await res.json();
       if (res.ok && data.url) {
-        await updateProfilePicture(data.url);
+        await updateProfilePicture(data.url, data.publicId || null);
       } else {
         alert('Upload failed: ' + (data.error || 'Unknown error'));
       }
@@ -504,6 +507,16 @@ export default function ProfileTab({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {!effectiveDemoMode && (isAdminUser || billingEntitlement.isAdmin) && (
+              <a
+                href="/admin"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-xs font-bold text-sky-300 transition-colors"
+                title="Open Admin Console"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
+                <span className="hidden sm:inline">Admin Console</span>
+              </a>
+            )}
             {!effectiveDemoMode && (
               <button
                 type="button"

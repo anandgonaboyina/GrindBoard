@@ -30,6 +30,7 @@ export type CompanionAuraEffect =
   | 'system';
 
 export const CHARACTER_AURA_MAP: Record<GrindCompanionSkin, CompanionAuraEffect> = {
+  custom: 'system',
   orb: 'system',
   naruto: 'rasengan',
   kakashi: 'chidori',
@@ -79,18 +80,26 @@ export const READY_COMPANION_IDS = new Set<GrindCompanionSkin>([
   'valt',
 ]);
 
-export const FREE_STARTER_COMPANION_IDS = new Set<GrindCompanionSkin>([
-  'orb',
-  'naruto',
-  'kakashi',
-  'pikachu',
-  'eevee',
-  'valt',
-]);
-
-export function isProCompanionSkin(id: GrindCompanionSkin | string): boolean {
-  return !FREE_STARTER_COMPANION_IDS.has(id as GrindCompanionSkin);
-}
+export const CUSTOM_COMPANION_META = {
+  id: 'custom' as GrindCompanionSkin,
+  name: 'Custom Companion',
+  series: 'Pro Custom',
+  tag: 'Transparent PNG',
+  image: '/companions/orb.png',
+  accentHex: '#38bdf8',
+  glowRgba: 'rgba(56, 189, 248, 0.58)',
+  motion: 'float' as CompanionMotionType,
+  badgeIcon: '✦',
+  tickerPrefix: 'Custom!',
+  moodLines: {
+    proud: 'All targets cleared! Looking sharp today.',
+    focused: 'Locked in beside your active timer.',
+    nudge: 'Ready when you are — kick off a 25m sprint.',
+    urgent: 'Focus check: tackle your top priority quest now!',
+  },
+  auraEffect: 'system' as CompanionAuraEffect,
+  available: true,
+};
 
 export interface CompanionCharacterMeta {
   id: GrindCompanionSkin;
@@ -515,5 +524,6 @@ export const AVAILABLE_GRINDBOT_CHARACTERS = GRINDBOT_CHARACTERS.filter((c) => c
 export const PENDING_QUOTA_CHARACTERS = GRINDBOT_CHARACTERS.filter((c) => !c.available);
 
 export function getCompanionMeta(skin: GrindCompanionSkin | string | undefined) {
+  if (skin === 'custom') return CUSTOM_COMPANION_META;
   return AVAILABLE_GRINDBOT_CHARACTERS.find((c) => c.id === skin) || AVAILABLE_GRINDBOT_CHARACTERS[0];
 }

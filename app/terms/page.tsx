@@ -49,9 +49,9 @@ export default function TermsPage() {
           </section>
 
           <section className="space-y-2 text-sm text-slate-300 leading-relaxed">
-            <h2 className="text-base font-bold text-white">3. Prepaid Passes &amp; Billing</h2>
+            <h2 className="text-base font-bold text-white">3. One-Time Prepaid Passes</h2>
             <p>
-              Paid tiers (<strong>Plus</strong> and <strong>Pro</strong>) are sold exclusively as <strong>non-recurring prepaid time passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime) in INR (₹) or USD ($). GrindBoard does not impose hidden recurring auto-debit charges. When a timed pass expires without renewal, your account reverts to the Free tier without deleting your stored Notes, Roadmaps, or historical data.
+              Paid tiers (<strong>Plus</strong> and <strong>Pro</strong>) are sold strictly as <strong>One-Time Prepaid Passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime) in INR (₹) or USD ($). Every pass expires cleanly at the end of its prepaid period with zero automatic charges, and your stored Notes, Roadmaps, and focus history remain safely preserved.
             </p>
           </section>
 

@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import clientPromise from '@/lib/mongodb';
+import { destroyCloudinaryAsset } from '@/lib/cloudinary';
 
 export type WipeUserDataMode = 'clear-data' | 'delete-account';
 
@@ -51,8 +52,14 @@ export async function wipeUserData(
     return { ok: true, mode };
   }
 
-  // 2. Clean social graphs, group requests, and group admin transfers on full account deletion
+  // 2. Clean Cloudinary user assets, social graphs, group requests, and group admin transfers on full account deletion
+  const userDoc = await db
+    .collection('User')
+    .findOne(ObjectId.isValid(userId) ? { _id: new ObjectId(userId) } : { _id: userId as any });
+
   await Promise.all([
+    destroyCloudinaryAsset(userDoc?.customCompanionPublicId, userDoc?.customCompanionUrl),
+    destroyCloudinaryAsset(userDoc?.profilePicturePublicId, userDoc?.profilePicture),
     db.collection('Friendship').deleteMany({
       $or: [{ senderId: { $in: userIds } }, { receiverId: { $in: userIds } }],
     }),

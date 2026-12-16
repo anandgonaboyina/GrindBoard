@@ -28,6 +28,8 @@ export async function GET(request: Request) {
         planExpiresAt: user?.planExpiresAt ? new Date(user.planExpiresAt).toISOString() : null,
         isLifetime: Boolean(user?.isLifetime),
         isSupporter: Boolean(user?.isSupporter),
+        customCompanionUrl: user?.customCompanionUrl || null,
+        customCompanionPublicId: user?.customCompanionPublicId || null,
       },
     });
   } catch (error) {

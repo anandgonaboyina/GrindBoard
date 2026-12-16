@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState, useRef } from "react";
-import { 
-  ChevronDown, CalendarDays, Calendar, ListTodo, 
-  ImageIcon, Newspaper, Trophy, Users, Hourglass 
+import {
+  ChevronDown, CalendarDays, Calendar, ListTodo,
+  ImageIcon, Newspaper, Trophy, Users, Hourglass, ShieldAlert
 } from "lucide-react";
 
 // Components
@@ -62,6 +62,8 @@ export default function Dashboard() {
   const isWallpaperOccluded = useWallpaperOccluded();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   const isSharedTimetableOpen = useDashboardStore((s) => s.isTimetableModalOpen);
+  const isBillingAdmin = useBillingStore((s) => s.userEntitlement.isAdmin);
+  const isDemoUser = useDashboardStore((s) => s.isDemoMode);
 
   useEffect(() => {
     setIsDesktopApp(isTauriDesktop());
@@ -242,6 +244,18 @@ export default function Dashboard() {
               <Tooltip text="Next Wallpaper" position="right" />
             </button>
           </div>
+        )}
+
+        {/* Top Navbar Admin Console Quick Entry (Visible when isAdmin === true) */}
+        {!isPanicHidden && !isHidden && !isDemoUser && isBillingAdmin && (
+          <a
+            href="/admin"
+            className="fixed top-2.5 right-3 z-[95] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/90 hover:bg-slate-900 border border-sky-400/40 text-xs font-bold text-sky-300 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-xl transition-all"
+            title="Open GrindBoard Admin Console"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Admin Console</span>
+          </a>
         )}
 
         <div className={isPanicHidden ? 'hidden' : 'block'}>

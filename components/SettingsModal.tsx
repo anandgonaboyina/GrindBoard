@@ -486,6 +486,15 @@ export default function SettingsModal() {
           >
             <BookOpen className="w-4 h-4 text-blue-400 shrink-0" /> User Manual
           </button>
+
+          {!isDemoUser && billingEntitlement.isAdmin && (
+            <a
+              href="/admin"
+              className="flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/30"
+            >
+              <ShieldAlert className="w-4 h-4 text-sky-400 shrink-0" /> Admin Console
+            </a>
+          )}
         </ScrollableWithArrows>
       </div>
     </>

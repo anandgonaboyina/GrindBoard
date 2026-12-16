@@ -37,9 +37,9 @@ export default function RefundPage() {
           </div>
 
           <section className="space-y-2 text-sm text-slate-300 leading-relaxed">
-            <h2 className="text-base font-bold text-white">1. No Auto-Renewal Cancellation Needed</h2>
+            <h2 className="text-base font-bold text-white">1. One-Time Prepaid Pass Structure</h2>
             <p>
-              All GrindBoard Plus and Pro plans operate as <strong>prepaid one-time passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime). Because passes never auto-renew automatically, you will never face unexpected recurring billing and do not need to cancel a subscription.
+              All GrindBoard Plus and Pro tiers are strictly <strong>One-Time Prepaid Passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime). Passes do not carry ongoing billing cycles or automatic renewals, so you only pay when you explicitly choose to purchase or extend a pass.
             </p>
           </section>
 

@@ -39,6 +39,7 @@ export interface DailyTime {
 
 export type GrindTargetCadence = 'daily' | 'weekdays' | 'interval' | 'spaced';
 export type GrindCompanionSkin =
+  | 'custom'
   | 'orb'
   | 'naruto'
   | 'kakashi'

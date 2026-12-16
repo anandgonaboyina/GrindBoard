@@ -70,7 +70,7 @@ export async function PATCH(request: Request) {
 
     const body = await request.json();
     //  Changed readNewsIds to lastSeenNewsTime
-    const { alias, profilePicture, lastSeenNewsTime } = body;
+    const { alias, profilePicture, profilePicturePublicId, lastSeenNewsTime } = body;
 
     if (alias !== undefined && typeof alias !== 'string') {
       return NextResponse.json({ error: 'Invalid alias format' }, { status: 400 });
@@ -89,6 +89,7 @@ export async function PATCH(request: Request) {
     const updateFields: any = {};
     if (alias !== undefined) updateFields.alias = alias ? alias.trim() : "";
     if (profilePicture !== undefined) updateFields.profilePicture = profilePicture.trim();
+    if (profilePicturePublicId !== undefined) updateFields.profilePicturePublicId = profilePicturePublicId || null;
     // Simply set the new timestamp!
     if (lastSeenNewsTime !== undefined) updateFields.lastSeenNewsTime = lastSeenNewsTime;
 

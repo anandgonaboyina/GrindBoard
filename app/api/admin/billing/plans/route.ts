@@ -1,7 +1,15 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUserContext } from '@/lib/authServer';
-import { ensurePlanConfigsSeeded, extractActiveSpotlight, sanitizePlanConfigForClient } from '@/lib/billing';
+import {
+  ensurePlanConfigsSeeded,
+  extractActiveSpotlight,
+  RECOMMENDED_PRICING_MAP,
+  sanitizePlanConfigForClient,
+  type BillingDurationKey,
+  type PlanTierId,
+} from '@/lib/billing';
+import { destroyCloudinaryAsset } from '@/lib/cloudinary';
 import PlanConfig from '@/models/PlanConfig';
 
 export async function GET(request: Request) {
@@ -34,7 +42,19 @@ export async function PATCH(request: Request) {
     }
 
     const body = await request.json();
-    await ensurePlanConfigsSeeded();
+    const currentPlans = await ensurePlanConfigsSeeded();
+
+    // Option 0: 1-Click Load Recommended Student-Friendly Prices
+    if (body.loadRecommendedPrices === true) {
+      for (const tier of ['free', 'plus', 'pro'] as PlanTierId[]) {
+        const updateSet: Record<string, any> = {};
+        for (const dk of ['1m', '6m', '12m', 'lifetime'] as BillingDurationKey[]) {
+          updateSet[`durations.${dk}.basePriceInr`] = RECOMMENDED_PRICING_MAP[tier][dk].basePriceInr;
+          updateSet[`durations.${dk}.basePriceUsd`] = RECOMMENDED_PRICING_MAP[tier][dk].basePriceUsd;
+        }
+        await PlanConfig.updateOne({ planId: tier }, { $set: updateSet });
+      }
+    }
 
     // Option A: Update global Flash Offer Campaign metadata across pro/plus
     if (body.flashOffer) {
@@ -45,7 +65,22 @@ export async function PATCH(request: Request) {
         ? fo.offerCampaignId || `cmp_${Date.now()}`
         : fo.offerCampaignId || null;
 
-      // Keep spotlight cleanly anchored on target tier and clear duplicate flags on the other paid tier
+      // Destroy previous offer PNG cleanly if cleared or changed
+      const prevHolder: any = currentPlans.find(
+        (p: any) => p.offerBannerPublicId || p.offerBannerPngUrl,
+      );
+      const incomingUrl = fo.offerBannerPngUrl ? String(fo.offerBannerPngUrl) : null;
+      if (
+        prevHolder &&
+        prevHolder.offerBannerPngUrl &&
+        prevHolder.offerBannerPngUrl !== incomingUrl
+      ) {
+        await destroyCloudinaryAsset(
+          prevHolder.offerBannerPublicId,
+          prevHolder.offerBannerPngUrl,
+        );
+      }
+
       const otherPaidTier = targetPlan === 'pro' ? 'plus' : 'pro';
 
       await PlanConfig.updateOne(
@@ -68,13 +103,17 @@ export async function PATCH(request: Request) {
             offerCampaignId: campaignId,
             offerHeadline: fo.offerHeadline ? String(fo.offerHeadline) : null,
             offerSubtext: fo.offerSubtext ? String(fo.offerSubtext) : null,
-            offerBannerPngUrl: fo.offerBannerPngUrl ? String(fo.offerBannerPngUrl) : null,
+            offerBannerPngUrl: incomingUrl,
+            ...(fo.offerBannerPublicId !== undefined
+              ? { offerBannerPublicId: fo.offerBannerPublicId || null }
+              : !incomingUrl
+                ? { offerBannerPublicId: null }
+                : {}),
             offerTargetPlan: targetPlan,
           },
         },
       );
 
-      // Update offer prices on target tier if provided
       if (fo.durations && typeof fo.durations === 'object') {
         const updateSet: Record<string, any> = {};
         for (const key of ['1m', '6m', '12m', 'lifetime']) {
@@ -110,8 +149,8 @@ export async function PATCH(request: Request) {
       if (typeof p.allowCloudAudioWallpaper === 'boolean') {
         updateSet.allowCloudAudioWallpaper = p.allowCloudAudioWallpaper;
       }
-      if (typeof p.allowProCompanions === 'boolean') {
-        updateSet.allowProCompanions = p.allowProCompanions;
+      if (typeof p.allowCustomCompanion === 'boolean') {
+        updateSet.allowCustomCompanion = p.allowCustomCompanion;
       }
 
       if (p.durations && typeof p.durations === 'object') {
@@ -150,3 +189,4 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Failed to update plan configuration' }, { status: 500 });
   }
 }
+

@@ -43,6 +43,7 @@ export default function AdminPage() {
     offerSubtext: 'Limited-time prepaid pass discount across 6M, 1Y & Lifetime passes.',
     offerEndsAt: '',
     offerBannerPngUrl: '',
+    offerBannerPublicId: null as string | null,
     bumpCampaignId: true,
     durations: {
       '1m': { offerPriceInr: '', offerPriceUsd: '' },
@@ -129,6 +130,7 @@ export default function AdminPage() {
             offerSubtext: holder.offerSubtext || '',
             offerEndsAt: dtVal,
             offerBannerPngUrl: holder.offerBannerPngUrl || '',
+            offerBannerPublicId: holder.offerBannerPublicId || null,
             bumpCampaignId: true,
             durations: {
               '1m': {
@@ -211,8 +213,12 @@ export default function AdminPage() {
       });
       const data = await res.json();
       if (res.ok && data.url) {
-        setOfferForm((prev) => ({ ...prev, offerBannerPngUrl: data.url }));
-        showToast('ok', 'Transparent PNG uploaded.');
+        setOfferForm((prev) => ({
+          ...prev,
+          offerBannerPngUrl: data.url,
+          offerBannerPublicId: data.publicId || null,
+        }));
+        showToast('ok', 'Transparent PNG uploaded to grindboard/offers.');
       } else {
         showToast('err', data.error || 'PNG upload failed.');
       }
@@ -240,6 +246,7 @@ export default function AdminPage() {
             offerSubtext: offerForm.offerSubtext,
             offerEndsAt: offerForm.offerEndsAt ? new Date(offerForm.offerEndsAt).toISOString() : null,
             offerBannerPngUrl: offerForm.offerBannerPngUrl || null,
+            offerBannerPublicId: offerForm.offerBannerPublicId || null,
             bumpCampaignId: offerForm.bumpCampaignId,
             durations: offerForm.durations,
           },
@@ -435,7 +442,37 @@ export default function AdminPage() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* TAB 1: PLANS & QUOTAS */}
         {activeTab === 'plans' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-900/70 border border-slate-800 px-4 py-3">
+              <div className="text-xs text-slate-300">
+                Recommended student pricing: Plus (₹49 / ₹249 / ₹399 / ₹799) &amp; Pro (₹99 / ₹499 / ₹799 / ₹1,499)
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch('/api/admin/billing/plans', {
+                    method: 'PATCH',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${getToken()}`,
+                    },
+                    body: JSON.stringify({ loadRecommendedPrices: true }),
+                  });
+                  const data = await res.json();
+                  if (res.ok && data.plans) {
+                    setPlans(data.plans);
+                    showToast('ok', 'Loaded recommended student-friendly INR & USD prices.');
+                  } else {
+                    showToast('err', data.error || 'Failed to load recommended prices.');
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-bold text-emerald-300 transition-colors cursor-pointer"
+              >
+                Load Recommended Prices
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {plans.map((plan, pIdx) => (
               <div
                 key={plan.planId}
@@ -522,14 +559,14 @@ export default function AdminPage() {
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={Boolean(plan.allowProCompanions)}
+                      checked={Boolean(plan.allowCustomCompanion)}
                       onChange={(e) => {
                         const next = [...plans];
-                        next[pIdx] = { ...plan, allowProCompanions: e.target.checked };
+                        next[pIdx] = { ...plan, allowCustomCompanion: e.target.checked };
                         setPlans(next);
                       }}
                     />
-                    <span>Pro Companions</span>
+                    <span>Custom PNG Companion</span>
                   </label>
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <input
@@ -593,6 +630,7 @@ export default function AdminPage() {
                 )}
               </div>
             ))}
+          </div>
           </div>
         )}
 
@@ -747,7 +785,13 @@ export default function AdminPage() {
                 {offerForm.offerBannerPngUrl && (
                   <button
                     type="button"
-                    onClick={() => setOfferForm((p) => ({ ...p, offerBannerPngUrl: '' }))}
+                    onClick={() =>
+                      setOfferForm((p) => ({
+                        ...p,
+                        offerBannerPngUrl: '',
+                        offerBannerPublicId: null,
+                      }))
+                    }
                     className="p-2 rounded-xl bg-slate-950 hover:bg-rose-500/20 border border-slate-800 text-slate-400 hover:text-rose-300 cursor-pointer"
                     title="Clear PNG"
                   >

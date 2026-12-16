@@ -53,6 +53,8 @@ export async function GET(request: Request) {
         planExpiresAt: ctx.user?.planExpiresAt ? new Date(ctx.user.planExpiresAt).toISOString() : null,
         isLifetime: Boolean(ctx.user?.isLifetime),
         isSupporter: Boolean(ctx.user?.isSupporter),
+        customCompanionUrl: ctx.user?.customCompanionUrl || null,
+        customCompanionPublicId: ctx.user?.customCompanionPublicId || null,
         syncedNotesCount,
         syncedRoadmapsCount,
       },

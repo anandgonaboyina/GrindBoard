@@ -65,10 +65,8 @@ function buildPlanFeatures(plan: ClientPlanConfig): string[] {
       ? 'All-time focus history & heatmaps'
       : `${plan.analyticsHistoryDays}-day analytics & heatmap window`;
 
-  const items = [notesText, roadmapsText, sizeText, historyText];
-  if (plan.allowProCompanions) items.push('All 22+ Pro Companion skins & auras');
-  else items.push('6 Starter Companion skins');
-
+  const items = [notesText, roadmapsText, sizeText, historyText, 'All 22+ built-in Companion skins free'];
+  if (plan.allowCustomCompanion) items.push('Upload your own Custom Transparent PNG Companion');
   if (plan.allowCloudAudioWallpaper) items.push('Custom alarm uploads & cloud wallpaper URLs');
   return items;
 }
@@ -81,7 +79,7 @@ export default function PricingSection({
   const { plans, spotlight, userEntitlement, fetchBillingPlans, setEntitlement } = useBillingStore();
 
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
-  const [durationKey, setDurationKey] = useState<BillingDurationKey>('12m');
+  const [durationKey, setDurationKey] = useState<BillingDurationKey>('1m');
   const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro'>(initialPlan);
   const [couponInput, setCouponInput] = useState('');
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
@@ -436,7 +434,7 @@ export default function PricingSection({
           <div className="space-y-2 flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
-                Prepaid Pass
+                One-Time Prepaid Pass
               </span>
               <h4 className="text-sm font-bold text-white">
                 GrindBoard {activePaidPlanConfig.displayName} ·{' '}
@@ -514,7 +512,7 @@ export default function PricingSection({
                 )}
               </div>
               <div className="text-[10px] text-slate-500">
-                No auto-renewal · Works across Web &amp; Windows .exe
+                One-Time Prepaid Pass — No Auto-Renewal · Web &amp; Windows .exe
               </div>
             </div>
 

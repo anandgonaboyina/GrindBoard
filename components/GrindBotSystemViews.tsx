@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import {
   Check, Plus, Play, Clock, Flame, Trash2, Edit3, Pause, PlayCircle,
   SkipForward, CalendarDays, Trophy, Save, X, Lock, Unlock,
-  Timer, Calendar, Settings2, Palette, ArrowRight, CheckCircle2, Target,
+  Timer, Calendar, Settings2, Palette, ArrowRight, CheckCircle2, Target, Upload,
 } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import type {
@@ -30,7 +30,6 @@ import {
   AVAILABLE_GRINDBOT_CHARACTERS,
   PENDING_QUOTA_CHARACTERS,
   getCompanionMeta,
-  isProCompanionSkin,
 } from '@/lib/grindBotCharacters';
 import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
@@ -1355,14 +1354,6 @@ export function ManageAndStyleView({
 
   const resolvedTodayKey = todayKey || getLocalDateStr();
   const activeHero = getCompanionMeta(grindBotSkin);
-  const billingPlans = useBillingStore((s) => s.plans);
-  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
-  const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
-  const isDemoMode = useDashboardStore((s) => s.isDemoMode);
-  const allowProCompanions =
-    isDemoMode ||
-    isDemoSessionActive() ||
-    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowProCompanions);
 
   const [questFilter, setQuestFilter] = useState<'open' | 'all'>('open');
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -1848,13 +1839,82 @@ export function CompanionPickerModal({
 
   const activeHero = getCompanionMeta(grindBotSkin);
   const billingPlans = useBillingStore((s) => s.plans);
-  const effectivePlan = useBillingStore((s) => s.userEntitlement.effectivePlan);
+  const userEntitlement = useBillingStore((s) => s.userEntitlement);
+  const effectivePlan = userEntitlement.effectivePlan;
+  const customCompanionUrl = userEntitlement.customCompanionUrl || null;
+  const setEntitlement = useBillingStore((s) => s.setEntitlement);
   const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
   const isDemoMode = useDashboardStore((s) => s.isDemoMode);
-  const allowProCompanions =
-    isDemoMode ||
-    isDemoSessionActive() ||
-    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowProCompanions);
+  const allowCustomCompanion =
+    !isDemoMode &&
+    !isDemoSessionActive() &&
+    Boolean((billingPlans.find((p) => p.planId === effectivePlan) || billingPlans[0])?.allowCustomCompanion);
+  const [customUploading, setCustomUploading] = useState(false);
+  const [customUploadError, setCustomUploadError] = useState<string | null>(null);
+  const customPngInputRef = useRef<HTMLInputElement>(null);
+
+  const handleCustomCompanionUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCustomUploadError(null);
+    if (file.type !== 'image/png' && !file.name.toLowerCase().endsWith('.png')) {
+      setCustomUploadError('Only transparent .png files are supported.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setCustomUploadError('Max size is 2 MB.');
+      e.target.value = '';
+      return;
+    }
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')
+        : null;
+    if (!token) return;
+
+    setCustomUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/companion/upload', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        setEntitlement({ customCompanionUrl: data.url, customCompanionPublicId: data.publicId || null });
+        setGrindBotSkin('custom');
+      } else {
+        setCustomUploadError(data.error || 'Upload failed.');
+      }
+    } catch {
+      setCustomUploadError('Upload failed.');
+    } finally {
+      setCustomUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteCustomCompanion = async () => {
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')
+        : null;
+    if (!token) return;
+    setCustomUploading(true);
+    try {
+      await fetch('/api/companion/upload', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setEntitlement({ customCompanionUrl: null, customCompanionPublicId: null });
+      if (grindBotSkin === 'custom') setGrindBotSkin('orb');
+    } finally {
+      setCustomUploading(false);
+    }
+  };
 
   if (!mounted || !isOpen) return null;
 
@@ -1926,23 +1986,110 @@ export function CompanionPickerModal({
             aria-label="Companion characters"
             className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 pb-4"
           >
+            {/* Custom Transparent PNG Companion Card (Pro Perk) */}
+            <input
+              ref={customPngInputRef}
+              type="file"
+              accept="image/png"
+              className="hidden"
+              onChange={handleCustomCompanionUpload}
+            />
+            <div
+              onClick={() => {
+                if (!allowCustomCompanion) {
+                  onClose();
+                  openUpgradeModal('pro');
+                  return;
+                }
+                if (customCompanionUrl) {
+                  setGrindBotSkin('custom');
+                } else {
+                  customPngInputRef.current?.click();
+                }
+              }}
+              style={
+                grindBotSkin === 'custom' && customCompanionUrl
+                  ? { borderColor: '#38bdf8', boxShadow: '0 0 20px rgba(56, 189, 248, 0.35)' }
+                  : undefined
+              }
+              className={`relative flex flex-col items-center justify-between gap-1.5 p-3 rounded-2xl border transition-all cursor-pointer ${FOCUS_RING} ${
+                grindBotSkin === 'custom' && customCompanionUrl
+                  ? 'bg-slate-900 text-white'
+                  : allowCustomCompanion
+                    ? 'bg-slate-900/60 border-dashed border-sky-500/40 text-slate-200 hover:border-sky-400'
+                    : 'bg-slate-950/60 border-slate-800/90 text-slate-400 hover:border-sky-500/40'
+              }`}
+            >
+              {!allowCustomCompanion ? (
+                <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-bold tracking-wider">
+                  Pro Perk
+                </span>
+              ) : grindBotSkin === 'custom' && customCompanionUrl ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center"
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+              ) : null}
+
+              {customCompanionUrl ? (
+                <GrindBotAvatar skin="custom" customImageUrl={customCompanionUrl} mood="focused" size={60} showEmote={false} />
+              ) : (
+                <div className="w-[60px] h-[60px] rounded-2xl bg-slate-950/80 border border-slate-800 flex items-center justify-center text-sky-400">
+                  <Upload className="w-6 h-6" />
+                </div>
+              )}
+
+              <span className="text-xs font-semibold text-center leading-tight mt-0.5">
+                Custom PNG
+              </span>
+
+              {allowCustomCompanion ? (
+                <div className="flex items-center gap-1 mt-0.5">
+                  <button
+                    type="button"
+                    disabled={customUploading}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      customPngInputRef.current?.click();
+                    }}
+                    className="px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[10px] font-semibold text-sky-300 cursor-pointer"
+                  >
+                    {customUploading ? '...' : customCompanionUrl ? 'Replace' : 'Upload PNG'}
+                  </button>
+                  {customCompanionUrl && (
+                    <button
+                      type="button"
+                      disabled={customUploading}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteCustomCompanion();
+                      }}
+                      className="px-1.5 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[10px] font-semibold text-rose-300 cursor-pointer"
+                      title="Remove custom PNG"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-400">Upload your own PNG</span>
+              )}
+              {customUploadError && (
+                <span className="text-[10px] text-rose-400 text-center leading-tight">{customUploadError}</span>
+              )}
+            </div>
+
             {filteredChars.map((s) => {
               const active = grindBotSkin === s.id;
-              const isLockedPro = !allowProCompanions && isProCompanionSkin(s.id);
               return (
                 <button
                   key={s.id}
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => {
-                    if (isLockedPro) {
-                      onClose();
-                      openUpgradeModal('pro');
-                      return;
-                    }
-                    setGrindBotSkin(s.id as GrindCompanionSkin);
-                  }}
+                  onClick={() => setGrindBotSkin(s.id as GrindCompanionSkin)}
                   style={
                     active
                       ? { borderColor: s.accentHex, boxShadow: `0 0 20px ${s.glowRgba}` }
@@ -1951,17 +2098,10 @@ export function CompanionPickerModal({
                   className={`relative flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all cursor-pointer ${FOCUS_RING} ${
                     active
                       ? 'bg-slate-900 text-white'
-                      : isLockedPro
-                        ? 'bg-slate-950/60 border-slate-800/80 text-slate-400 hover:text-white hover:border-sky-500/40'
-                        : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/70 hover:border-slate-700'
+                      : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800/70 hover:border-slate-700'
                   }`}
                 >
-                  {isLockedPro && (
-                    <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-bold tracking-wider">
-                      PRO
-                    </span>
-                  )}
-                  {!isLockedPro && active && (
+                  {active && (
                     <span
                       aria-hidden="true"
                       className="absolute top-2 right-2 w-5 h-5 rounded-full bg-sky-400 text-slate-950 flex items-center justify-center"
@@ -1973,9 +2113,7 @@ export function CompanionPickerModal({
                   <span className="text-xs font-semibold text-center leading-tight mt-0.5">
                     {s.name}
                   </span>
-                  <span className="text-[11px] text-slate-400">
-                    {isLockedPro ? 'Pro Pass' : s.tag}
-                  </span>
+                  <span className="text-[11px] text-slate-400">{s.tag}</span>
                 </button>
               );
             })}

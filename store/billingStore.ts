@@ -21,7 +21,7 @@ export interface ClientPlanConfig {
   maxItemSizeKb: number;
   analyticsHistoryDays: number;
   allowCloudAudioWallpaper: boolean;
-  allowProCompanions: boolean;
+  allowCustomCompanion: boolean;
   durations: Record<BillingDurationKey, ClientDurationPrice>;
   offerActive: boolean;
   offerLabel: string | null;
@@ -54,6 +54,8 @@ export interface UserEntitlementState {
   planExpiresAt: string | null;
   isLifetime: boolean;
   isSupporter: boolean;
+  customCompanionUrl?: string | null;
+  customCompanionPublicId?: string | null;
   syncedNotesCount: number;
   syncedRoadmapsCount: number;
 }
@@ -69,7 +71,7 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
     maxItemSizeKb: 250,
     analyticsHistoryDays: 30,
     allowCloudAudioWallpaper: false,
-    allowProCompanions: false,
+    allowCustomCompanion: false,
     durations: {
       '1m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
       '6m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
@@ -95,12 +97,12 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
     maxItemSizeKb: 2048,
     analyticsHistoryDays: 180,
     allowCloudAudioWallpaper: false,
-    allowProCompanions: false,
+    allowCustomCompanion: false,
     durations: {
-      '1m': { basePriceInr: 149, offerPriceInr: null, basePriceUsd: 3, offerPriceUsd: null },
-      '6m': { basePriceInr: 699, offerPriceInr: null, basePriceUsd: 14, offerPriceUsd: null },
-      '12m': { basePriceInr: 1199, offerPriceInr: null, basePriceUsd: 24, offerPriceUsd: null },
-      lifetime: { basePriceInr: 2499, offerPriceInr: null, basePriceUsd: 49, offerPriceUsd: null },
+      '1m': { basePriceInr: 49, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
+      '6m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
+      '12m': { basePriceInr: 399, offerPriceInr: null, basePriceUsd: 15, offerPriceUsd: null },
+      lifetime: { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -114,19 +116,19 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
   {
     planId: 'pro',
     displayName: 'Pro',
-    tagline: 'Unlimited cloud sync, all-time analytics, and Pro companions.',
+    tagline: 'Unlimited cloud sync, all-time analytics, and custom PNG companion.',
     recommended: true,
     maxSyncedNotes: -1,
     maxSyncedRoadmaps: -1,
     maxItemSizeKb: 10240,
     analyticsHistoryDays: -1,
     allowCloudAudioWallpaper: true,
-    allowProCompanions: true,
+    allowCustomCompanion: true,
     durations: {
-      '1m': { basePriceInr: 299, offerPriceInr: null, basePriceUsd: 6, offerPriceUsd: null },
-      '6m': { basePriceInr: 1399, offerPriceInr: null, basePriceUsd: 27, offerPriceUsd: null },
-      '12m': { basePriceInr: 2399, offerPriceInr: null, basePriceUsd: 45, offerPriceUsd: null },
-      lifetime: { basePriceInr: 4999, offerPriceInr: null, basePriceUsd: 95, offerPriceUsd: null },
+      '1m': { basePriceInr: 99, offerPriceInr: null, basePriceUsd: 4, offerPriceUsd: null },
+      '6m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
+      '12m': { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
+      lifetime: { basePriceInr: 1499, offerPriceInr: null, basePriceUsd: 59, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -167,6 +169,8 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
     planExpiresAt: null,
     isLifetime: false,
     isSupporter: false,
+    customCompanionUrl: null,
+    customCompanionPublicId: null,
     syncedNotesCount: 0,
     syncedRoadmapsCount: 0,
   },
@@ -197,10 +201,18 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
         });
         if (res.ok) {
           const data = await res.json();
+          const nextEntitlement = data.userEntitlement || get().userEntitlement;
+          try {
+            if (nextEntitlement?.customCompanionUrl) {
+              localStorage.setItem('grindboard_custom_companion_url', nextEntitlement.customCompanionUrl);
+            } else {
+              localStorage.removeItem('grindboard_custom_companion_url');
+            }
+          } catch {}
           set({
             plans: Array.isArray(data.plans) && data.plans.length > 0 ? data.plans : FALLBACK_PLANS,
             spotlight: data.spotlight || null,
-            userEntitlement: data.userEntitlement || get().userEntitlement,
+            userEntitlement: nextEntitlement,
             loaded: true,
             lastFetchedAt: Date.now(),
           });
@@ -217,9 +229,19 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
   },
 
   setEntitlement: (partial) =>
-    set((state) => ({
-      userEntitlement: { ...state.userEntitlement, ...partial },
-    })),
+    set((state) => {
+      const merged = { ...state.userEntitlement, ...partial };
+      try {
+        if (partial.customCompanionUrl !== undefined) {
+          if (merged.customCompanionUrl) {
+            localStorage.setItem('grindboard_custom_companion_url', merged.customCompanionUrl);
+          } else {
+            localStorage.removeItem('grindboard_custom_companion_url');
+          }
+        }
+      } catch {}
+      return { userEntitlement: merged };
+    }),
 
   openUpgradeModal: (plan = 'pro') =>
     set({

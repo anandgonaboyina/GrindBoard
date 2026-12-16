@@ -40,7 +40,7 @@ export default function PricingPage() {
         <div className="text-center max-w-2xl mx-auto space-y-3">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-400/25 text-sky-300 text-xs font-semibold">
             <Shield className="w-3.5 h-3.5" />
-            Prepaid Focus Passes · Zero Auto-Renewal Surprises
+            One-Time Prepaid Passes — No Auto-Renewal
           </span>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
             Unlock Full Cloud Sync &amp; All-Time Focus History

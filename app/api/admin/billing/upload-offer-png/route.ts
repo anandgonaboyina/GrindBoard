@@ -1,30 +1,11 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
-import { v2 as cloudinary } from 'cloudinary';
-import fs from 'fs/promises';
-import path from 'path';
 import { getAuthenticatedUserContext } from '@/lib/authServer';
-
-if (process.env.CLOUDINARY_URL) {
-  cloudinary.config({ url: process.env.CLOUDINARY_URL });
-}
+import { ensurePlanConfigsSeeded } from '@/lib/billing';
+import { CLOUDINARY_FOLDERS, isPngBuffer, uploadImageAsset } from '@/lib/cloudinary';
+import PlanConfig from '@/models/PlanConfig';
 
 const MAX_PNG_BYTES = 5 * 1024 * 1024; // 5 MB
-
-function isPngBuffer(buf: Buffer): boolean {
-  if (buf.length < 8) return false;
-  // Standard PNG file signature: 89 50 4E 47 0D 0A 1A 0A
-  return (
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  );
-}
 
 export async function POST(request: Request) {
   try {
@@ -54,38 +35,36 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Uploaded file is not a valid PNG binary.' }, { status: 400 });
     }
 
-    if (process.env.CLOUDINARY_URL) {
-      const uploadResult: any = await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          {
-            folder: 'grindboard-offers',
-            resource_type: 'image',
-            format: 'png', // Preserve alpha transparency cleanly
-          },
-          (err, result) => {
-            if (err) reject(err);
-            else resolve(result);
-          },
-        );
-        stream.end(buffer);
-      });
+    // Look up existing offer PNG on PlanConfigs so any old offer image is destroyed automatically
+    const plans = await ensurePlanConfigsSeeded();
+    const prevHolder: any =
+      plans.find((p: any) => p.offerBannerPublicId || p.offerBannerPngUrl) || null;
+    const oldPublicId =
+      (formData.get('oldPublicId') as string) || prevHolder?.offerBannerPublicId || null;
+    const oldUrl = (formData.get('oldUrl') as string) || prevHolder?.offerBannerPngUrl || null;
 
-      return NextResponse.json({
-        success: true,
-        url: uploadResult.secure_url,
-        public_id: uploadResult.public_id,
-      });
+    const uploaded = await uploadImageAsset({
+      buffer,
+      folder: CLOUDINARY_FOLDERS.offers,
+      localSubdir: 'offers',
+      filePrefix: 'offer',
+      ext: 'png',
+      preserveTransparency: true,
+      oldPublicId,
+      oldUrl,
+    });
+
+    if (prevHolder?.planId) {
+      await PlanConfig.updateOne(
+        { planId: prevHolder.planId },
+        { $set: { offerBannerPngUrl: uploaded.url, offerBannerPublicId: uploaded.publicId } },
+      );
     }
-
-    // Static fallback when Cloudinary is not configured locally
-    const uploadsDir = path.join(process.cwd(), 'public', 'uploads', 'offers');
-    await fs.mkdir(uploadsDir, { recursive: true });
-    const fileName = `offer-${Date.now()}.png`;
-    await fs.writeFile(path.join(uploadsDir, fileName), buffer);
 
     return NextResponse.json({
       success: true,
-      url: `/uploads/offers/${fileName}`,
+      url: uploaded.url,
+      publicId: uploaded.publicId,
     });
   } catch (error: any) {
     console.error('Offer PNG upload error:', error);

@@ -71,6 +71,30 @@ export function getEffectivePlan(user?: UserBillingRecord | null): PlanTierId {
   return raw;
 }
 
+export const RECOMMENDED_PRICING_MAP: Record<
+  PlanTierId,
+  Record<BillingDurationKey, { basePriceInr: number; basePriceUsd: number }>
+> = {
+  free: {
+    '1m': { basePriceInr: 0, basePriceUsd: 0 },
+    '6m': { basePriceInr: 0, basePriceUsd: 0 },
+    '12m': { basePriceInr: 0, basePriceUsd: 0 },
+    lifetime: { basePriceInr: 0, basePriceUsd: 0 },
+  },
+  plus: {
+    '1m': { basePriceInr: 49, basePriceUsd: 2 },
+    '6m': { basePriceInr: 249, basePriceUsd: 9 },
+    '12m': { basePriceInr: 399, basePriceUsd: 15 },
+    lifetime: { basePriceInr: 799, basePriceUsd: 29 },
+  },
+  pro: {
+    '1m': { basePriceInr: 99, basePriceUsd: 4 },
+    '6m': { basePriceInr: 499, basePriceUsd: 18 },
+    '12m': { basePriceInr: 799, basePriceUsd: 29 },
+    lifetime: { basePriceInr: 1499, basePriceUsd: 59 },
+  },
+};
+
 export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
   {
     planId: 'free',
@@ -82,7 +106,7 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     maxItemSizeKb: 250,
     analyticsHistoryDays: 30,
     allowCloudAudioWallpaper: false,
-    allowProCompanions: false,
+    allowCustomCompanion: false,
     durations: {
       '1m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
       '6m': { basePriceInr: 0, offerPriceInr: null, basePriceUsd: 0, offerPriceUsd: null },
@@ -96,6 +120,7 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerHeadline: null,
     offerSubtext: null,
     offerBannerPngUrl: null,
+    offerBannerPublicId: null,
     offerTargetPlan: 'pro',
   },
   {
@@ -108,12 +133,12 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     maxItemSizeKb: 2048,
     analyticsHistoryDays: 180,
     allowCloudAudioWallpaper: false,
-    allowProCompanions: false,
+    allowCustomCompanion: false,
     durations: {
-      '1m': { basePriceInr: 149, offerPriceInr: null, basePriceUsd: 3, offerPriceUsd: null },
-      '6m': { basePriceInr: 699, offerPriceInr: null, basePriceUsd: 14, offerPriceUsd: null },
-      '12m': { basePriceInr: 1199, offerPriceInr: null, basePriceUsd: 24, offerPriceUsd: null },
-      lifetime: { basePriceInr: 2499, offerPriceInr: null, basePriceUsd: 49, offerPriceUsd: null },
+      '1m': { basePriceInr: 49, offerPriceInr: null, basePriceUsd: 2, offerPriceUsd: null },
+      '6m': { basePriceInr: 249, offerPriceInr: null, basePriceUsd: 9, offerPriceUsd: null },
+      '12m': { basePriceInr: 399, offerPriceInr: null, basePriceUsd: 15, offerPriceUsd: null },
+      lifetime: { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -122,24 +147,25 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerHeadline: null,
     offerSubtext: null,
     offerBannerPngUrl: null,
+    offerBannerPublicId: null,
     offerTargetPlan: 'plus',
   },
   {
     planId: 'pro',
     displayName: 'Pro',
-    tagline: 'Unlimited cloud sync, all-time analytics, and Pro companions.',
+    tagline: 'Unlimited cloud sync, all-time analytics, and custom PNG companion.',
     recommended: true,
     maxSyncedNotes: -1,
     maxSyncedRoadmaps: -1,
     maxItemSizeKb: 10240,
     analyticsHistoryDays: -1,
     allowCloudAudioWallpaper: true,
-    allowProCompanions: true,
+    allowCustomCompanion: true,
     durations: {
-      '1m': { basePriceInr: 299, offerPriceInr: null, basePriceUsd: 6, offerPriceUsd: null },
-      '6m': { basePriceInr: 1399, offerPriceInr: null, basePriceUsd: 27, offerPriceUsd: null },
-      '12m': { basePriceInr: 2399, offerPriceInr: null, basePriceUsd: 45, offerPriceUsd: null },
-      lifetime: { basePriceInr: 4999, offerPriceInr: null, basePriceUsd: 95, offerPriceUsd: null },
+      '1m': { basePriceInr: 99, offerPriceInr: null, basePriceUsd: 4, offerPriceUsd: null },
+      '6m': { basePriceInr: 499, offerPriceInr: null, basePriceUsd: 18, offerPriceUsd: null },
+      '12m': { basePriceInr: 799, offerPriceInr: null, basePriceUsd: 29, offerPriceUsd: null },
+      lifetime: { basePriceInr: 1499, offerPriceInr: null, basePriceUsd: 59, offerPriceUsd: null },
     },
     offerActive: false,
     offerLabel: null,
@@ -148,6 +174,7 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
     offerHeadline: null,
     offerSubtext: null,
     offerBannerPngUrl: null,
+    offerBannerPublicId: null,
     offerTargetPlan: 'pro',
   },
 ];
@@ -165,11 +192,33 @@ export function isOfferCurrentlyActive(planConfig: {
 export async function ensurePlanConfigsSeeded() {
   await connectMongoose();
   const existing = await PlanConfig.find().lean();
-  const existingIds = new Set(existing.map((p: any) => p.planId));
+  const existingMap = new Map(existing.map((p: any) => [p.planId, p]));
 
   for (const def of DEFAULT_PLAN_CONFIGS) {
-    if (!existingIds.has(def.planId)) {
+    const cur: any = existingMap.get(def.planId);
+    if (!cur) {
       await PlanConfig.create(def);
+    } else {
+      const updates: Record<string, any> = {};
+      // Upgrade legacy high seed prices automatically if still untouched from v1 seed
+      if (def.planId === 'plus' && cur.durations?.['1m']?.basePriceInr === 149 && cur.durations?.['12m']?.basePriceInr === 1199) {
+        for (const dk of ['1m', '6m', '12m', 'lifetime'] as BillingDurationKey[]) {
+          updates[`durations.${dk}.basePriceInr`] = RECOMMENDED_PRICING_MAP.plus[dk].basePriceInr;
+          updates[`durations.${dk}.basePriceUsd`] = RECOMMENDED_PRICING_MAP.plus[dk].basePriceUsd;
+        }
+      }
+      if (def.planId === 'pro' && cur.durations?.['1m']?.basePriceInr === 299 && cur.durations?.['12m']?.basePriceInr === 2399) {
+        for (const dk of ['1m', '6m', '12m', 'lifetime'] as BillingDurationKey[]) {
+          updates[`durations.${dk}.basePriceInr`] = RECOMMENDED_PRICING_MAP.pro[dk].basePriceInr;
+          updates[`durations.${dk}.basePriceUsd`] = RECOMMENDED_PRICING_MAP.pro[dk].basePriceUsd;
+        }
+      }
+      if (cur.allowCustomCompanion === undefined) {
+        updates.allowCustomCompanion = def.planId === 'pro';
+      }
+      if (Object.keys(updates).length > 0) {
+        await PlanConfig.updateOne({ planId: def.planId }, { $set: updates });
+      }
     }
   }
 
@@ -208,7 +257,7 @@ export function sanitizePlanConfigForClient(doc: any) {
     maxItemSizeKb: Number(doc.maxItemSizeKb ?? 250),
     analyticsHistoryDays: Number(doc.analyticsHistoryDays ?? 30),
     allowCloudAudioWallpaper: Boolean(doc.allowCloudAudioWallpaper),
-    allowProCompanions: Boolean(doc.allowProCompanions),
+    allowCustomCompanion: Boolean(doc.allowCustomCompanion ?? (doc.planId === 'pro')),
     durations: cleanDurations,
     offerActive: offerIsLive,
     offerLabel: offerIsLive ? doc.offerLabel || null : null,
@@ -217,6 +266,7 @@ export function sanitizePlanConfigForClient(doc: any) {
     offerHeadline: offerIsLive ? doc.offerHeadline || null : null,
     offerSubtext: offerIsLive ? doc.offerSubtext || null : null,
     offerBannerPngUrl: offerIsLive ? doc.offerBannerPngUrl || null : null,
+    offerBannerPublicId: offerIsLive ? doc.offerBannerPublicId || null : null,
     offerTargetPlan: (doc.offerTargetPlan === 'plus' ? 'plus' : 'pro') as 'plus' | 'pro',
   };
 }
