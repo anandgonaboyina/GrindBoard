@@ -1,11 +1,12 @@
 ; Branded 3-screen NSIS wizard hooks & custom controls for GrindBoard Wallpaper
 ; Built for @anandgonaboyina (https://github.com/anandgonaboyina)
 
-Var GbDidFadeIn
+Var GbWelcomeTitleLbl
 Var GbWelcomeSubLink
 Var GbWelcomeNote
 Var GbWelcomeSectionLbl
 Var GbWelcomePathLbl
+Var GbWelcomeFontTitle
 Var GbWelcomeFontBold
 Var GbWelcomeFontSmall
 
@@ -30,7 +31,6 @@ Var GbJsonIdle
   StrCpy $GbOptWallpaper "1"
   StrCpy $GbOptOverlay "1"
   StrCpy $GbOptIdleQuote "0"
-  StrCpy $GbDidFadeIn "0"
 !macroend
 
 Function GbOpenGithubProfile
@@ -46,38 +46,48 @@ Function GbBoolFromFlag
   ${EndIf}
 FunctionEnd
 
+!macro NSIS_HOOK_AFTER_PAGES
 Function GrindBoardWelcomeShow
-  ; Ensure crisp modern Segoe UI fonts for custom controls
-  CreateFont $GbWelcomeFontBold "Segoe UI" 8.5 600
+  ; Ensure crisp modern Segoe UI fonts (integer sizes) and pure white page canvas
+  CreateFont $GbWelcomeFontTitle "Segoe UI" 12 700
+  CreateFont $GbWelcomeFontBold "Segoe UI" 9 700
   CreateFont $GbWelcomeFontSmall "Segoe UI" 8 400
+  SetCtlColors $mui.WelcomePage "" 0xFFFFFF
 
-  ; Hide default MUI welcome body text so our custom controls lay out cleanly
-  ShowWindow $mui.WelcomePage.Text ${SW_HIDE}
+  ; Hide & remove default MUI welcome title & body labels so they cannot paint over checkboxes
+  ShowWindow $mui.WelcomePage.Title 0
+  ShowWindow $mui.WelcomePage.Text 0
+  System::Call 'user32::DestroyWindow(p$mui.WelcomePage.Title)'
+  System::Call 'user32::DestroyWindow(p$mui.WelcomePage.Text)'
 
-  ; Attribution subtitle / clickable GitHub link right beneath MUI_WELCOMEPAGE_TITLE
-  ${NSD_CreateLink} 120u 34u 196u 12u "Built by @anandgonaboyina (github.com/anandgonaboyina)"
+  ; 1. Welcome Title (to the right of the 109u sidebar banner, within 195u white content width)
+  ${NSD_CreateLabel} 120u 8u 195u 26u "Welcome to GrindBoard Wallpaper"
+  Pop $GbWelcomeTitleLbl
+  SetCtlColors $GbWelcomeTitleLbl 0x0F172A 0xFFFFFF
+  SendMessage $GbWelcomeTitleLbl ${WM_SETFONT} $GbWelcomeFontTitle 0
+
+  ; 2. Author attribution clickable link
+  ${NSD_CreateLink} 120u 35u 195u 18u "Built by @anandgonaboyina (github.com/anandgonaboyina)"
   Pop $GbWelcomeSubLink
-  SetCtlColors $GbWelcomeSubLink "0284C7" "${MUI_BGCOLOR}"
+  SetCtlColors $GbWelcomeSubLink 0x0284C7 0xFFFFFF
   SendMessage $GbWelcomeSubLink ${WM_SETFONT} $GbWelcomeFontSmall 0
   ${NSD_OnClick} $GbWelcomeSubLink GbOpenGithubProfile
 
-  ; Concise 2-line Quick-Start note
-  ${NSD_CreateLabel} 120u 49u 196u 28u "Runs quietly in your Windows System Tray (bottom-right taskbar) so your wallpaper and floating overlays stay ready without cluttering your taskbar."
+  ; 3. Concise 2-line Quick-Start note
+  ${NSD_CreateLabel} 120u 55u 195u 26u "Runs quietly in your Windows System Tray (bottom-right taskbar) so your wallpaper and floating overlays stay ready without cluttering your taskbar."
   Pop $GbWelcomeNote
-  SetCtlColors $GbWelcomeNote "334155" "${MUI_BGCOLOR}"
+  SetCtlColors $GbWelcomeNote 0x334155 0xFFFFFF
   SendMessage $GbWelcomeNote ${WM_SETFONT} $GbWelcomeFontSmall 0
 
-  ; Section label
-  ${NSD_CreateLabel} 120u 81u 196u 11u "Quick setup preferences:"
+  ; 4. Section heading
+  ${NSD_CreateLabel} 120u 84u 195u 12u "Quick setup preferences:"
   Pop $GbWelcomeSectionLbl
-  SetCtlColors $GbWelcomeSectionLbl "0F172A" "${MUI_BGCOLOR}"
+  SetCtlColors $GbWelcomeSectionLbl 0x0F172A 0xFFFFFF
   SendMessage $GbWelcomeSectionLbl ${WM_SETFONT} $GbWelcomeFontBold 0
 
-  ; 1. [x] Start GrindBoard automatically with Windows
-  ${NSD_CreateCheckbox} 120u 95u 198u 13u "Start GrindBoard automatically with Windows"
+  ; 5. Native checkboxes (no SetCtlColors / no UXTHEME override so Windows paints them natively)
+  ${NSD_CreateCheckbox} 120u 98u 195u 13u "Start GrindBoard automatically with Windows"
   Pop $GbChkAutoStart
-  SetCtlColors $GbChkAutoStart "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-  System::Call 'UXTHEME::SetWindowTheme(p$GbChkAutoStart,w" ",w" ")'
   SendMessage $GbChkAutoStart ${WM_SETFONT} $GbWelcomeFontSmall 0
   ${If} $GbOptAutoStart == "1"
     SendMessage $GbChkAutoStart ${BM_SETCHECK} ${BST_CHECKED} 0
@@ -85,11 +95,8 @@ Function GrindBoardWelcomeShow
     SendMessage $GbChkAutoStart ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
 
-  ; 2. [x] Enable Live Wallpaper Mode
-  ${NSD_CreateCheckbox} 120u 111u 198u 13u "Enable Live Wallpaper Mode"
+  ${NSD_CreateCheckbox} 120u 114u 195u 13u "Enable Live Wallpaper Mode"
   Pop $GbChkWallpaper
-  SetCtlColors $GbChkWallpaper "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-  System::Call 'UXTHEME::SetWindowTheme(p$GbChkWallpaper,w" ",w" ")'
   SendMessage $GbChkWallpaper ${WM_SETFONT} $GbWelcomeFontSmall 0
   ${If} $GbOptWallpaper == "1"
     SendMessage $GbChkWallpaper ${BM_SETCHECK} ${BST_CHECKED} 0
@@ -97,11 +104,8 @@ Function GrindBoardWelcomeShow
     SendMessage $GbChkWallpaper ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
 
-  ; 3. [x] Enable Floating Overlay Widgets (Top Pill & Companion)
-  ${NSD_CreateCheckbox} 120u 127u 198u 13u "Enable Floating Overlay Widgets (Top Pill && Companion)"
+  ${NSD_CreateCheckbox} 120u 130u 195u 13u "Enable Floating Overlay Widgets (Top Pill && Companion)"
   Pop $GbChkOverlay
-  SetCtlColors $GbChkOverlay "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-  System::Call 'UXTHEME::SetWindowTheme(p$GbChkOverlay,w" ",w" ")'
   SendMessage $GbChkOverlay ${WM_SETFONT} $GbWelcomeFontSmall 0
   ${If} $GbOptOverlay == "1"
     SendMessage $GbChkOverlay ${BM_SETCHECK} ${BST_CHECKED} 0
@@ -109,11 +113,8 @@ Function GrindBoardWelcomeShow
     SendMessage $GbChkOverlay ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
 
-  ; 4. [ ] Enable Idle Time Span & Quote Overlay
-  ${NSD_CreateCheckbox} 120u 143u 198u 13u "Enable Idle Time Span && Quote Overlay"
+  ${NSD_CreateCheckbox} 120u 146u 195u 13u "Enable Idle Time Span && Quote Overlay"
   Pop $GbChkIdleQuote
-  SetCtlColors $GbChkIdleQuote "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-  System::Call 'UXTHEME::SetWindowTheme(p$GbChkIdleQuote,w" ",w" ")'
   SendMessage $GbChkIdleQuote ${WM_SETFONT} $GbWelcomeFontSmall 0
   ${If} $GbOptIdleQuote == "1"
     SendMessage $GbChkIdleQuote ${BM_SETCHECK} ${BST_CHECKED} 0
@@ -121,21 +122,13 @@ Function GrindBoardWelcomeShow
     SendMessage $GbChkIdleQuote ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
 
-  ; Per-user install destination note
-  ${NSD_CreateLabel} 120u 165u 196u 20u "Installs silently to AppData for the current user — no Admin prompt required."
+  ; 6. Per-user install destination note
+  ${NSD_CreateLabel} 120u 165u 195u 22u "Installs silently to AppData for the current user — no Admin prompt required."
   Pop $GbWelcomePathLbl
-  SetCtlColors $GbWelcomePathLbl "64748B" "${MUI_BGCOLOR}"
+  SetCtlColors $GbWelcomePathLbl 0x334155 0xFFFFFF
   SendMessage $GbWelcomePathLbl ${WM_SETFONT} $GbWelcomeFontSmall 0
-
-  ; Subtle ~160ms fade-in on initial dialog display (AW_BLEND | AW_ACTIVATE = 0x000A0000)
-  ${If} $GbDidFadeIn != "1"
-    StrCpy $GbDidFadeIn "1"
-    ShowWindow $HWNDPARENT 0
-    System::Call 'user32::AnimateWindow(p$HWNDPARENT, i160, i0x000A0000)'
-    ShowWindow $HWNDPARENT 5
-    System::Call 'user32::RedrawWindow(p$HWNDPARENT, i0, i0, i0x0185)'
-  ${EndIf}
 FunctionEnd
+!macroend
 
 Function GrindBoardWelcomeLeave
   ${NSD_GetState} $GbChkAutoStart $0

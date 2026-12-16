@@ -222,7 +222,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Strictly 3-screen Branded Wizard Pages
 ; 1. Welcome, Quick-Start Info & Interactive Setup Checkboxes
-!define MUI_WELCOMEPAGE_TITLE "Welcome to GrindBoard Wallpaper"
+!define MUI_WELCOMEPAGE_TITLE " "
 !define MUI_WELCOMEPAGE_TEXT " "
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW GrindBoardWelcomeShow
@@ -256,6 +256,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !insertmacro NSIS_HOOK_PREFINISHPAGE
 !endif
 !insertmacro MUI_PAGE_FINISH
+
+!ifmacrodef NSIS_HOOK_AFTER_PAGES
+  !insertmacro NSIS_HOOK_AFTER_PAGES
+!endif
 
 Function RunMainBinary
   nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
