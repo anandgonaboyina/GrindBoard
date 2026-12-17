@@ -123,16 +123,16 @@ export default function TimetableAiModal({
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[100000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100000] bg-transparent flex items-center justify-center p-2.5 sm:p-5 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className={`pointer-events-auto relative w-full max-w-[96vw] sm:max-w-2xl max-h-[88dvh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
+        className={`pointer-events-auto relative w-full max-w-[96vw] sm:max-w-2xl max-h-[88dvh] overflow-hidden rounded-2xl border flex flex-col ${
           isDark
-            ? 'bg-[#0a0d16]/95 border-violet-400/35 text-white'
-            : 'bg-white/95 border-slate-300 text-slate-900'
+            ? 'bg-[#0a0d16]/98 border-violet-400/35 ring-1 ring-white/10 text-white'
+            : 'bg-white/98 border-slate-300 ring-1 ring-black/10 text-slate-900'
         }`}
       >
         {/* Pinned Top Header — Close X always fixed at top-right */}

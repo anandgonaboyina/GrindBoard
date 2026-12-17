@@ -143,8 +143,8 @@ export default function ConnectTab() {
       />
 
       {selectedImageOverlay && (
-        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200" onClick={() => setSelectedImageOverlay(null)}>
-          <div className="relative max-w-sm sm:max-w-md w-full bg-gray-900/95 border border-white/20 rounded-2xl p-4 shadow-2xl flex flex-col items-center overflow-hidden gap-3" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[99999] bg-transparent flex items-center justify-center p-4 animate-in fade-in duration-200" onClick={() => setSelectedImageOverlay(null)}>
+          <div className="relative max-w-sm sm:max-w-md w-full bg-gray-900/98 border border-white/20 ring-1 ring-white/10 rounded-2xl p-4 flex flex-col items-center overflow-hidden gap-3" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setSelectedImageOverlay(null)} className="absolute top-3 right-3 text-white/70 hover:text-white p-1.5 bg-black/50 hover:bg-black/80 rounded-full transition-colors z-10 border border-white/10">
               <X className="w-4 h-4" />
             </button>

@@ -107,7 +107,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10068] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-[10068] bg-transparent flex items-center justify-center p-4 animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
       aria-label="Special Offer Spotlight"
@@ -116,7 +116,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
       <div
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-md rounded-3xl bg-slate-900/95 border border-slate-800 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-white flex flex-col items-center text-center overflow-hidden"
+        className="relative w-full max-w-md rounded-3xl bg-slate-900/98 border border-slate-800 ring-1 ring-white/10 p-5 sm:p-6 text-white flex flex-col items-center text-center overflow-hidden"
       >
         <div
           className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-48 rounded-full bg-sky-500/20 blur-3xl"

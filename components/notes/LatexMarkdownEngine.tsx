@@ -3045,13 +3045,13 @@ export function VisualNoteEditor({
             }
             backdropPressedRef.current = false;
           }}
-          className="fixed inset-0 z-[10120] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-150 pointer-events-auto"
+          className="fixed inset-0 z-[10120] flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-150 pointer-events-auto"
         >
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-md p-4 rounded-2xl border shadow-2xl flex flex-col gap-3 ${
-              isLight ? 'bg-white border-indigo-200 text-slate-800' : 'bg-slate-900 border-indigo-500/40 text-slate-100'
+            className={`w-full max-w-md p-4 rounded-2xl border flex flex-col gap-3 ${
+              isLight ? 'bg-white border-indigo-200 ring-1 ring-indigo-200/60 text-slate-800' : 'bg-slate-900 border-indigo-500/40 ring-1 ring-white/10 text-slate-100'
             }`}
           >
             <div className="flex items-center justify-between gap-2">

@@ -184,8 +184,8 @@ const MainAreaElements = (
 
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200" onClick={onClose}>
-     <div className={`relative w-full h-[98vh] md:h-[85vh] max-w-6xl rounded-2xl shadow-2xl overflow-hidden flex flex-col border transition-colors ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700/60'}`} onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-transparent animate-in fade-in duration-200" onClick={onClose}>
+     <div className={`relative w-full h-[98vh] md:h-[85vh] max-w-6xl rounded-2xl overflow-hidden flex flex-col border transition-colors ${isLight ? 'bg-slate-50 border-slate-300 ring-1 ring-black/10' : 'bg-slate-900 border-slate-700/80 ring-1 ring-white/10'}`} onClick={(e) => e.stopPropagation()}>
         
         <div className={`absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r ${isLight ? 'from-blue-400 via-indigo-500 to-purple-500' : 'from-cyan-400 via-blue-500 to-purple-500'} opacity-100 z-50`} />
 

@@ -90,7 +90,7 @@ export default function BurnoutRadar() {
 
   return (
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-500 overflow-hidden"
+      className="fixed inset-0 z-[10000] flex items-center justify-center bg-transparent p-4 animate-in fade-in duration-500 overflow-hidden"
     >
       
       {/* Custom CSS for Falling Animation */}
@@ -123,10 +123,10 @@ export default function BurnoutRadar() {
       </div>
 
       {/* Modal Box - Converted to Row Layout on Desktop */}
-      <div className={`w-full max-w-sm md:max-w-3xl relative flex flex-col md:flex-row gap-5 md:gap-8 p-5 md:p-8 rounded-[2rem] border shadow-2xl animate-in zoom-in-95 slide-in-from-bottom-4 duration-500 z-10 ${
+      <div className={`w-full max-w-sm md:max-w-3xl relative flex flex-col md:flex-row gap-5 md:gap-8 p-5 md:p-8 rounded-[2rem] border animate-in zoom-in-95 slide-in-from-bottom-4 duration-500 z-10 ${
         isLight 
-          ? 'bg-white border-slate-200' 
-          : 'bg-slate-900 border-white/10'
+          ? 'bg-white border-slate-200 ring-1 ring-black/10' 
+          : 'bg-slate-900 border-white/15 ring-1 ring-white/10'
       }`}>
         
         {/* Close Button */}

@@ -350,8 +350,8 @@ export default function Countdown({
       {/* Delete Confirmation Portal */}
       {showDeleteConfirm && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[900] flex items-center justify-center pointer-events-auto p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowDeleteConfirm(false)} />
-          <div className="relative bg-slate-900/90 backdrop-blur-xl border border-red-500/40 rounded-2xl p-4 z-10 w-[240px] shadow-2xl animate-in zoom-in-95 text-center">
+          <div className="absolute inset-0 bg-transparent" onClick={() => setShowDeleteConfirm(false)} />
+          <div className="relative bg-slate-900/98 border border-red-500/40 ring-1 ring-white/10 rounded-2xl p-4 z-10 w-[240px] animate-in zoom-in-95 text-center">
             <div className="w-10 h-10 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
               <Trash2 className="text-red-400 w-5 h-5" />
             </div>

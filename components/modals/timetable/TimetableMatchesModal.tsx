@@ -53,7 +53,7 @@ export default function TimetableMatchesModal({ isOpen, onClose, title, subtitle
     >
       <div
         data-overlay-interactive="true"
-        className={`pointer-events-auto w-full max-w-md max-h-[70vh] flex flex-col rounded-2xl md:rounded-3xl border shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${isDark ? 'bg-[#0f0f13] border-white/10' : 'bg-white border-black/10'}`}
+        className={`pointer-events-auto w-full max-w-md max-h-[70vh] flex flex-col rounded-2xl md:rounded-3xl border overflow-hidden animate-in zoom-in-95 duration-150 ${isDark ? 'bg-[#0f0f13] border-white/15 ring-1 ring-white/10' : 'bg-white border-black/15 ring-1 ring-black/10'}`}
         onClick={e => e.stopPropagation()}
       >
         <div className={`flex items-center justify-between gap-3 px-4 py-3 border-b shrink-0 ${isDark ? 'border-white/10 bg-black/20' : 'border-black/5 bg-slate-50'}`}>
@@ -131,7 +131,7 @@ export function PlanTabPickerModal({ isOpen, isDark, tabNames, count, dayLabel, 
     >
       <div
         data-overlay-interactive="true"
-        className={`pointer-events-auto w-full max-w-sm flex flex-col rounded-2xl md:rounded-3xl border shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${isDark ? 'bg-[#0f0f13] border-white/10' : 'bg-white border-black/10'}`}
+        className={`pointer-events-auto w-full max-w-sm flex flex-col rounded-2xl md:rounded-3xl border overflow-hidden animate-in zoom-in-95 duration-150 ${isDark ? 'bg-[#0f0f13] border-white/15 ring-1 ring-white/10' : 'bg-white border-black/15 ring-1 ring-black/10'}`}
         onClick={e => e.stopPropagation()}
       >
         <div className={`px-4 py-3 border-b ${isDark ? 'border-white/10 bg-black/20' : 'border-black/5 bg-slate-50'}`}>

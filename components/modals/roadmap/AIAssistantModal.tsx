@@ -268,7 +268,7 @@ Do not nest deeper than 3 subItems levels. Final output must be directly parseab
         onClick={onClose}
       >
         <div
-          className="w-full max-w-3xl h-[88dvh] sm:h-auto sm:max-h-[88vh] bg-[#0f172a] border border-slate-700/90 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden"
+          className="w-full max-w-3xl h-[88dvh] sm:h-auto sm:max-h-[88vh] bg-[#0f172a] border border-slate-700/90 ring-1 ring-white/10 rounded-2xl flex flex-col overflow-hidden"
           onClick={e => e.stopPropagation()}
         >
           {/* Compact Header */}

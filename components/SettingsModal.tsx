@@ -699,8 +699,8 @@ export default function SettingsModal() {
 
       {/* Section Info Modal */}
       {infoModalKey && SETTINGS_INFO[infoModalKey] && (
-        <div data-portal-modal="true" className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]">
-          <div data-overlay-interactive="true" className="bg-[#0f172a] border border-slate-700 rounded-2xl w-full max-w-md flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
+        <div data-portal-modal="true" className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 bg-transparent">
+          <div data-overlay-interactive="true" className="bg-[#0f172a] border border-slate-700 ring-1 ring-white/10 rounded-2xl w-full max-w-md flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="flex justify-between items-center p-4 border-b border-slate-800 bg-[#090e17]">
               <h3 className="font-bold text-sm text-white flex items-center gap-2">
                 <Info className="w-4 h-4 text-blue-400" />

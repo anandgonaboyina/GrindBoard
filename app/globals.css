@@ -53,7 +53,7 @@ body {
 
 @layer utilities {
   .glass-panel {
-    @apply bg-white/10 backdrop-blur-2xl border border-white/20 shadow-2xl;
+    @apply bg-white/10 backdrop-blur-2xl border border-white/20;
   }
 
   .light .glass-panel {

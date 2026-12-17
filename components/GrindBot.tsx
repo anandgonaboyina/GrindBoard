@@ -209,6 +209,7 @@ export default function GrindBot({
 
   // Desktop custom drag + long-press radial menu state (mobile always stays at fixed default spot)
   const [dragPreviewPos, setDragPreviewPos] = useState<{ x: number; y: number } | null>(null);
+  const [isDraggingCompanion, setIsDraggingCompanion] = useState(false);
   const [radialMenuState, setRadialMenuState] = useState<{
     centerX: number;
     centerY: number;
@@ -537,20 +538,42 @@ export default function GrindBot({
       ? (overlayAnchorPos ?? resolveCompanionScreenPos(companionOverlayLayout, viewW, viewH))
       : resolveCompanionScreenPos(companionOverlayLayout, viewW, viewH);
 
+    const desktopPx = Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
+    const compRect = companionRef.current.getBoundingClientRect();
+    const compW = Math.max(156, desktopPx + 24, Math.ceil(compRect.width || 0));
+    const compH = Math.max(desktopPx + 42, Math.ceil(compRect.height || 0));
+
     const originX = isOverlayMode ? (overlayOriginCss?.x ?? 0) : 0;
     const originY = isOverlayMode ? (overlayOriginCss?.y ?? 0) : 0;
     const focusEl = document.querySelector('[data-tour="focus-pill"]');
-    // Position Companion near the top-right of the Focus Pill, staying well clear of center idle modal
-    let targetX = Math.min(viewW - 140, Math.round(viewW / 2) + 210);
-    let targetY = 12;
+
+    let targetX = Math.max(16, Math.min(viewW - compW - 16, Math.round(viewW / 2) + 210));
+    let targetY = 16;
 
     if (focusEl) {
       const pillRect = focusEl.getBoundingClientRect();
       if (pillRect.width > 0 && pillRect.height > 0) {
-        targetX = Math.max(12, Math.min(viewW - 140, Math.round(originX + pillRect.right + 26)));
-        targetY = Math.max(8, Math.min(Math.round(viewH * 0.24), Math.round(originY + pillRect.top - 2)));
+        const pillLeft = originX + pillRect.left;
+        const pillRight = originX + pillRect.right;
+        const pillTop = originY + pillRect.top;
+        const pillBottom = originY + pillRect.bottom;
+        const gap = 22;
+
+        if (pillRight + gap + compW <= viewW - 16) {
+          targetX = Math.round(pillRight + gap);
+          targetY = Math.max(16, Math.min(Math.round(viewH * 0.24), viewH - compH - 16, Math.round(pillTop)));
+        } else if (pillLeft - gap - compW >= 16) {
+          targetX = Math.round(pillLeft - gap - compW);
+          targetY = Math.max(16, Math.min(Math.round(viewH * 0.24), viewH - compH - 16, Math.round(pillTop)));
+        } else {
+          targetX = Math.max(16, Math.min(viewW - compW - 16, Math.round((pillLeft + pillRight) / 2 - compW / 2)));
+          targetY = Math.max(16, Math.min(viewH - compH - 16, Math.round(pillBottom + 14)));
+        }
       }
     }
+
+    targetX = Math.max(16, Math.min(viewW - compW - 16, targetX));
+    targetY = Math.max(16, Math.min(viewH - compH - 16, targetY));
 
     return {
       x: Math.round(targetX - anchor.x),
@@ -564,6 +587,7 @@ export default function GrindBot({
     overlayOriginCss?.x,
     overlayOriginCss?.y,
     companionOverlayLayout,
+    grindBotDesktopSize,
   ]);
 
   // Synchronize Companion visual idle nudge state from unified idleState snapshot
@@ -816,8 +840,11 @@ export default function GrindBot({
     if (!isMobile && !effectiveLocked && !longPressTriggeredRef.current) {
       if (dist > 4) {
         clearLongPressTimer();
-        if (!wasDraggedRef.current && isOverlayMode) {
-          onDragActiveChange?.(true);
+        if (!wasDraggedRef.current) {
+          setIsDraggingCompanion(true);
+          if (isOverlayMode) {
+            onDragActiveChange?.(true);
+          }
         }
         // Dragging the companion aside during idle_alert squeezes & snoozes the idle overlay
         if (idlePointingRef.current || pointDelta || (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert')) {
@@ -849,6 +876,7 @@ export default function GrindBot({
       }
       setDragPreviewPos(null);
     }
+    setIsDraggingCompanion(false);
     if (isOverlayMode) {
       onDragActiveChange?.(false);
     }
@@ -909,14 +937,19 @@ export default function GrindBot({
           data-companion-trigger="true"
           data-tour={isOverlayMode ? undefined : 'grindbot-toggle'}
           data-overlay-interactive={isOverlayMode ? 'true' : undefined}
+          onTransitionEnd={() => {
+            if (isOverlayMode) {
+              onIdlePointChangedRef.current?.();
+            }
+          }}
           style={{
             ...(Object.keys(wrapperStyle).length > 0 ? wrapperStyle : {}),
             background: 'transparent',
           }}
-          className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 ${
-            radialMenuState ? 'z-[9985]' : isOverlayMode ? 'z-30' : 'z-[92] sm:z-[45]'
+          className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 will-change-transform [transform:translateZ(0)] ${
+            isDraggingCompanion || radialMenuState ? 'z-[10300]' : 'z-[9700]'
           } ${
-            dragPreviewPos
+            isDraggingCompanion || dragPreviewPos
               ? 'transition-none select-none'
               : 'transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
           } ${
@@ -1147,10 +1180,10 @@ export default function GrindBot({
                 isModalVisible ? 'opacity-100 translate-x-0 scale-100' : 'opacity-0 -translate-x-6 scale-95'
               }`}
             >
-              <div className="relative flex items-center justify-center drop-shadow-[0_18px_36px_rgba(14,165,233,0.28)]">
+              <div className="relative flex items-center justify-center">
                 <GrindBotAvatar skin={activeSkin} mood={mood} size={172} showEmote={true} />
               </div>
-              <span className="mt-2 text-xs font-semibold tracking-wide text-slate-300 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+              <span className="mt-2 text-xs font-semibold tracking-wide text-slate-300">
                 {companionMeta.name}
               </span>
             </div>
@@ -1163,7 +1196,7 @@ export default function GrindBot({
               role="dialog"
               aria-modal="true"
               aria-label="Quests System Overview"
-              className={`pointer-events-auto relative flex-1 min-w-0 w-full max-w-[920px] h-[88dvh] sm:h-[84dvh] max-h-[750px] rounded-2xl sm:rounded-3xl border border-slate-800 bg-[#060b16]/95 backdrop-blur-2xl text-white shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`pointer-events-auto relative flex-1 min-w-0 w-full max-w-[920px] h-[88dvh] sm:h-[84dvh] max-h-[750px] rounded-2xl sm:rounded-3xl border border-slate-800 ring-1 ring-white/10 bg-[#060b16]/98 text-white overflow-hidden flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isModalVisible
                   ? 'opacity-100 scale-100 translate-y-0'
                   : 'opacity-0 scale-95 translate-y-3'

@@ -34,7 +34,7 @@ export default function FriendSettingsModal({ friend, onClose, onToggleTaskShari
       onClick={onClose}
     >
       <div
-        className="bg-[#12121a] w-full max-w-sm rounded-2xl border border-white/10 shadow-2xl p-5"
+        className="bg-[#12121a] w-full max-w-sm rounded-2xl border border-white/15 ring-1 ring-white/10 p-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">

@@ -1651,8 +1651,8 @@ export default React.memo(function ConnectGroupsTab() {
         />
 
         {copyNoticeModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-            <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-sky-500/50 rounded-2xl p-5 max-w-sm w-full shadow-[0_0_35px_rgba(56,189,248,0.25)] flex flex-col gap-3 text-center">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-in fade-in">
+            <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-sky-500/50 ring-1 ring-sky-500/20 rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
               <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center mx-auto shadow-inner text-sky-300">
                 <Copy size={24} className="animate-bounce" />
               </div>
@@ -1687,8 +1687,8 @@ export default React.memo(function ConnectGroupsTab() {
         )}
 
         {copyConfirmModal.isOpen && copyConfirmModal.targetMember && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-            <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-sky-500/50 rounded-2xl p-5 max-w-sm w-full shadow-[0_0_35px_rgba(56,189,248,0.25)] flex flex-col gap-3 text-center">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-transparent animate-in fade-in">
+            <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-sky-500/50 ring-1 ring-sky-500/20 rounded-2xl p-5 max-w-sm w-full flex flex-col gap-3 text-center">
               <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center mx-auto shadow-inner text-sky-300">
                 <CopyCheck size={24} />
               </div>
@@ -1722,11 +1722,11 @@ export default React.memo(function ConnectGroupsTab() {
 
         {showWelcomeModal && viewingGroup && (
           <div
-            className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-[110] p-2.5 sm:p-4 overflow-y-auto animate-in fade-in"
+            className="fixed inset-0 bg-transparent flex items-center justify-center z-[110] p-2.5 sm:p-4 overflow-y-auto animate-in fade-in"
             onClick={dismissWelcomeModal}
           >
             <div
-              className="bg-[#121216] border border-blue-500/35 rounded-2xl w-full max-w-md max-h-[85vh] sm:max-h-[80vh] overflow-hidden shadow-[0_0_30px_rgba(59,130,246,0.25)] flex flex-col my-auto animate-in zoom-in-95 duration-200"
+              className="bg-[#121216] border border-blue-500/35 ring-1 ring-blue-500/20 rounded-2xl w-full max-w-md max-h-[85vh] sm:max-h-[80vh] overflow-hidden flex flex-col my-auto animate-in zoom-in-95 duration-200"
               onClick={e => e.stopPropagation()}
             >
               <div className="relative p-3 sm:p-4 bg-gradient-to-r from-blue-900/40 via-indigo-900/30 to-purple-900/40 border-b border-white/10 flex items-center justify-between shrink-0">
@@ -2313,8 +2313,8 @@ export default React.memo(function ConnectGroupsTab() {
       />
 
       {isInfoOpen && (
-        <div className="fixed inset-0 flex items-center justify-center z-[100] p-4 bg-black/60 backdrop-blur-sm animate-in fade-in" onClick={() => setIsInfoOpen(false)}>
-          <div className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 flex items-center justify-center z-[100] p-4 bg-transparent animate-in fade-in" onClick={() => setIsInfoOpen(false)}>
+          <div className="bg-[#111] border border-white/15 ring-1 ring-white/10 rounded-2xl w-full max-w-sm overflow-hidden flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/5">
               <h3 className="text-sm font-bold flex items-center gap-2 text-white">
                 <Info className="w-4 h-4 text-blue-500" />

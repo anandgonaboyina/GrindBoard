@@ -62,7 +62,7 @@ export default function FriendTasksModal({ isOpen, onClose }: FriendTasksModalPr
       onClick={onClose}
     >
       <div
-        className="bg-[#0f0f13]/95 backdrop-blur-xl w-full max-w-sm md:w-[380px] max-h-[80vh] md:max-h-[85vh] h-auto rounded-2xl border border-white/10 flex flex-col overflow-hidden shadow-2xl relative animate-in zoom-in-95 duration-300"
+        className="bg-[#0f0f13]/98 w-full max-w-sm md:w-[380px] max-h-[80vh] md:max-h-[85vh] h-auto rounded-2xl border border-white/15 ring-1 ring-white/10 flex flex-col overflow-hidden relative animate-in zoom-in-95 duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="absolute top-4 right-4 z-10 flex items-center gap-2">

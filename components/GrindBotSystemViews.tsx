@@ -55,7 +55,7 @@ const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/90 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950';
 
 const MODAL_SHELL =
-  'pointer-events-auto relative flex flex-col rounded-2xl sm:rounded-3xl border border-slate-800 bg-[#060b16]/98 backdrop-blur-2xl shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden';
+  'pointer-events-auto relative flex flex-col rounded-2xl sm:rounded-3xl border border-slate-800 ring-1 ring-white/10 bg-[#060b16]/98 overflow-hidden';
 
 const BTN_GHOST = `min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-slate-200 hover:text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${FOCUS_RING}`;
 
@@ -2451,8 +2451,8 @@ export function GrindBotSettingsModal({
                       type="button"
                       onClick={() => {
                         setGrindBotDesktopPos(null);
-                        setGrindBotLocked(true);
-                        saveCompanionOverlayLayout({ x: null, y: null, locked: true });
+                        setGrindBotLocked(false);
+                        saveCompanionOverlayLayout({ x: null, y: null, locked: false });
                       }}
                       className={BTN_GHOST}
                     >

@@ -281,8 +281,8 @@ export default function Stopwatch({
 
       {/* 3-Hour Deadman Switch: "Are you still working?" */}
       {showStillWorkingPrompt && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-zinc-900 border border-amber-500/40 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-transparent animate-in fade-in">
+          <div className="bg-zinc-900 border border-amber-500/40 ring-1 ring-amber-500/20 rounded-2xl p-6 max-w-sm w-full mx-4">
             <div className="text-center mb-4">
               <div className="text-3xl mb-2">⏳</div>
               <h3 className="text-white font-bold text-lg">Are you still working?</h3>
@@ -304,8 +304,8 @@ export default function Stopwatch({
 
       {/* Start Confirmation Prompt Portal (standalone desktop widget) */}
       {!isInlineDrawer && showStartPrompt && typeof document !== 'undefined' && createPortal(
-        <div data-pill-keep-open="true" className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in" onPointerDown={(e) => e.stopPropagation()}>
-          <div className="bg-[#0f0f13] border border-white/10 rounded-2xl p-6 max-w-xs w-full shadow-2xl flex flex-col items-center text-center gap-4">
+        <div data-pill-keep-open="true" className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-transparent animate-in fade-in" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="bg-[#0f0f13] border border-white/15 ring-1 ring-white/10 rounded-2xl p-6 max-w-xs w-full flex flex-col items-center text-center gap-4">
             <div className="text-center w-full">
               <h3 className="text-white font-bold text-base mb-1">Select Session Type</h3>
               <p className="text-white/60 text-[11px] leading-relaxed">How do you want to track this stopwatch session?</p>

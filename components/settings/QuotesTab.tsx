@@ -556,7 +556,7 @@ export default React.memo(function QuotesTab({ showAlertModal }: QuotesTabProps)
       {showBulkAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 animate-in fade-in" onClick={() => setShowBulkAddModal(false)} />
-          <div className="relative w-full max-w-lg bg-black/90 border border-white/10 rounded-2xl flex flex-col p-5 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative w-full max-w-lg bg-slate-950/98 border border-white/15 ring-1 ring-white/10 rounded-2xl flex flex-col p-5 animate-in zoom-in-95 duration-200">
             <div className="flex justify-between items-center mb-4 bg-white/5 p-3 rounded-xl border border-white/10">
               <div className="flex items-center gap-2.5">
                 <Code className="text-pink-400 w-4 h-4" />

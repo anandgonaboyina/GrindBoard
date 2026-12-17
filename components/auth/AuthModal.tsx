@@ -43,12 +43,12 @@ export default function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-transparent animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[440px] max-h-[92dvh] overflow-y-auto custom-scrollbar rounded-3xl bg-slate-900/95 border border-slate-800 shadow-[0_30px_90px_rgba(0,0,0,0.85)] p-5 sm:p-7 text-slate-100 animate-in zoom-in-95 duration-150"
+        className="relative w-full max-w-[440px] max-h-[92dvh] overflow-y-auto custom-scrollbar rounded-3xl bg-slate-900/98 border border-slate-800 ring-1 ring-white/10 p-5 sm:p-7 text-slate-100 animate-in zoom-in-95 duration-150"
       >
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/60 to-transparent" />
 

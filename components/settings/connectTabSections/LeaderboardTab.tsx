@@ -816,12 +816,12 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
         return (
           <div
             onClick={() => setSelectedCompanionOverlay(null)}
-            className="fixed inset-0 z-[99999] bg-black/55 backdrop-blur-md flex flex-col items-center justify-center gap-4 p-4 animate-in fade-in zoom-in-95 duration-200"
+            className="fixed inset-0 z-[99999] bg-transparent flex flex-col items-center justify-center gap-4 p-4 animate-in fade-in zoom-in-95 duration-200"
           >
             <button
               type="button"
               onClick={() => setSelectedCompanionOverlay(null)}
-              className="fixed top-5 right-5 p-2 rounded-full bg-black/55 hover:bg-black/80 text-white/80 hover:text-white border border-white/15 backdrop-blur-md transition-colors cursor-pointer"
+              className="fixed top-5 right-5 p-2 rounded-full bg-black/75 hover:bg-black/90 text-white/80 hover:text-white border border-white/15 transition-colors cursor-pointer"
               aria-label="Close companion preview"
             >
               <X className="w-5 h-5" />
@@ -829,7 +829,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
 
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/50 border border-white/15 backdrop-blur-md text-xs sm:text-sm font-black text-white shadow-xl"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-950/90 border border-white/15 text-xs sm:text-sm font-black text-white"
             >
               <span className="text-amber-300">Rank #{selectedCompanionOverlay.rank}</span>
               <span className="text-white/40">•</span>

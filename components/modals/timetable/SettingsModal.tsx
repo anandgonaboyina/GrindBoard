@@ -64,7 +64,7 @@ export default function SettingsModal({
       <div
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className={`pointer-events-auto w-full h-full md:h-auto md:max-h-[90vh] md:max-w-4xl flex flex-col relative transition-transform duration-300 transform scale-100 shadow-2xl ${isDark ? 'bg-[#0f0f13]' : 'bg-slate-50'} rounded-2xl md:rounded-3xl overflow-hidden`}
+        className={`pointer-events-auto w-full h-full md:h-auto md:max-h-[90vh] md:max-w-4xl flex flex-col relative transition-transform duration-300 transform scale-100 border ${isDark ? 'bg-[#0f0f13] border-white/15 ring-1 ring-white/10' : 'bg-slate-50 border-black/15 ring-1 ring-black/10'} rounded-2xl md:rounded-3xl overflow-hidden`}
       >
         
         {/* Header - Very compact on mobile */}

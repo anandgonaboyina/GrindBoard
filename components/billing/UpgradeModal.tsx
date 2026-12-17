@@ -26,7 +26,7 @@ export default function UpgradeModal() {
   return createPortal(
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10075] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[10075] bg-transparent flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label="Upgrade GrindBoard Pass"
@@ -35,7 +35,7 @@ export default function UpgradeModal() {
       <div
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-3xl bg-slate-950 border border-slate-800 shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden text-white"
+        className="w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-3xl bg-slate-950 border border-slate-800 ring-1 ring-white/10 overflow-hidden text-white"
       >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-800/80 bg-slate-900/60 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

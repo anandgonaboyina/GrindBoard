@@ -72,8 +72,8 @@ export default function CustomDatePicker({ value, onChange, placeholder = "Selec
 
       {isOpen && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[99999] flex items-center justify-center pointer-events-auto">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setIsOpen(false)} />
-          <div ref={popupRef} className="relative w-72 bg-gray-900 border border-white/20 rounded-3xl shadow-2xl p-5 z-10 animate-in zoom-in-95 duration-200">
+          <div className="absolute inset-0 bg-transparent" onClick={() => setIsOpen(false)} />
+          <div ref={popupRef} className="relative w-72 bg-gray-900 border border-white/20 ring-1 ring-white/10 rounded-3xl p-5 z-10 animate-in zoom-in-95 duration-200">
             {/* Header */}
             <div className="flex justify-between items-center mb-5">
               <button onClick={prevMonth} className="p-1 hover:bg-white/10 rounded-xl text-white/70 hover:text-white transition-colors">

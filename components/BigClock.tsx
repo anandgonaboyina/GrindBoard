@@ -645,7 +645,7 @@ export function TopFloatingPill({
             top: `${effectiveY}px`,
             transform: `translateX(calc(-50% + ${effectiveDx}px))`,
           }}
-          className={`no-drag fixed z-[10200] flex flex-col items-center pointer-events-none ${
+          className={`no-drag fixed ${isExpanded ? 'z-[10200]' : 'z-[9600]'} flex flex-col items-center pointer-events-none will-change-transform [transform:translateZ(0)] ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
           }`}
         >

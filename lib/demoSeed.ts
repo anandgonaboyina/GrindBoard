@@ -574,6 +574,7 @@ Floating desktop pills use hit-tested transparency and pause heavy video loops w
     roadmaps,
     grindBotSkin: companionSkin,
     grindBotAutoOpen: 'off',
+    grindBotLocked: false,
     grindBotDailyFocusGoalMins: 240,
     idleOverlayEnabled: false,
     grindBotIdleNudgeEnabled: false,

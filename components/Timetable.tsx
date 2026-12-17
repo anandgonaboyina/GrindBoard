@@ -1126,7 +1126,7 @@ useEffect(() => {
       {/* Centered Cell Editor Modal */}
       {editingCell && (
         <div className="fixed inset-0 z-[10000] overflow-hidden flex items-center justify-center p-4 animate-in fade-in duration-100" onClick={handleCloseEditor}>
-          <div className={`border rounded-2xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.6)] p-4 w-full max-w-[260px] flex flex-col gap-3 relative animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/95 backdrop-blur-xl border-white/10' : 'bg-white/95 backdrop-blur-xl border-black/10'}`} onClick={e => e.stopPropagation()}>
+          <div className={`border rounded-2xl overflow-hidden p-4 w-full max-w-[260px] flex flex-col gap-3 relative animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/98 border-white/15 ring-1 ring-white/10' : 'bg-white/98 border-black/15 ring-1 ring-black/10'}`} onClick={e => e.stopPropagation()}>
             <button onClick={handleCloseEditor} className={`absolute top-2.5 right-2.5 p-1 transition-all rounded-full active:scale-95 ${isDark ? 'text-white/40 hover:text-white hover:bg-white/10' : 'text-slate-400 hover:text-slate-800 hover:bg-black/5'}`}><X size={14} /></button>
 
             <div className="text-center mt-1">
@@ -1287,7 +1287,7 @@ function StartTimeEditor({ currentMins, isDark, onSave, onCancel }: { currentMin
   return (
     <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
       <div
-        className={`backdrop-blur-xl border rounded-2xl overflow-hidden shadow-[0_20px_40px_rgba(0,0,0,0.6)] p-5 flex flex-col items-center gap-4 w-full max-w-[220px] animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/95 border-white/10' : 'bg-white/95 border-black/10'}`}
+        className={`border rounded-2xl overflow-hidden p-5 flex flex-col items-center gap-4 w-full max-w-[220px] animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/98 border-white/15 ring-1 ring-white/10' : 'bg-white/98 border-black/15 ring-1 ring-black/10'}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-col items-center gap-1">
@@ -1432,7 +1432,7 @@ function SwapDaysEditor({ isDark, onSave, onCancel }: { isDark: boolean, onSave:
   return (
     <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
       <div
-        className={`backdrop-blur-xl border rounded-2xl overflow-hidden shadow-[0_20px_40px_rgba(0,0,0,0.6)] p-5 flex flex-col items-center gap-4 w-full max-w-[240px] animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/95 border-white/10' : 'bg-white/95 border-black/10'}`}
+        className={`border rounded-2xl overflow-hidden p-5 flex flex-col items-center gap-4 w-full max-w-[240px] animate-in zoom-in-95 duration-200 ${isDark ? 'bg-gray-900/98 border-white/15 ring-1 ring-white/10' : 'bg-white/98 border-black/15 ring-1 ring-black/10'}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-col items-center gap-1">

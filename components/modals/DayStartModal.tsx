@@ -359,11 +359,11 @@ export default function DayStartModal() {
   return createPortal(
     <div
       style={{ zIndex: 999999 }}
-      className="fixed inset-0 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-300 pointer-events-auto"
+      className="fixed inset-0 flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-300 pointer-events-auto"
     >
       <div className="relative w-full max-w-md flex flex-col items-center justify-center">
         {dbFoundWakeupTime ? (
-          <div className="relative w-full max-w-md rounded-2xl bg-slate-950/95 backdrop-blur-2xl border border-emerald-400/50 shadow-[0_0_50px_rgba(16,185,129,0.28)] p-5 sm:p-6 flex flex-col items-center gap-3 text-center animate-in zoom-in-95 duration-300">
+          <div className="relative w-full max-w-md rounded-2xl bg-slate-950/98 border border-emerald-400/50 ring-1 ring-emerald-400/20 p-5 sm:p-6 flex flex-col items-center gap-3 text-center animate-in zoom-in-95 duration-300">
             <button
               type="button"
               onClick={closeCelebrationNow}
@@ -429,7 +429,7 @@ export default function DayStartModal() {
             </div>
           </div>
         ) : (
-          <div className="relative w-full rounded-2xl bg-slate-950/85 backdrop-blur-xl border border-white/20 shadow-[0_0_50px_rgba(56,189,248,0.2)] overflow-hidden animate-in zoom-in-95 duration-300">
+          <div className="relative w-full rounded-2xl bg-slate-950/95 border border-white/20 ring-1 ring-white/10 overflow-hidden animate-in zoom-in-95 duration-300">
             <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-56 h-56 bg-gradient-to-tr from-amber-500/20 via-sky-500/20 to-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
             <div className="p-4 border-b border-white/10 flex justify-center items-center bg-white/5 relative z-10">

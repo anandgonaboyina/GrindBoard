@@ -74,10 +74,10 @@ export default function IdleOverlayModal({
         ? 'border-sky-400/50'
         : 'border-amber-400/45'
     : isTimerComplete
-      ? 'border-rose-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(244,63,94,0.25)]'
+      ? 'border-rose-400/45 ring-1 ring-rose-400/20'
       : isInterval
-        ? 'border-sky-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(56,189,248,0.22)]'
-        : 'border-amber-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.85),0_0_40px_rgba(245,158,11,0.18)]';
+        ? 'border-sky-400/45 ring-1 ring-sky-400/20'
+        : 'border-amber-400/35 ring-1 ring-amber-400/15';
 
   const cardWidthClass = isStandaloneWindow
     ? 'w-full h-full justify-between p-5 gap-3'
@@ -93,7 +93,7 @@ export default function IdleOverlayModal({
 
   const card = (
     <div
-      className={`relative rounded-3xl border bg-slate-950/94 backdrop-blur-2xl text-white flex flex-col select-none overflow-hidden ${accentBorder} ${cardWidthClass}`}
+      className={`relative rounded-3xl border bg-slate-950/96 text-white flex flex-col select-none overflow-hidden ${accentBorder} ${cardWidthClass}`}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Subtle top accent glow */}
@@ -257,7 +257,7 @@ export default function IdleOverlayModal({
   return (
     <div
       data-portal-modal="true"
-      className="fixed inset-0 z-[10070] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[10070] flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-150"
       onClick={handleCloseAction}
       role="dialog"
       aria-modal="true"

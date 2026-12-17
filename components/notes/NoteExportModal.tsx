@@ -62,12 +62,12 @@ export function NoteExportModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[99995] pointer-events-auto flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-[99995] pointer-events-auto flex items-center justify-center p-2 sm:p-4 bg-transparent animate-in fade-in duration-150"
     >
       <div
         data-overlay-interactive="true"
-        className={`relative w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden ${
-          isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#0f172a] border-slate-700 text-slate-100'
+        className={`relative w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border overflow-hidden ${
+          isLight ? 'bg-white border-slate-200 ring-1 ring-black/10 text-slate-800' : 'bg-[#0f172a] border-slate-700 ring-1 ring-white/10 text-slate-100'
         }`}
       >
         {/* Header */}

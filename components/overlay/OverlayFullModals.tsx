@@ -297,7 +297,7 @@ export default function OverlayFullModals({
             ref={timetableCardRef}
             data-overlay-interactive="true"
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 p-3 sm:p-4 shadow-[0_0_60px_rgba(14,165,233,0.22)] animate-in zoom-in-95 duration-200 overflow-auto"
+            className="pointer-events-auto relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 ring-1 ring-sky-400/15 p-3 sm:p-4 animate-in zoom-in-95 duration-200 overflow-auto"
           >
             <div className="flex items-center justify-between px-1 shrink-0">
               <div className="flex items-center gap-2 text-sky-300 text-xs font-black uppercase tracking-widest">

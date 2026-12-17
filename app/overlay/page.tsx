@@ -145,6 +145,8 @@ export default function OverlayPage() {
   const prevExpandedAnyRef = useRef(false);
   const lastSentLayoutSigRef = useRef<string>('');
   const isNotesInteractingRef = useRef(false);
+  const isIdleSlidingRef = useRef(false);
+  const idleSlideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFocusStateRef = useRef<boolean | null>(null);
   const blurCheckRafRef = useRef<number | null>(null);
 
@@ -327,7 +329,7 @@ export default function OverlayPage() {
     const dpr = window.devicePixelRatio || 1;
     const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
     const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
-    const pad = 10;
+    const pad = 16;
 
     const emitLayoutIfChanged = (
       x: number,
@@ -358,6 +360,7 @@ export default function OverlayPage() {
     const useFullSpan =
       isAnyFullModalOpen ||
       isAnyDragging ||
+      isIdleSlidingRef.current ||
       isPillExpanded ||
       isCompanionRadialMenuOpen ||
       isFloatingNotesOnly ||
@@ -407,8 +410,8 @@ export default function OverlayPage() {
     const { out: visualExtraRects } = toPhysRects(visualOnlyEls, 12);
     const visualRects = [...interactiveRects, ...visualExtraRects];
 
-    // While actively dragging/resizing floating Notes, allow pointer capture across full work area
-    if (isNotesInteractingRef.current) {
+    // While actively dragging/resizing Notes or dragging Companion/Pill or sliding for Idle Quote, keep Win32 SetWindowRgn unclipped so no child gets sliced mid-motion
+    if (isNotesInteractingRef.current || isAnyDragging || isIdleSlidingRef.current) {
       const fullRect = {
         x: workAreaPhys.x,
         y: workAreaPhys.y,
@@ -421,7 +424,7 @@ export default function OverlayPage() {
         workAreaPhys.y,
         workAreaPhys.w,
         workAreaPhys.h,
-        [fullRect],
+        isNotesInteractingRef.current || isAnyDragging ? [fullRect] : interactiveRects,
         [fullRect],
       );
       return;
@@ -644,9 +647,9 @@ export default function OverlayPage() {
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
             top: activePillY - activeOrigin.y,
-            transform: 'translateX(-50%)',
+            transform: 'translateX(-50%) translateZ(0)',
           }}
-          className="fixed z-[10200] pointer-events-none"
+          className={`fixed ${isPillExpanded ? 'z-[10200]' : 'z-[9600]'} pointer-events-none will-change-transform`}
         >
           <DynamicTopFloatingPill
             isOverlayMode={true}
@@ -670,8 +673,15 @@ export default function OverlayPage() {
           style={{
             left: compX - activeOrigin.x,
             top: compY - activeOrigin.y,
+            transform: 'translateZ(0)',
           }}
-          className={`fixed ${isAnyFullModalOpen ? 'z-40' : 'z-30'} pointer-events-none`}
+          className={`fixed ${
+            isCompanionDragging || isCompanionRadialMenuOpen
+              ? 'z-[10300]'
+              : isAnyFullModalOpen
+                ? 'z-40'
+                : 'z-[9700]'
+          } pointer-events-none will-change-transform`}
         >
           <DynamicGrindBot
             isOverlayMode={true}
@@ -689,8 +699,13 @@ export default function OverlayPage() {
             onRadialMenuOpenChange={setIsCompanionRadialMenuOpen}
             onDragActiveChange={setIsCompanionDragging}
             onIdlePointChanged={() => {
+              isIdleSlidingRef.current = true;
+              if (idleSlideTimerRef.current) clearTimeout(idleSlideTimerRef.current);
               syncLayoutToTauri();
-              setTimeout(() => syncLayoutToTauri(), 540);
+              idleSlideTimerRef.current = setTimeout(() => {
+                isIdleSlidingRef.current = false;
+                syncLayoutToTauri();
+              }, 600);
             }}
             onOpenNotes={() => {
               void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());

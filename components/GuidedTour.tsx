@@ -758,9 +758,9 @@ export default function GuidedTour() {
 
   if (showFinishModal && typeof document !== 'undefined') {
     return createPortal(
-      <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[99990] flex items-center justify-center p-4 select-none">
+      <div className="fixed inset-0 bg-transparent z-[99990] flex items-center justify-center p-4 select-none">
         <FlowerFlowAnimation />
-        <div className="relative z-[100000] bg-[#12121a] border border-emerald-500/40 rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-[0_0_60px_rgba(16,185,129,0.3)] animate-in zoom-in-95 duration-300 text-white flex flex-col gap-4">
+        <div className="relative z-[100000] bg-[#12121a] border border-emerald-500/40 ring-1 ring-emerald-500/20 rounded-3xl max-w-lg w-full p-5 sm:p-6 animate-in zoom-in-95 duration-300 text-white flex flex-col gap-4">
 
           {/* Header & Celebration */}
           <div className="flex flex-col items-center text-center gap-1.5 border-b border-white/10 pb-3.5">
@@ -964,12 +964,12 @@ export default function GuidedTour() {
 
   if (showDemoTourPrompt && !isTourOpen && typeof document !== 'undefined') {
     return createPortal(
-      <div className="fixed inset-0 z-[99990] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+      <div className="fixed inset-0 z-[99990] bg-transparent flex items-center justify-center p-4 animate-in fade-in duration-200">
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Interactive tour prompt"
-          className="w-full max-w-sm rounded-3xl bg-slate-900/95 border border-slate-800 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] text-white flex flex-col items-center text-center"
+          className="w-full max-w-sm rounded-3xl bg-slate-900/98 border border-slate-800 ring-1 ring-white/10 p-5 sm:p-6 text-white flex flex-col items-center text-center"
         >
           <div className="w-11 h-11 rounded-2xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center mb-3">
             <Sparkles className="w-5 h-5 text-sky-400" />
@@ -1016,7 +1016,7 @@ export default function GuidedTour() {
       {/* Floating Exit Button ONLY for Tour Replay Mode (Positioned Top-Right of Screen) */}
       <button
         onClick={handleCloseTour}
-        className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[100001] px-3 sm:px-3.5 py-1.5 sm:py-2 bg-slate-900/90 hover:bg-red-500/30 text-red-300 border border-red-500/40 rounded-xl font-bold flex items-center gap-1.5 text-xs shadow-2xl backdrop-blur-md transition-all active:scale-95 cursor-pointer hover:shadow-red-500/20 pointer-events-auto"
+        className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[100001] px-3 sm:px-3.5 py-1.5 sm:py-2 bg-slate-900/95 hover:bg-red-500/30 text-red-300 border border-red-500/40 rounded-xl font-bold flex items-center gap-1.5 text-xs transition-all active:scale-95 cursor-pointer pointer-events-auto"
         title="Close & Exit Tour"
       >
         <X className="w-4 h-4 text-red-400" />
@@ -1025,7 +1025,7 @@ export default function GuidedTour() {
 
 
       {/* Tour overlay backdrop - Glassy dark blur for Welcome Step 0 */}
-      <div className={`absolute inset-0 transition-all duration-500 ${isFirstStep ? 'bg-slate-950/75 backdrop-blur-md' : 'bg-transparent'}`} />
+      <div className={`absolute inset-0 transition-all duration-500 ${isFirstStep ? 'bg-slate-950/75' : 'bg-transparent'}`} />
 
       {/* Precise Dynamic Spotlight Cutout Ring (Huge box-shadow dims the rest, 0% shade inside) */}
       {targetRect && (
@@ -1038,7 +1038,7 @@ export default function GuidedTour() {
       {/* Tour Card Box with Smart Compact Positioning */}
       <div
         style={getCardStyle()}
-        className={`z-10 w-[calc(100vw-32px)] sm:w-[380px] p-3.5 sm:p-4 bg-slate-900/95 border rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9)] backdrop-blur-2xl text-white flex flex-col gap-2.5 transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] pointer-events-auto ${(hasPracticedPanic || hasPracticedFocus) ? 'border-emerald-500/60 shadow-[0_0_30px_rgba(16,185,129,0.3)]' : 'border-indigo-500/40'
+        className={`z-10 w-[calc(100vw-32px)] sm:w-[380px] p-3.5 sm:p-4 bg-slate-900/98 border ring-1 ring-white/10 rounded-2xl text-white flex flex-col gap-2.5 transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] pointer-events-auto ${(hasPracticedPanic || hasPracticedFocus) ? 'border-emerald-500/60' : 'border-indigo-500/40'
           }`}
       >
         {isFirstStep ? (

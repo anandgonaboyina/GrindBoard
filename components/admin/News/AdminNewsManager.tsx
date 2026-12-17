@@ -292,8 +292,8 @@ export default function AdminNewsManager() {
 
       {/* Editor Modal */}
       {isEditing && (
-        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-          <div className="w-full max-w-4xl max-h-[95vh] flex flex-col bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[99999] bg-transparent flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
+          <div className="w-full max-w-4xl max-h-[95vh] flex flex-col bg-slate-900 border border-slate-700 ring-1 ring-white/10 rounded-3xl relative overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between p-5 border-b border-slate-800 shrink-0 bg-slate-900/80">
               <h3 className="text-lg font-black text-white flex items-center gap-2.5">
                 <div className="p-1.5 bg-blue-500/20 rounded-lg"><Edit2 className="text-blue-400 w-4 h-4" /></div>

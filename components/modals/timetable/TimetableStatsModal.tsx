@@ -557,11 +557,11 @@ export default function TimetableStatsModal({ isOpen, onClose, isDark = true }: 
     <div
       data-portal-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-transparent animate-in fade-in duration-200"
     >
       <div
         data-overlay-interactive="true"
-        className={`pointer-events-auto w-full max-w-5xl h-[92dvh] sm:h-[88dvh] max-h-[880px] flex flex-col rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 border ${isDark ? 'bg-[#0f0f13] border-white/15' : 'bg-slate-50 border-black/15'}`}
+        className={`pointer-events-auto w-full max-w-5xl h-[92dvh] sm:h-[88dvh] max-h-[880px] flex flex-col rounded-2xl sm:rounded-3xl overflow-hidden animate-in zoom-in-95 duration-200 border ${isDark ? 'bg-[#0f0f13] border-white/15 ring-1 ring-white/10' : 'bg-slate-50 border-black/15 ring-1 ring-black/10'}`}
         onClick={(e) => e.stopPropagation()}
       >
         

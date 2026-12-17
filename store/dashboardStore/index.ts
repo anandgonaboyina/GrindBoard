@@ -309,7 +309,7 @@ export const useDashboardStore = create<DashboardState>()(
       }),
       grindBotDesktopPos: null,
       setGrindBotDesktopPos: (pos) => set(() => { queueSetting('grindBotDesktopPos', pos); return { grindBotDesktopPos: pos }; }),
-      grindBotLocked: true,
+      grindBotLocked: false,
       setGrindBotLocked: (locked) => set(() => { queueSetting('grindBotLocked', locked); return { grindBotLocked: locked }; }),
       grindBotDesktopSize: 96,
       setGrindBotDesktopSize: (size) => set(() => {

@@ -20,7 +20,7 @@ export default function FriendTimetableModal({ isOpen, onClose }: FriendTimetabl
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[10005] flex flex-col items-center justify-center bg-black/40 backdrop-blur-sm animate-in fade-in duration-300 p-2 sm:p-4"
+      className="fixed inset-0 z-[10005] flex flex-col items-center justify-center bg-transparent animate-in fade-in duration-300 p-2 sm:p-4"
       onClick={onClose}
     >
       

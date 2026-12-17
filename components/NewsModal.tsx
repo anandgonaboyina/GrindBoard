@@ -204,13 +204,13 @@ export default function NewsModal() {
     <div
       data-portal-modal="true"
       onClick={() => handleAttemptClose(() => toggleNews())}
-      className="fixed inset-0 z-[100005] flex items-center justify-center p-1 sm:p-2 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100005] flex items-center justify-center p-1 sm:p-2 bg-transparent animate-in fade-in duration-200"
     >
       <div
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className={`w-full h-[96vh] md:h-[85vh] max-w-2xl rounded-2xl md:rounded-3xl shadow-2xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border transition-colors ${
-          isLight ? 'bg-slate-50 border-slate-300' : 'bg-[#090e17] border-slate-800'
+        className={`w-full h-[96vh] md:h-[85vh] max-w-2xl rounded-2xl md:rounded-3xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border transition-colors ${
+          isLight ? 'bg-slate-50 border-slate-300 ring-1 ring-black/10' : 'bg-[#090e17] border-slate-800 ring-1 ring-white/10'
         }`}
       >
         <div className={`absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r ${isLight ? 'from-blue-400 to-indigo-500' : 'from-cyan-400 to-blue-600'} z-50`} />

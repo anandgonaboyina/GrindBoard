@@ -50,14 +50,14 @@ export function FloatingNotesDockBubble({
       onPointerDown={onBubblePointerDown}
       style={{ top: dockState.y }}
       title="Click or drag inward to open • Drag up/down to move along edge"
-      className={`fixed z-[9999] pointer-events-auto flex items-center gap-1.5 py-2 shadow-[0_12px_34px_rgba(0,0,0,0.5)] backdrop-blur-xl border cursor-grab active:cursor-grabbing select-none touch-none transition-shadow group ${
+      className={`fixed z-[9999] pointer-events-auto flex items-center gap-1.5 py-2 border cursor-grab active:cursor-grabbing select-none touch-none transition-colors group ${
         isLeft
           ? 'left-1.5 pl-2.5 pr-1.5 rounded-r-full rounded-l-2xl flex-row'
           : 'right-1.5 pr-2.5 pl-1.5 rounded-l-full rounded-r-2xl flex-row-reverse'
       } ${
         isLight
-          ? 'bg-white/95 border-slate-300 text-slate-800 hover:border-sky-400'
-          : 'bg-slate-900/95 border-sky-400/50 text-slate-100 hover:border-sky-300 shadow-[0_0_24px_rgba(56,189,248,0.28)]'
+          ? 'bg-white/98 border-slate-300 ring-1 ring-black/10 text-slate-800 hover:border-sky-400'
+          : 'bg-slate-900/98 border-sky-400/50 ring-1 ring-sky-400/20 text-slate-100 hover:border-sky-300'
       }`}
     >
       <div

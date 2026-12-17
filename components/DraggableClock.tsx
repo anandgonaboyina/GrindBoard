@@ -245,7 +245,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9998] bg-black/25 backdrop-blur-[1px] touch-none"
+            className="fixed inset-0 z-[9998] bg-transparent touch-none"
             onPointerDown={(e) => {
               backdropPointerDownRef.current = e.target === e.currentTarget;
             }}
@@ -265,7 +265,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
             <div
               onClick={(e) => e.stopPropagation()}
               style={{ left: menuCoords.x, top: menuCoords.y }}
-              className="fixed w-[230px] rounded-2xl border border-white/15 bg-slate-950/92 backdrop-blur-xl p-2 shadow-[0_18px_45px_rgba(0,0,0,0.65)] text-white flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
+              className="fixed w-[230px] rounded-2xl border border-white/15 ring-1 ring-white/10 bg-slate-950/96 p-2 text-white flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150"
             >
               <div className="flex items-center justify-between px-2 py-1 border-b border-white/10 mb-0.5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-sky-300 flex items-center gap-1.5">

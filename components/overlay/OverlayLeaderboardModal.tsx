@@ -60,7 +60,7 @@ export default function OverlayLeaderboardModal({
         ref={cardRef}
         data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className="pointer-events-auto relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/45 bg-[#040b1a]/95 backdrop-blur-2xl text-white shadow-[0_0_60px_rgba(245,158,11,0.22)] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="pointer-events-auto relative w-full max-w-4xl h-[84dvh] rounded-2xl border border-amber-400/45 ring-1 ring-amber-400/15 bg-[#040b1a]/98 text-white flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#051026]/80 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -100,7 +100,7 @@ export default function OverlayLeaderboardModal({
             e.stopPropagation();
             setSelectedImageOverlay(null);
           }}
-          className="fixed inset-0 z-[10000] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10000] bg-transparent flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

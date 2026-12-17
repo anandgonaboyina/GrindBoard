@@ -556,10 +556,10 @@ export default function StatsModal() {
       <div
         ref={modalCardRef}
         data-overlay-interactive="true"
-        className={`pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col border transition-colors ${
+        className={`pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] rounded-2xl md:rounded-3xl overflow-hidden flex flex-col border transition-colors ${
           isLight
-            ? 'bg-slate-50 border-slate-200 text-slate-900'
-            : 'bg-[#0f172a] border-slate-700/80 text-slate-100'
+            ? 'bg-slate-50 border-slate-300 ring-1 ring-black/10 text-slate-900'
+            : 'bg-[#0f172a] border-slate-700/80 ring-1 ring-white/10 text-slate-100'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -705,7 +705,7 @@ export default function StatsModal() {
           aria-modal="true"
           data-portal-modal="true"
           aria-label={`${viewingFriend.username}'s Timetable`}
-          className="fixed inset-0 z-[10005] flex flex-col items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-[10005] flex flex-col items-center justify-center p-2 sm:p-4 bg-transparent animate-in fade-in"
           onClick={() => setShowFriendTimetable(false)}
         >
           <div

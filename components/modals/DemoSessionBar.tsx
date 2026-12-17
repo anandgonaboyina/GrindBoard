@@ -89,7 +89,7 @@ export default function DemoSessionBar({ isDashboardReady = true }: DemoSessionB
     <>
       {isCentered && (
         <div
-          className="fixed inset-0 z-[9984] bg-slate-950/60 backdrop-blur-sm transition-opacity duration-300"
+          className="fixed inset-0 z-[9984] bg-transparent transition-opacity duration-300"
           aria-hidden="true"
         />
       )}
@@ -101,8 +101,8 @@ export default function DemoSessionBar({ isDashboardReady = true }: DemoSessionB
           aria-label="Demo session countdown"
           className={`fixed z-[9985] pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isCentered
-              ? 'top-1/2 right-1/2 translate-x-1/2 -translate-y-1/2 w-[calc(100vw-32px)] max-w-sm rounded-3xl bg-slate-900/95 border border-slate-800 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] backdrop-blur-2xl'
-              : 'top-[46px] right-2 sm:top-3 sm:right-3 translate-x-0 translate-y-0 rounded-full bg-slate-950/90 border border-slate-800 px-3 py-1.5 backdrop-blur-xl shadow-[0_8px_30px_rgba(0,0,0,0.65)]'
+              ? 'top-1/2 right-1/2 translate-x-1/2 -translate-y-1/2 w-[calc(100vw-32px)] max-w-sm rounded-3xl bg-slate-900/98 border border-slate-800 ring-1 ring-white/10 p-5 sm:p-6'
+              : 'top-[46px] right-2 sm:top-3 sm:right-3 translate-x-0 translate-y-0 rounded-full bg-slate-950/95 border border-slate-800 ring-1 ring-white/10 px-3 py-1.5'
           }`}
         >
           {isCentered ? (

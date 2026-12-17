@@ -92,14 +92,14 @@ export default function ConfirmationModal({
     <div data-confirmation-modal="true" data-portal-modal="true" className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
-        className={`absolute inset-0 bg-black/50 backdrop-blur-sm ${isLoading ? 'cursor-not-allowed' : ''}`}
+        className={`absolute inset-0 bg-transparent ${isLoading ? 'cursor-not-allowed' : ''}`}
         onClick={handleClose}
       />
 
       {/* Modal */}
       <div
         data-overlay-interactive="true"
-        className={`relative w-full max-w-sm rounded-2xl border shadow-2xl overflow-hidden flex flex-col transform transition-all animate-in fade-in zoom-in-95 duration-200 backdrop-blur-xl ${isDark ? "bg-black/60 border-white/10 shadow-black/50" : "bg-white/70 border-white/40 shadow-xl"
+        className={`relative w-full max-w-sm rounded-2xl border overflow-hidden flex flex-col transform transition-all animate-in fade-in zoom-in-95 duration-200 ${isDark ? "bg-slate-950/98 border-white/15 ring-1 ring-white/10" : "bg-white/98 border-slate-300 ring-1 ring-black/10"
           }`}
       >
         {/* Header */}

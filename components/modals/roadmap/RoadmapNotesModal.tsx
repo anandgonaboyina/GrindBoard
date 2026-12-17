@@ -915,7 +915,7 @@ export default function RoadmapNotesModal({
     <div
       className={
         isMobileModal
-          ? 'fixed inset-0 z-[9999] bg-black/65 backdrop-blur-sm p-2 sm:p-4 flex items-center justify-center pointer-events-auto animate-in fade-in duration-200'
+          ? 'fixed inset-0 z-[9999] bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto animate-in fade-in duration-200'
           : 'fixed inset-0 z-[9999] pointer-events-none animate-in fade-in zoom-in-95 duration-200'
       }
     >
@@ -969,7 +969,7 @@ export default function RoadmapNotesModal({
           snapMaximizeHint
             ? 'border-sky-400 ring-2 ring-sky-400/60'
             : isLight ? 'border-slate-300/90' : 'border-slate-700/90'
-        } ${isLight ? 'bg-white' : 'bg-[#0f172a]'} shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden`}
+        } ${isLight ? 'bg-white ring-1 ring-black/10' : 'bg-[#0f172a] ring-1 ring-white/10'} overflow-hidden`}
       >
         {/* Top Horizontal Drag Handle Bar (desktop / overlay only — supports drag-up maximize & drag-down restore) */}
         {!isMobileModal && (

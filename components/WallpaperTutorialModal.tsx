@@ -85,9 +85,9 @@ export default function WallpaperTutorialModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 bg-black/75 backdrop-blur-md z-[99995] pointer-events-auto flex items-center justify-center p-3 sm:p-5 select-none animate-in fade-in duration-200"
+      className="fixed inset-0 bg-transparent z-[99995] pointer-events-auto flex items-center justify-center p-3 sm:p-5 select-none animate-in fade-in duration-200"
     >
-      <div className="relative z-[100000] bg-[#071022] border border-sky-400/40 rounded-3xl max-w-2xl w-full p-4 sm:p-6 shadow-[0_0_60px_rgba(14,165,233,0.28)] flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto custom-scrollbar text-white">
+      <div className="relative z-[100000] bg-[#071022] border border-sky-400/40 ring-1 ring-sky-400/15 rounded-3xl max-w-2xl w-full p-4 sm:p-6 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto custom-scrollbar text-white">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 pb-3 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">

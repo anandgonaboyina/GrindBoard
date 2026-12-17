@@ -390,8 +390,8 @@ export default function Timer({
 
       {/* 3-Hour Deadman Switch */}
       {showStillWorkingPrompt && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm">
-          <div className="bg-zinc-900 border border-amber-500/40 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl">
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-transparent">
+          <div className="bg-zinc-900 border border-amber-500/40 ring-1 ring-amber-500/20 rounded-2xl p-6 max-w-sm w-full mx-4">
             <div className="text-center mb-4">
               <div className="text-3xl mb-2">⏳</div>
               <h3 className="text-white font-bold text-lg">Are you still working?</h3>
@@ -436,8 +436,8 @@ function TargetClockModal({ isOpen, onClose, initialHr, initialMin, initialAmPm,
   const diff = Math.min(720, Math.floor((t.getTime() - Date.now()) / 60000));
 
   return createPortal(
-    <div data-pill-keep-open="true" className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fadeIn select-none">
-      <div className="bg-[#121218] border border-sky-500/30 w-full max-w-xs rounded-2xl p-4 shadow-2xl text-white flex flex-col gap-3">
+    <div data-pill-keep-open="true" className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-transparent animate-fadeIn select-none">
+      <div className="bg-[#121218] border border-sky-500/35 ring-1 ring-white/10 w-full max-w-xs rounded-2xl p-4 text-white flex flex-col gap-3">
         <div className="flex items-center justify-between border-b border-white/10 pb-2">
           <div className="flex items-center gap-2"><Clock size={18} className="text-sky-400" /><h3 className="text-sm font-black uppercase tracking-wider text-white">Set Target End Time</h3></div>
           <button onClick={onClose} className="p-1 text-white/50 hover:text-white rounded-lg"><X size={16} /></button>

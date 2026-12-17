@@ -1138,7 +1138,7 @@ export default function RoadmapManager() {
     <>
       {!fullScreenNote && (
         <div className={`fixed inset-0 sm:inset-2 md:inset-3 z-[1000] flex items-center justify-center animate-in fade-in duration-200 pointer-events-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
-          <div data-overlay-interactive="true" className={`pointer-events-auto relative w-full h-[90vh] md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200' : 'bg-[#090e17] sm:border sm:border-slate-800'}`}>
+          <div data-overlay-interactive="true" className={`pointer-events-auto relative w-full h-[90vh] md:max-w-6xl flex flex-col rounded-none sm:rounded-2xl overflow-hidden animate-in zoom-in-95 duration-200 font-sans ${isLight ? 'bg-slate-50 sm:border sm:border-slate-200 ring-1 ring-black/10' : 'bg-[#090e17] sm:border sm:border-slate-800 ring-1 ring-white/10'}`}>
 
         {/* --- HEADER --- */}
         <div className={`px-3 sm:px-5 py-2.5 sm:py-3 border-b shrink-0 flex justify-between items-center gap-2 relative z-50 ${isLight ? 'border-slate-200 bg-white' : 'border-slate-800 bg-[#0f172a]'}`}>
@@ -1604,8 +1604,8 @@ export default function RoadmapManager() {
 
       {/* --- POLISHED SWITCHER MODAL --- */}
       {isRoadmapSwitcherOpen && (
-        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs" onClick={() => setIsRoadmapSwitcherOpen(false)}>
-          <div data-overlay-interactive="true" className={`rounded-2xl p-4 sm:p-5 w-full sm:w-[440px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`} onClick={e => e.stopPropagation()}>
+        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-transparent" onClick={() => setIsRoadmapSwitcherOpen(false)}>
+          <div data-overlay-interactive="true" className={`rounded-2xl p-4 sm:p-5 w-full sm:w-[440px] border ${isLight ? 'bg-white border-slate-200 ring-1 ring-black/10' : 'bg-slate-900 border-slate-700 ring-1 ring-white/10'}`} onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h2 className={`text-sm sm:text-base font-black uppercase tracking-wider ${isLight ? 'text-slate-800' : 'text-white'}`}>Your Plans</h2>
               <button onClick={() => setIsRoadmapSwitcherOpen(false)} className={`p-1.5 rounded-lg transition-colors ${isLight ? 'text-slate-400 hover:bg-slate-100' : 'text-slate-500 hover:bg-slate-800'}`}>
@@ -1671,8 +1671,8 @@ export default function RoadmapManager() {
 
       {/* --- EDIT TITLE MODAL --- */}
       {editingNode && (
-        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-black/40 backdrop-blur-xs">
-          <div data-overlay-interactive="true" className={`rounded-2xl p-5 w-full sm:w-[400px] shadow-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'}`}>
+        <div data-portal-modal="true" className="fixed inset-0 z-[2000] pointer-events-auto flex items-center justify-center p-3 bg-transparent">
+          <div data-overlay-interactive="true" className={`rounded-2xl p-5 w-full sm:w-[400px] border ${isLight ? 'bg-white border-slate-200 ring-1 ring-black/10' : 'bg-slate-900 border-slate-700 ring-1 ring-white/10'}`}>
             <h2 className={`text-base font-black mb-4 ${isLight ? 'text-slate-800' : 'text-white'}`}>Edit Title</h2>
             <input
               type="text"
