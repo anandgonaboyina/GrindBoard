@@ -21,7 +21,7 @@ export const manualData = [
   },
   {
     "title": "3. Account & Cloud Sync (Connect Tab)",
-    "content": "Go to **Settings → Connect & Ranks** after login.\n\nInside the Connect tab there are four sub-tabs: **Profile**, **Friends**, **News**, **Ranks**.\n\n### Profile Tab\n- Displays your username and a green **Sync Active** badge when cloud sync is working.\n- **Avatar:** Paste any public image URL (e.g. from imgur) → Save. The image updates everywhere including the loading screen.\n- **Alias:** Unlock with your password → set a nickname shown on the leaderboard instead of your real username.\n- **Sign Out** and **Delete Account** are both here. Delete requires unlocking first.\n\n> ⚠️ **90-Day Inactivity Warning:** Accounts with no logins for 90 days are **permanently deleted** along with all data. Export your backup regularly via **Settings → Data & Backup**.\n\n---"
+    "content": "Go to **Settings → Connect & Ranks** after login.\n\nInside the Connect tab there are four sub-tabs: **Profile**, **Friends**, **News**, **Ranks**.\n\n### Profile Tab\n- Displays your username and a green **Sync Active** badge when cloud sync is working.\n- **Avatar:** Paste any public image URL (e.g. from imgur) → Save. The image updates everywhere including the loading screen.\n- **Alias:** Unlock with your password → set a nickname shown on the leaderboard instead of your real username.\n- **Sign Out** and **Delete Account** are both here. Delete requires unlocking first.\n\n---"
   },
   {
     "title": "4. Focus Timer",

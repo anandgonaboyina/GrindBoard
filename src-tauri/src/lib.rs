@@ -31,6 +31,7 @@ const OVERLAY_INIT_SCRIPT: &str =
 
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
+const ADMIN_WINDOW_LABEL: &str = "admin";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -500,6 +501,15 @@ fn resolve_idle_overlay_url(app: &AppHandle) -> tauri::Url {
         format!("{}/idle-overlay", base.as_str().trim_end_matches('/'))
             .parse()
             .expect("valid idle overlay URL")
+    })
+}
+
+fn resolve_admin_url(app: &AppHandle) -> tauri::Url {
+    let base = resolve_target_url_handle(app);
+    base.join("admin").unwrap_or_else(|_| {
+        format!("{}/admin", base.as_str().trim_end_matches('/'))
+            .parse()
+            .expect("valid admin URL")
     })
 }
 
@@ -3246,6 +3256,49 @@ async fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn open_admin_window(app: AppHandle) -> Result<(), String> {
+    win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
+    let _ = reconcile_overlay_window(&app, false);
+
+    if let Some(existing) = app.get_webview_window(ADMIN_WINDOW_LABEL) {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = resolve_admin_url(&app);
+    let data_dir = resolve_webview_data_dir_handle(&app);
+
+    let win = WebviewWindowBuilder::new(&app, ADMIN_WINDOW_LABEL, WebviewUrl::External(url))
+        .title("GrindBoard Admin Console")
+        .decorations(true)
+        .transparent(false)
+        .resizable(true)
+        .inner_size(1220.0, 820.0)
+        .min_inner_size(820.0, 600.0)
+        .center()
+        .focused(true)
+        .visible(true)
+        .data_directory(data_dir)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .build()
+        .map_err(|e| format!("Failed creating admin window: {e}"))?;
+
+    win_wallpaper::configure_webview_defaults(&win, false);
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_admin_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(ADMIN_WINDOW_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
 fn reconcile_overlay_window(app: &AppHandle, defer_window_ops: bool) -> Result<(), String> {
     let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
@@ -3524,6 +3577,8 @@ pub fn run() {
             show_idle_overlay,
             reveal_idle_overlay,
             hide_idle_overlay,
+            open_admin_window,
+            close_admin_window,
         ])
         .setup(|app| {
             let app_handle = app.handle();

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import AdminNewsManager from '@/components/admin/News/AdminNewsManager';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
 type AdminTab = 'plans' | 'offer' | 'coupons' | 'users' | 'news';
 
@@ -196,6 +197,13 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('tauri-overlay-transparent');
+      document.body.classList.remove('tauri-overlay-transparent');
+      document.documentElement.style.background = '#020617';
+      document.body.style.background = '#020617';
+      document.body.style.overflow = 'auto';
+    }
     void loadAdminData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -413,13 +421,27 @@ export default function AdminPage() {
       <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-950/90 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Dashboard</span>
-            </Link>
+            {isTauriDesktop() &&
+            typeof window !== 'undefined' &&
+            (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+              .__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'admin' ? (
+              <button
+                type="button"
+                onClick={() => void tauriInvoke('close_admin_window')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Close</span>
+              </button>
+            ) : (
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Dashboard</span>
+              </Link>
+            )}
             <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-sky-400" />
               <span>GrindBoard Admin Console</span>

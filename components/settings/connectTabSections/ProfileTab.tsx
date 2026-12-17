@@ -22,6 +22,7 @@ import AuthModal from '@/components/auth/AuthModal';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useBillingStore } from '@/store/billingStore';
@@ -84,6 +85,15 @@ export default function ProfileTab({
   const [showAliasPassword, setShowAliasPassword] = useState(false);
   const [aliasUnlockLoading, setAliasUnlockLoading] = useState(false);
   const [aliasUnlockError, setAliasUnlockError] = useState('');
+
+  const openAdminConsole = () => {
+    useDashboardStore.setState({ isSettingsOpen: false });
+    if (isTauriDesktop()) {
+      void tauriInvoke('open_admin_window');
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/admin');
+    }
+  };
 
   useEffect(() => {
     setDemoNameInput(demoDisplayName || username || 'Guest Grinder');
@@ -510,14 +520,15 @@ export default function ProfileTab({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {!effectiveDemoMode && (isAdminUser || billingEntitlement.isAdmin) && (
-              <a
-                href="/admin"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-xs font-bold text-sky-300 transition-colors"
+              <button
+                type="button"
+                onClick={openAdminConsole}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-xs font-bold text-sky-300 transition-colors cursor-pointer"
                 title="Open Admin Console"
               >
                 <ShieldAlert className="w-3.5 h-3.5 text-sky-400" />
                 <span className="hidden sm:inline">Admin Console</span>
-              </a>
+              </button>
             )}
             {!effectiveDemoMode && (
               <button
@@ -725,12 +736,13 @@ export default function ProfileTab({
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {(isAdminUser || billingEntitlement.isAdmin) && (
-                <a
-                  href="/admin"
-                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-sky-500/35 text-xs font-bold text-sky-400 transition-colors"
+                <button
+                  type="button"
+                  onClick={openAdminConsole}
+                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-sky-500/35 text-xs font-bold text-sky-400 transition-colors cursor-pointer"
                 >
                   Admin Console
-                </a>
+                </button>
               )}
               <button
                 type="button"
@@ -901,17 +913,18 @@ export default function ProfileTab({
             <div className="flex items-start gap-2 text-[11px] text-slate-400 min-w-0">
               <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <p>
-                Accounts inactive for 90 days are automatically purged. Export backups regularly.
+                Your account and data remain saved unless deleted manually. Export backups regularly.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {(isAdminUser || billingEntitlement.isAdmin) && (
-                <a
-                  href="/admin"
-                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-sky-400"
+                <button
+                  type="button"
+                  onClick={openAdminConsole}
+                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-sky-400 cursor-pointer"
                 >
                   Admin Console
-                </a>
+                </button>
               )}
               <button
                 type="button"

@@ -9,7 +9,7 @@ import { syncNewsMediaCache } from '@/lib/newsMediaCache';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { getEmbedVideoUrl } from '@/components/NewsCardStack';
 import { isDemoSessionActive } from '@/lib/demoSession';
-import { isTauriDesktop } from '@/lib/desktopOverlay';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
 interface NewsPost extends AdminNewsPost {
   mediaUrl?: string; // Kept for backward compatibility with older posts
@@ -231,7 +231,18 @@ export default function NewsModal() {
             {isAdmin && (
               <>
               <p className="text-green-400 font-bold bg-white p-1 rounded-xl" >Admin : </p>
-              <button onClick={() => { toggleNews(); router.push('/admin'); }} className={`p-1.5 md:p-2 rounded-xl transition-colors ${isLight ? 'hover:bg-emerald-50 text-emerald-600' : 'hover:bg-slate-800 text-emerald-400'}`} title="Add News">
+              <button
+                onClick={() => {
+                  toggleNews();
+                  if (isTauriDesktop()) {
+                    void tauriInvoke('open_admin_window');
+                  } else {
+                    router.push('/admin');
+                  }
+                }}
+                className={`p-1.5 md:p-2 rounded-xl transition-colors ${isLight ? 'hover:bg-emerald-50 text-emerald-600' : 'hover:bg-slate-800 text-emerald-400'}`}
+                title="Add News"
+              >
                 <Plus className="w-4 h-4 md:w-5 md:h-5" />
               </button>
               </>
