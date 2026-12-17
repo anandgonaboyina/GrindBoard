@@ -797,10 +797,10 @@ export default function ProfileTab({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-200">Billing &amp; Past Passes</span>
                   <a
-                    href="mailto:support@grindboard.app?subject=GrindBoard%20Billing%20Support"
+                    href="mailto:anandgonaboyina@gmail.com?subject=GrindBoard%20Billing%20Support"
                     className="text-[11px] text-sky-400 hover:underline"
                   >
-                    Billing support: support@grindboard.app
+                    Billing support: anandgonaboyina@gmail.com
                   </a>
                 </div>
 

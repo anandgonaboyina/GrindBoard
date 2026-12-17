@@ -51,7 +51,7 @@ export default function PrivacyPage() {
           <section className="space-y-2 text-sm text-slate-300 leading-relaxed">
             <h2 className="text-base font-bold text-white">3. Payments &amp; Security</h2>
             <p>
-              Card, UPI, and international payment details are processed securely through PCI-DSS compliant payment partners (Razorpay). GrindBoard never stores raw card numbers or UPI PINs on its servers.
+              Direct UPI pass activations only require payment verification details (such as your UTR transaction ID and screenshot sent to our support email). When automated checkout is enabled, card, UPI, and online payment details are processed securely through PCI-DSS compliant payment partners (Razorpay). GrindBoard never stores raw card numbers or UPI PINs on its servers.
             </p>
           </section>
 
@@ -66,8 +66,8 @@ export default function PrivacyPage() {
             <h2 className="text-base font-bold text-white">5. Privacy Contact</h2>
             <p>
               Questions or data removal requests can be directed to{' '}
-              <a href="mailto:support@grindboard.app" className="text-sky-400 hover:underline">
-                support@grindboard.app
+              <a href="mailto:anandgonaboyina@gmail.com" className="text-sky-400 hover:underline">
+                anandgonaboyina@gmail.com
               </a>
               .
             </p>

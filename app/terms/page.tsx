@@ -51,7 +51,7 @@ export default function TermsPage() {
           <section className="space-y-2 text-sm text-slate-300 leading-relaxed">
             <h2 className="text-base font-bold text-white">3. One-Time Prepaid Passes</h2>
             <p>
-              Paid tiers (<strong>Plus</strong> and <strong>Pro</strong>) are sold strictly as <strong>One-Time Prepaid Passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime) in INR (₹) or USD ($). Every pass expires cleanly at the end of its prepaid period with zero automatic charges, and your stored Notes, Roadmaps, and focus history remain safely preserved.
+              Paid tiers (<strong>Plus</strong> and <strong>Pro</strong>) are sold strictly as <strong>One-Time Prepaid Passes</strong> (1 Month, 6 Months, 1 Year, or Lifetime) with zero automatic charges or recurring billing. Until automated online checkout opens, passes are purchased via Direct UPI payment in INR (₹) and activated manually once your payment screenshot and UTR ID are verified via email. Every pass expires cleanly at the end of its prepaid period while your stored Notes, Roadmaps, and focus history remain safely preserved.
             </p>
           </section>
 
@@ -66,8 +66,8 @@ export default function TermsPage() {
             <h2 className="text-base font-bold text-white">5. Contact</h2>
             <p>
               For legal or billing questions, contact us at{' '}
-              <a href="mailto:support@grindboard.app" className="text-sky-400 hover:underline">
-                support@grindboard.app
+              <a href="mailto:anandgonaboyina@gmail.com" className="text-sky-400 hover:underline">
+                anandgonaboyina@gmail.com
               </a>{' '}
               or via{' '}
               <a

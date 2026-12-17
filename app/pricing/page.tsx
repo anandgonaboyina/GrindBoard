@@ -55,7 +55,7 @@ export default function PricingPage() {
 
       <footer className="border-t border-slate-800/80 bg-slate-950 py-6">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
-          <span>GrindBoard · Prepaid SaaS Passes (INR &amp; USD)</span>
+          <span>GrindBoard · One-Time Prepaid Passes (No Auto-Renewal)</span>
           <div className="flex items-center gap-4">
             <Link href="/terms" className="hover:text-white transition-colors">
               Terms

@@ -53,7 +53,7 @@ export default function RefundPage() {
           <section className="space-y-2 text-sm text-slate-300 leading-relaxed">
             <h2 className="text-base font-bold text-white">3. Processing Time</h2>
             <p>
-              Approved refunds are initiated within 48 hours and credited back to the original payment method (UPI, card, netbanking, or international card) within <strong>5–7 business days</strong>, depending on your bank or card issuer.
+              Approved refunds (for manual UPI transfers or automated checkout orders) are initiated within 48 hours and credited back to the original payment method / UPI account within <strong>5–7 business days</strong>, depending on your bank or payment provider.
             </p>
           </section>
 
@@ -61,10 +61,10 @@ export default function RefundPage() {
             <h2 className="text-base font-bold text-white">4. How to Request a Refund</h2>
             <p>
               Email{' '}
-              <a href="mailto:support@grindboard.app" className="text-sky-400 hover:underline">
-                support@grindboard.app
+              <a href="mailto:anandgonaboyina@gmail.com" className="text-sky-400 hover:underline">
+                anandgonaboyina@gmail.com
               </a>{' '}
-              with your registered account username/email and payment order ID (`providerOrderId`).
+              with your registered account username/email and your UPI UTR transaction ID or payment order ID.
             </p>
           </section>
         </article>
