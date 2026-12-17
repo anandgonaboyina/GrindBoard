@@ -234,7 +234,11 @@ export default function OverlayFullModals({
       if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
+      if (
+        target.closest('[data-portal-modal="true"]') ||
+        target.closest('[data-confirmation-modal="true"]') ||
+        target.closest('[data-companion-trigger="true"]')
+      ) {
         return;
       }
       if (isTasksOpen && tasksCardRef.current && !tasksCardRef.current.contains(target)) {

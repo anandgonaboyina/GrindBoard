@@ -56,8 +56,16 @@ export default function SettingsModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-0 md:p-6 transition-opacity duration-300">
-      <div className={`w-full h-full md:h-auto md:max-h-[90vh] md:max-w-4xl flex flex-col relative transition-transform duration-300 transform scale-100 shadow-2xl ${isDark ? 'bg-[#0f0f13]' : 'bg-slate-50'} md:rounded-3xl overflow-hidden`}>
+    <div
+      data-portal-modal="true"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 md:p-6 transition-opacity duration-300"
+      onClick={onClose}
+    >
+      <div
+        data-overlay-interactive="true"
+        onClick={(e) => e.stopPropagation()}
+        className={`pointer-events-auto w-full h-full md:h-auto md:max-h-[90vh] md:max-w-4xl flex flex-col relative transition-transform duration-300 transform scale-100 shadow-2xl ${isDark ? 'bg-[#0f0f13]' : 'bg-slate-50'} rounded-2xl md:rounded-3xl overflow-hidden`}
+      >
         
         {/* Header - Very compact on mobile */}
         <div className={`flex items-center gap-2 md:gap-3 px-2 py-2 md:px-6 md:py-4 border-b shrink-0 ${isDark ? 'border-white/10 bg-black/20' : 'border-black/5 bg-white/50'}`}>

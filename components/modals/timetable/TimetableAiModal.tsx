@@ -122,12 +122,14 @@ export default function TimetableAiModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9998] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 animate-in fade-in duration-150"
+      data-portal-modal="true"
+      className="fixed inset-0 z-[100000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
+        data-overlay-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-[96vw] sm:max-w-2xl max-h-[88dvh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
+        className={`pointer-events-auto relative w-full max-w-[96vw] sm:max-w-2xl max-h-[88dvh] overflow-hidden rounded-2xl border shadow-2xl flex flex-col ${
           isDark
             ? 'bg-[#0a0d16]/95 border-violet-400/35 text-white'
             : 'bg-white/95 border-slate-300 text-slate-900'

@@ -200,9 +200,29 @@ export default function TimetableStatsModal({ isOpen, onClose, isDark = true }: 
   // Keep "current time" fresh while the modal is open (drives the Left / Slots views)
   useEffect(() => {
     if (!isOpen) return;
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+      window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (showSettings) {
+          setShowSettings(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
     const id = setInterval(() => setNowMins(getNowMinutes()), 30000);
-    return () => clearInterval(id);
-  }, [isOpen]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      clearInterval(id);
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+      }
+    };
+  }, [isOpen, onClose, showSettings]);
   
   const { timetableCategories, setTimetableCategories, timetableGrid, weekdayTimes, weekendTimes, timetableStartTime, timetableWeekendStartTime } = useTimetableStore();
   
@@ -534,8 +554,16 @@ export default function TimetableStatsModal({ isOpen, onClose, isDark = true }: 
   const TABS = ["Today's Schedule", "Weekly Overview", "Target vs Time Done"];
 
   return (
-    <div className="fixed mt-1 left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 h-[90dvh] w-[98vw] md:w-[60vw] md:h-[90dvh] rounded-xl overflow-hidden z-[99999] flex items-center justify-center p-0 sm:p-4 bg-transparent animate-in fade-in duration-200">
-      <div className={`w-full max-w-5xl h-[90dvh] sm:h-[90vh] md:h-[85vh] flex flex-col sm:rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 border-0 sm:border ${isDark ? 'bg-[#0f0f13] sm:border-white/10' : 'bg-slate-50 sm:border-black/10'}`} onClick={e => e.stopPropagation()}>
+    <div
+      data-portal-modal="true"
+      onClick={onClose}
+      className="fixed inset-0 z-[100000] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        data-overlay-interactive="true"
+        className={`pointer-events-auto w-full max-w-5xl h-[92dvh] sm:h-[88dvh] max-h-[880px] flex flex-col rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 border ${isDark ? 'bg-[#0f0f13] border-white/15' : 'bg-slate-50 border-black/15'}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Header */}
         <div className={`flex items-center justify-between px-3 md:px-6 py-3 md:py-4 border-b shrink-0 ${isDark ? 'border-white/10 bg-black/20' : 'border-black/5 bg-white/50'}`}>
