@@ -5,11 +5,14 @@ import {
   CalendarCheck,
   Check,
   Clock,
+  Copy,
   Crown,
   ExternalLink,
   Loader2,
+  Mail,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Tag,
   X,
@@ -20,7 +23,10 @@ import { isDemoSessionActive } from '@/lib/demoSession';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { loadRazorpayCheckoutScript } from '@/lib/razorpayClient';
 import {
+  DEFAULT_MANUAL_SUPPORT_EMAIL,
   DURATION_META,
+  GRINDBOARD_UPI_ID,
+  GRINDBOARD_UPI_PAYEE_NAME,
   computePreviewExpiryDate,
   formatCurrencyAmount,
   formatOfferCountdownParts,
@@ -115,12 +121,16 @@ export default function PricingSection({
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [refreshingPass, setRefreshingPass] = useState(false);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverClockOffsetMs);
 
   const summaryRef = useRef<HTMLDivElement>(null);
   const couponTouchedRef = useRef(false);
   const inDemo = typeof window !== 'undefined' && isDemoSessionActive();
   const inTauriDesktop = typeof window !== 'undefined' && isTauriDesktop();
+  const canCheckout = Boolean(billingMode.canCheckout);
+  const manualSupportEmail = billingMode.manualSupportEmail || DEFAULT_MANUAL_SUPPORT_EMAIL;
   const usdCheckoutEnabled =
     billingMode.usdEnabled || process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true';
 
@@ -208,16 +218,18 @@ export default function PricingSection({
   };
 
   useEffect(() => {
-    if (!inDemo) {
+    if (!inDemo && canCheckout) {
       const activeCode =
         couponInput.trim() ||
         (!couponTouchedRef.current && spotlightLive && spotlight?.offerCouponCode
           ? spotlight.offerCouponCode
           : '');
       void refreshServerQuote(activeCode);
+    } else {
+      setQuote(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlan, durationKey, currency, plans, spotlightLive, spotlight?.offerCouponCode]);
+  }, [canCheckout, selectedPlan, durationKey, currency, plans, spotlightLive, spotlight?.offerCouponCode]);
 
   const currentRank = getTierRank(userEntitlement.effectivePlan);
   const selectedPlanBreakdown = useMemo(
@@ -245,6 +257,13 @@ export default function PricingSection({
 
   const handlePayWithRazorpay = async () => {
     setStatusMessage(null);
+    if (!canCheckout) {
+      setStatusMessage({
+        type: 'err',
+        text: 'Automated checkout is not active right now. Pay via UPI and email your screenshot for manual activation.',
+      });
+      return;
+    }
     if (inDemo) {
       setAuthModalOpen(true);
       return;
@@ -568,6 +587,11 @@ export default function PricingSection({
         </div>
 
         <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+          {canCheckout && billingMode.isSandbox && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+              Test Mode · Sandbox
+            </span>
+          )}
           {!compact && (
             <span className="hidden xl:inline text-[11px] text-slate-400">
               One-Time Prepaid Pass · No Auto-Renewal
@@ -785,28 +809,205 @@ export default function PricingSection({
         })}
       </div>
 
-      {/* Streamlined Checkout Summary Panel */}
-      {activePaidPlanConfig && activePaidPlanConfig.planId !== 'free' && (
-        <div
-          ref={summaryRef}
-          className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"
-        >
-          {/* Left: Selected Pass Summary, Expiry Preview & Promo Code */}
-          <div className="lg:col-span-7 space-y-3 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
-                Razorpay Prepaid
-              </span>
-              {billingMode.isTestMode && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
-                  Test Mode
-                </span>
-              )}
-              <h4 className="text-sm sm:text-base font-bold text-white">
-                GrindBoard {activePaidPlanConfig.displayName} ·{' '}
-                {DURATION_META.find((d) => d.key === durationKey)?.label}
-              </h4>
+      {/* Streamlined Checkout / Direct UPI Payment Panel */}
+      {activePaidPlanConfig && activePaidPlanConfig.planId !== 'free' && (() => {
+        const durLabel = DURATION_META.find((d) => d.key === durationKey)?.label || durationKey;
+        const inrBreakdown = getDurationPriceBreakdown(activePaidPlanConfig, durationKey, 'INR', nowMs);
+        const upiPayAmount = Math.max(1, inrBreakdown.effectivePrice);
+        const upiDeepLink = `upi://pay?pa=${encodeURIComponent(GRINDBOARD_UPI_ID)}&pn=${encodeURIComponent(
+          GRINDBOARD_UPI_PAYEE_NAME,
+        )}&am=${upiPayAmount}&cu=INR&tn=${encodeURIComponent(
+          `GrindBoard ${activePaidPlanConfig.displayName} ${durLabel}`,
+        )}`;
+        const accountLabel =
+          userEntitlement.email || userEntitlement.username || 'Not signed in (add your account email)';
+        const mailSubject = `GrindBoard Pass Activation - ${activePaidPlanConfig.displayName} (${durLabel})`;
+        const mailBody = [
+          `Hi GrindBoard Support,`,
+          ``,
+          `I have completed the UPI payment for my GrindBoard Prepaid Pass. Please activate my plan:`,
+          ``,
+          `- Account: ${accountLabel}`,
+          `- Plan: ${activePaidPlanConfig.displayName}`,
+          `- Duration: ${durLabel}`,
+          `- Amount Paid: ₹${upiPayAmount} INR`,
+          `- UTR / Transaction ID: `,
+          ``,
+          `(Remember to attach your UPI payment screenshot to this email.)`,
+        ].join('\n');
+        const mailtoHref = `mailto:${manualSupportEmail}?subject=${encodeURIComponent(
+          mailSubject,
+        )}&body=${encodeURIComponent(mailBody)}`;
+
+        if (!canCheckout) {
+          return (
+            <div
+              ref={summaryRef}
+              className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+            >
+              {/* Left: Plan Summary, UPI ID & 3 Steps */}
+              <div className="lg:col-span-7 space-y-3.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
+                    Direct UPI Payment
+                  </span>
+                  <h4 className="text-sm sm:text-base font-bold text-white">
+                    GrindBoard {activePaidPlanConfig.displayName} · {durLabel}
+                  </h4>
+                </div>
+
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Automated checkout opening soon — pay via UPI and email your screenshot for manual activation. Core features stay free.
+                </p>
+
+                <ol className="space-y-1.5 text-xs text-slate-300 list-decimal list-inside">
+                  <li>
+                    Pay the exact amount (<strong className="text-white tabular-nums">₹{upiPayAmount}</strong>) to the UPI ID below (also available in About Dev).
+                  </li>
+                  <li>
+                    Email the payment screenshot &amp; UTR ID to{' '}
+                    <span className="font-mono text-sky-300">{manualSupportEmail}</span>.
+                  </li>
+                  <li>Your {activePaidPlanConfig.displayName} pass is activated manually once verified.</li>
+                </ol>
+
+                {/* Exact INR + Copyable UPI ID */}
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                      UPI ID (Single Source · About Dev)
+                    </span>
+                    <span className="font-mono text-xs sm:text-sm font-bold text-sky-300 select-all break-all">
+                      {GRINDBOARD_UPI_ID}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          navigator.clipboard?.writeText(GRINDBOARD_UPI_ID);
+                          setCopiedUpi(true);
+                          setTimeout(() => setCopiedUpi(false), 1800);
+                        } catch {}
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      {copiedUpi ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-300">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy UPI ID</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={upiDeepLink}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-300"
+                      title="Open installed UPI app (mobile)"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>UPI App</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Exact Payable & Screenshot Email Actions */}
+              <div className="lg:col-span-5 flex flex-col gap-3 border-t lg:border-t-0 lg:border-l border-slate-800 pt-4 lg:pt-0 lg:pl-5">
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-1">
+                  <div className="text-[11px] text-slate-400">Exact Payable Amount</div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-extrabold text-white tabular-nums">
+                      ₹{upiPayAmount}
+                    </span>
+                    {inrBreakdown.hasValidOffer && (
+                      <span className="text-sm text-slate-500 line-through tabular-nums">
+                        ₹{inrBreakdown.basePrice}
+                      </span>
+                    )}
+                    <span className="text-xs text-slate-400">/ {durLabel}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {expiryPreview.isLifetime ? (
+                      <span>Lifetime Access (Never expires)</span>
+                    ) : (
+                      <span>
+                        Activates through{' '}
+                        <strong className="text-slate-200">
+                          {expiryPreview.date?.toLocaleDateString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={mailtoHref}
+                    className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm transition-colors"
+                  >
+                    <Mail className="w-4 h-4" />
+                    <span>Send Payment Screenshot</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        navigator.clipboard?.writeText(manualSupportEmail);
+                        setCopiedEmail(true);
+                        setTimeout(() => setCopiedEmail(false), 1800);
+                      } catch {}
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer"
+                    title="Copy support email address"
+                  >
+                    {copiedEmail ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="text-emerald-300">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Email</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
+          );
+        }
+
+        return (
+          <div
+            ref={summaryRef}
+            className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"
+          >
+            {/* Left: Selected Pass Summary, Expiry Preview & Promo Code */}
+            <div className="lg:col-span-7 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                  Razorpay Prepaid
+                </span>
+                {billingMode.isSandbox && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                    Test Mode · Sandbox
+                  </span>
+                )}
+                <h4 className="text-sm sm:text-base font-bold text-white">
+                  GrindBoard {activePaidPlanConfig.displayName} · {durLabel}
+                </h4>
+              </div>
 
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
               <CalendarCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -991,9 +1192,9 @@ export default function PricingSection({
               {!isSelectedTierOwnedForever &&
                 !inDemo &&
                 !(currency === 'USD' && !usdCheckoutEnabled) &&
-                billingMode.isTestMode && (
+                billingMode.isSandbox && (
                   <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
-                    Test Mode
+                    Test Mode · Sandbox
                   </span>
                 )}
             </button>
@@ -1015,7 +1216,8 @@ export default function PricingSection({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <AuthModal
         isOpen={authModalOpen}

@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { dbConnect } from '@/lib/mongodb';
-import { fulfillPaidOrder, verifyRazorpayWebhook } from '@/lib/paymentAdapter';
+import { fulfillPaidOrder, getPaymentsMode, verifyRazorpayWebhook } from '@/lib/paymentAdapter';
 import PaymentOrder from '@/models/PaymentOrder';
 
 export async function POST(request: Request) {
@@ -9,12 +9,12 @@ export async function POST(request: Request) {
     const rawBody = await request.text();
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || '';
 
-    if (!webhookSecret) {
+    if (getPaymentsMode() === 'manual' || !webhookSecret) {
       console.warn(
-        '[Razorpay Webhook] Received event but RAZORPAY_WEBHOOK_SECRET is not configured yet.',
+        '[Razorpay Webhook] Dormant: PAYMENTS_MODE is manual or RAZORPAY_WEBHOOK_SECRET is missing.',
       );
       return NextResponse.json(
-        { error: 'Webhook secret not configured yet.' },
+        { error: 'Razorpay webhooks are dormant right now.' },
         { status: 503 },
       );
     }

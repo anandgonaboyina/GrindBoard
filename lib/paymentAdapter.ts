@@ -7,12 +7,14 @@ import {
   DURATION_DAYS,
   ensurePlanConfigsSeeded,
   getEffectivePlan,
+  isUserAdmin,
   type BillingDurationKey,
 } from '@/lib/billing';
 import Coupon from '@/models/Coupon';
 import PaymentOrder, { type IPaymentOrder } from '@/models/PaymentOrder';
 
 export type PaymentProviderName = 'mock' | 'razorpay';
+export type PaymentsMode = 'manual' | 'sandbox' | 'live';
 
 export interface CreateOrderInput {
   userId: string;
@@ -30,6 +32,62 @@ export interface RazorpayOrderCreateResult {
   keyId: string;
   isTestMode: boolean;
   ready: boolean;
+}
+
+export function getPaymentsMode(): PaymentsMode {
+  const raw = (process.env.PAYMENTS_MODE || '').trim().toLowerCase();
+  if (raw === 'sandbox' || raw === 'live') return raw;
+  return 'manual';
+}
+
+export function getManualSupportEmail(): string {
+  return (process.env.MANUAL_SUPPORT_EMAIL || '').trim() || 'anandgonaboyina@gmail.com';
+}
+
+export function getBillingAccess(
+  user?: Record<string, any> | null,
+  tokenPayload?: { role?: string; username?: string } | null,
+): {
+  mode: PaymentsMode;
+  canCheckout: boolean;
+  isSandbox: boolean;
+  manualSupportEmail: string;
+} {
+  const mode = getPaymentsMode();
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim() || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || '';
+  const hasRazorpayKeys = Boolean(keyId && keySecret);
+  const isLiveKey = keyId.startsWith('rzp_live_');
+  const hasLiveKeys = hasRazorpayKeys && isLiveKey;
+  const manualSupportEmail = getManualSupportEmail();
+
+  if (mode === 'sandbox') {
+    return {
+      mode,
+      canCheckout: hasRazorpayKeys,
+      isSandbox: true,
+      manualSupportEmail,
+    };
+  }
+
+  if (mode === 'live') {
+    return {
+      mode,
+      canCheckout: hasLiveKeys,
+      isSandbox: false,
+      manualSupportEmail,
+    };
+  }
+
+  // Default: mode === 'manual'
+  return {
+    mode: 'manual',
+    canCheckout:
+      hasRazorpayKeys &&
+      (isUserAdmin(user, tokenPayload) || process.env.NODE_ENV !== 'production'),
+    isSandbox: !isLiveKey,
+    manualSupportEmail,
+  };
 }
 
 export function hasRazorpayCredentials(): boolean {

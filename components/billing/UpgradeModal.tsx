@@ -9,6 +9,8 @@ import PricingSection from './PricingSection';
 export default function UpgradeModal() {
   const isOpen = useBillingStore((s) => s.isUpgradeModalOpen);
   const isRazorpayOpen = useBillingStore((s) => s.isRazorpayCheckoutOpen);
+  const canCheckout = useBillingStore((s) => s.billingMode.canCheckout);
+  const billingMode = useBillingStore((s) => s.billingMode);
   const targetPlan = useBillingStore((s) => s.upgradeModalPlan);
   const targetDuration = useBillingStore((s) => s.upgradeModalDuration);
   const closeUpgradeModal = useBillingStore((s) => s.closeUpgradeModal);
@@ -47,8 +49,13 @@ export default function UpgradeModal() {
               <Crown className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-white truncate">
-                GrindBoard Prepaid Passes
+              <h2 className="text-base sm:text-lg font-bold text-white truncate flex items-center gap-2">
+                <span>GrindBoard Prepaid Passes</span>
+                {canCheckout && billingMode.isSandbox && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                    Test Mode · Sandbox
+                  </span>
+                )}
               </h2>
               <p className="text-xs text-slate-400 truncate">
                 One-Time Prepaid Pass · No Auto-Renewal · Current:{' '}

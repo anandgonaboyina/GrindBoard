@@ -3,9 +3,10 @@
 import React, { useState, memo } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { BadgeCheck, Send, Briefcase, Heart, Sparkles, Coffee, Music2, Mail } from 'lucide-react';
+import { GRINDBOARD_UPI_ID } from '@/lib/billingClient';
 
 export default memo(function AboutTab() {
-  const upiId = 'gonaboyinaanandkumar@ybl';
+  const upiId = GRINDBOARD_UPI_ID;
   const [donationAmount, setDonationAmount] = useState<number | null>(100);
 
 

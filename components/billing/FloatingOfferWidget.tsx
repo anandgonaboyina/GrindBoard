@@ -23,6 +23,7 @@ export default function FloatingOfferWidget({
 }) {
   const plans = useBillingStore((s) => s.plans);
   const spotlight = useBillingStore((s) => s.spotlight);
+  const canCheckout = useBillingStore((s) => s.billingMode.canCheckout);
   const serverClockOffsetMs = useBillingStore((s) => s.serverClockOffsetMs);
   const userEntitlement = useBillingStore((s) => s.userEntitlement);
   const isUpgradeModalOpen = useBillingStore((s) => s.isUpgradeModalOpen);
@@ -134,6 +135,7 @@ export default function FloatingOfferWidget({
 
   if (
     !isDashboardReady ||
+    !canCheckout ||
     isDemoMode ||
     isDemoSessionActive() ||
     dismissedLocally ||

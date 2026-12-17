@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { DEFAULT_MANUAL_SUPPORT_EMAIL } from '@/lib/billingClient';
 import type { BillingDurationKey, PlanTierId } from '@/models/PlanConfig';
 
 export interface ClientDurationPrice {
@@ -148,7 +149,15 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
 interface BillingStoreState {
   plans: ClientPlanConfig[];
   spotlight: ActiveOfferSpotlight | null;
-  billingMode: { provider: 'mock' | 'razorpay'; isTestMode: boolean; usdEnabled: boolean };
+  billingMode: {
+    provider: 'mock' | 'razorpay';
+    paymentsMode: 'manual' | 'sandbox' | 'live';
+    canCheckout: boolean;
+    isSandbox: boolean;
+    manualSupportEmail: string;
+    isTestMode: boolean;
+    usdEnabled: boolean;
+  };
   serverClockOffsetMs: number;
   userEntitlement: UserEntitlementState;
   loaded: boolean;
@@ -178,6 +187,10 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
   spotlight: null,
   billingMode: {
     provider: 'razorpay',
+    paymentsMode: 'manual',
+    canCheckout: false,
+    isSandbox: true,
+    manualSupportEmail: DEFAULT_MANUAL_SUPPORT_EMAIL,
     isTestMode: false,
     usdEnabled: process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true',
   },

@@ -6,7 +6,11 @@ import {
   extractActiveSpotlight,
   sanitizePlanConfigForClient,
 } from '@/lib/billing';
-import { getActivePaymentProvider, isRazorpayTestMode } from '@/lib/paymentAdapter';
+import {
+  getActivePaymentProvider,
+  getBillingAccess,
+  isRazorpayTestMode,
+} from '@/lib/paymentAdapter';
 import NoteDoc from '@/models/NoteDoc';
 import RoadmapDoc from '@/models/RoadmapDoc';
 
@@ -20,15 +24,27 @@ export async function GET(request: Request) {
     const spotlight = extractActiveSpotlight(plans);
 
     const ctx = await getAuthenticatedUserContext(request);
+    const billingAccess = getBillingAccess(
+      ctx ? (ctx.isAdmin ? { role: 'admin', email: ctx.user?.email, username: ctx.user?.username } : ctx.user) : null,
+      ctx?.decoded || null,
+    );
     const billingMode = {
       provider: getActivePaymentProvider(),
-      isTestMode: isRazorpayTestMode(),
+      paymentsMode: billingAccess.mode,
+      canCheckout: billingAccess.canCheckout,
+      isSandbox: billingAccess.isSandbox,
+      manualSupportEmail: billingAccess.manualSupportEmail,
+      isTestMode: billingAccess.isSandbox || isRazorpayTestMode(),
       usdEnabled: process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true',
     };
     if (!ctx) {
       return NextResponse.json({
         serverNow,
         serverNowMs,
+        paymentsMode: billingAccess.mode,
+        canCheckout: billingAccess.canCheckout,
+        isSandbox: billingAccess.isSandbox,
+        manualSupportEmail: billingAccess.manualSupportEmail,
         billingMode,
         plans,
         spotlight,
@@ -54,6 +70,10 @@ export async function GET(request: Request) {
     return NextResponse.json({
       serverNow,
       serverNowMs,
+      paymentsMode: billingAccess.mode,
+      canCheckout: billingAccess.canCheckout,
+      isSandbox: billingAccess.isSandbox,
+      manualSupportEmail: billingAccess.manualSupportEmail,
       billingMode,
       plans,
       spotlight,

@@ -22,6 +22,10 @@ export const DURATION_META: Array<{
 
 export const OFFER_DISMISS_PREFIX = 'grindboard_dismissed_offer_';
 
+export const GRINDBOARD_UPI_ID = 'gonaboyinaanandkumar@ybl';
+export const GRINDBOARD_UPI_PAYEE_NAME = 'Anand Kumar';
+export const DEFAULT_MANUAL_SUPPORT_EMAIL = 'anandgonaboyina@gmail.com';
+
 export function getTierRank(planId?: string | null): number {
   if (planId === 'pro') return 2;
   if (planId === 'plus') return 1;

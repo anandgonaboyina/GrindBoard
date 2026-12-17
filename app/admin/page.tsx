@@ -2256,12 +2256,21 @@ export default function AdminPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={sel.planId}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextPlan = e.target.value;
                           setGrantState((prev) => ({
                             ...prev,
-                            [u.userId]: { ...sel, planId: e.target.value },
-                          }))
-                        }
+                            [u.userId]: {
+                              planId: nextPlan,
+                              durationKey:
+                                nextPlan === 'free'
+                                  ? 'revoke'
+                                  : sel.durationKey === 'revoke'
+                                    ? '1m'
+                                    : sel.durationKey,
+                            },
+                          }));
+                        }}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-white"
                       >
                         <option value="plus">Plus</option>

@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { getAuthenticatedUserContext } from '@/lib/authServer';
 import {
   fulfillPaidOrder,
+  getBillingAccess,
   verifyRazorpayPaymentSignature,
 } from '@/lib/paymentAdapter';
 import PaymentOrder from '@/models/PaymentOrder';
@@ -13,6 +14,20 @@ export async function POST(request: Request) {
     const ctx = await getAuthenticatedUserContext(request);
     if (!ctx) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const billingAccess = getBillingAccess(
+      ctx.isAdmin ? { role: 'admin', email: ctx.user?.email, username: ctx.user?.username } : ctx.user,
+      ctx.decoded,
+    );
+    if (!billingAccess.canCheckout) {
+      return NextResponse.json(
+        {
+          error:
+            'Automated checkout is not active right now. Pay via UPI and email your screenshot for manual activation.',
+        },
+        { status: 403 },
+      );
     }
 
     const body = await request.json();
