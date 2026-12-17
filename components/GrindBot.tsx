@@ -18,6 +18,7 @@ import {
   useWallpaperOccluded,
 } from '@/lib/desktopOverlay';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { isFilePickerActive } from '@/lib/filePickerGuard';
 import {
   formatCooldownMMSS,
   readIdleConfigSnapshot,
@@ -329,7 +330,10 @@ export default function GrindBot({
     const isMenuOpen = Boolean(radialMenuState);
     onRadialMenuOpenChange?.(isMenuOpen);
     if (!isMenuOpen) return;
-    const closeMenu = () => setRadialMenuState(null);
+    const closeMenu = () => {
+      if (isFilePickerActive()) return;
+      setRadialMenuState(null);
+    };
     window.addEventListener('blur', closeMenu);
     window.addEventListener('grindboard-overlay-outside-click', closeMenu);
     return () => {
@@ -342,6 +346,7 @@ export default function GrindBot({
   useEffect(() => {
     if (!radialMenuState) return;
     const onPointerDownOutside = (e: PointerEvent) => {
+      if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.closest('[data-radial-menu="true"]') || target.closest('[data-companion-trigger="true"]')) {
@@ -356,6 +361,7 @@ export default function GrindBot({
   useEffect(() => {
     if (!isModalMounted) return;
     const onPointerDownOutside = (e: PointerEvent) => {
+      if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (questModalCardRef.current?.contains(target)) return;
@@ -365,12 +371,13 @@ export default function GrindBot({
       setEffectiveGrindBotOpen(false);
     };
     const onOverlayOutsideClick = () => {
+      if (isFilePickerActive()) return;
       setIsHeroPickerOpen(false);
       setIsSystemSettingsOpen(false);
       setEffectiveGrindBotOpen(false);
     };
     const onWindowBlur = () => {
-      if (isHeroPickerOpen || isSystemSettingsOpen) return;
+      if (isFilePickerActive() || isHeroPickerOpen || isSystemSettingsOpen) return;
       setEffectiveGrindBotOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDownOutside, true);
@@ -838,6 +845,7 @@ export default function GrindBot({
         const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
         const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
         updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y });
+        setGrindBotDesktopPos({ x: finalPos.x, y: finalPos.y });
       }
       setDragPreviewPos(null);
     }
@@ -1107,7 +1115,9 @@ export default function GrindBot({
           onToggleFocusMode={() => toggleHide()}
           onToggleDesktopLock={() => {
             if (!isMobile) {
-              updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: !effectiveLocked });
+              const nextLocked = !effectiveLocked;
+              updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: nextLocked });
+              setGrindBotLocked(nextLocked);
             }
           }}
           onToggleRoadmapNotes={() => {

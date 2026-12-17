@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { getLocalDateString } from '@/utils/date';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
+import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
 import {
   DEFAULT_OVERLAY_WIDGETS,
   OVERLAY_BROADCAST_CHANNEL,
@@ -133,6 +134,7 @@ export default function OverlayPage() {
   const isPlansOpen = useDashboardStore((s) => s.isPlansOpen);
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
+  const isNewsOpen = useDashboardStore((s) => s.isNewsOpen);
   const { plainDesktop } = useDesktopOverlayVisibility();
 
   const lastSyncedModalsRef = useRef<SharedOverlayModalsState>(
@@ -179,6 +181,7 @@ export default function OverlayPage() {
       setWorkAreaPhys(wa);
     };
 
+    ensureGlobalFilePickerListeners();
     setIsDashboardReady(readIsDashboardAuthorizedReady());
     void loadBounds();
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
@@ -193,6 +196,7 @@ export default function OverlayPage() {
         isTasksModalOpen: remote.isTasksModalOpen,
         isTimetableModalOpen: remote.isTimetableModalOpen,
         isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
+        isNewsOpen: remote.isNewsOpen,
         settingsActiveTab: remote.settingsActiveTab,
         connectInitialTab: remote.connectInitialTab,
         viewingFriend: remote.viewingFriend,
@@ -303,6 +307,7 @@ export default function OverlayPage() {
     isPlansOpen ||
     isStatsOpen ||
     isSettingsOpen ||
+    isNewsOpen ||
     isTasksModalOpen ||
     isTimetableModalOpen ||
     isLeaderboardModalOpen;
@@ -312,6 +317,7 @@ export default function OverlayPage() {
     isPlansOpen ||
     isStatsOpen ||
     isSettingsOpen ||
+    isNewsOpen ||
     isTasksModalOpen ||
     isTimetableModalOpen ||
     isLeaderboardModalOpen;
@@ -553,6 +559,7 @@ export default function OverlayPage() {
       scheduleSync();
     };
     const onOutsideClick = () => {
+      if (isFilePickerActive()) return;
       // Close all Companion menus/modals and Top Pill drawer except floating Notes when clicking outside onto background/other apps
       setIsPillExpanded(false);
       setIsCompanionRadialMenuOpen(false);
@@ -560,6 +567,7 @@ export default function OverlayPage() {
         s.isGrindBotOpen ||
         s.isStatsOpen ||
         s.isSettingsOpen ||
+        s.isNewsOpen ||
         s.isTasksModalOpen ||
         s.isTimetableModalOpen ||
         s.isLeaderboardModalOpen
@@ -567,6 +575,7 @@ export default function OverlayPage() {
               isGrindBotOpen: false,
               isStatsOpen: false,
               isSettingsOpen: false,
+              isNewsOpen: false,
               isTasksModalOpen: false,
               isTimetableModalOpen: false,
               isLeaderboardModalOpen: false,
@@ -616,11 +625,11 @@ export default function OverlayPage() {
         }
       }}
       onBlurCapture={() => {
-        if (!isTauriDesktop() || isScrollableDialogOpen) return;
+        if (!isTauriDesktop() || isScrollableDialogOpen || isFilePickerActive()) return;
         if (blurCheckRafRef.current !== null) cancelAnimationFrame(blurCheckRafRef.current);
         blurCheckRafRef.current = requestAnimationFrame(() => {
           blurCheckRafRef.current = null;
-          if (isScrollableDialogOpen) return;
+          if (isScrollableDialogOpen || isFilePickerActive()) return;
           const active = document.activeElement;
           const hasModal = Boolean(document.querySelector('[data-portal-modal="true"]'));
           if (!isEditableElement(active) && !hasModal) {
@@ -714,7 +723,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {(isScrollableDialogOpen || isNotesOpen || isPlansOpen || isStatsOpen || isSettingsOpen) && (
+      {(isScrollableDialogOpen || isNotesOpen || isPlansOpen || isStatsOpen || isSettingsOpen || isNewsOpen) && (
         <DynamicOverlayFullModals
           isTasksOpen={isTasksModalOpen}
           onCloseTasks={() => {

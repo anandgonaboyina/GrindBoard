@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { useTaskStore, pushTasksToDB } from '@/store/taskStore';
 import { useTimetableStore, pushTimetableToDB } from '@/store/timetableStore';
 import { useNoteStore } from '@/store/noteStore';
@@ -15,6 +16,9 @@ interface DataBackupTabProps {
 }
 
 export default React.memo(function DataBackupTab({ setInfoModalKey, showAlertModal, setConfirmModal }: DataBackupTabProps) {
+  useEffect(() => {
+    ensureGlobalFilePickerListeners();
+  }, []);
   const [isProcessingBackup, setIsProcessingBackup] = useState(false);
   const clearAllData = useDashboardStore((state) => state.clearAllData);
   const isDemoUser = useDashboardStore((state) => state.isDemoMode);
@@ -487,9 +491,12 @@ const handleBackupTimetable = useCallback(() => {
                   <Upload className="w-3.5 h-3.5" /> Restore
                 </button>
               ) : (
-                <label className={`flex-1 sm:flex-none justify-center px-3 py-2 bg-${item.color}-500/10 hover:bg-${item.color}-500/20 text-${item.color}-200 rounded-lg text-[9px] md:text-[10px] font-bold border border-${item.color}-500/20 flex items-center gap-1.5 transition-all shadow-sm ${isProcessingBackup ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <label
+                  onClick={() => markFilePickerOpen()}
+                  className={`flex-1 sm:flex-none justify-center px-3 py-2 bg-${item.color}-500/10 hover:bg-${item.color}-500/20 text-${item.color}-200 rounded-lg text-[9px] md:text-[10px] font-bold border border-${item.color}-500/20 flex items-center gap-1.5 transition-all shadow-sm ${isProcessingBackup ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                >
                   <Upload className="w-3.5 h-3.5" /> {isProcessingBackup ? '...' : 'Restore'}
-                  <input type="file" className="hidden" accept=".json" onChange={(e) => { setIsProcessingBackup(true); item.onRestore(e); }} disabled={isProcessingBackup} />
+                  <input type="file" className="hidden" accept=".json" onClick={() => markFilePickerOpen()} onChange={(e) => { setIsProcessingBackup(true); item.onRestore(e); }} disabled={isProcessingBackup} />
                 </label>
               )}
             </div>

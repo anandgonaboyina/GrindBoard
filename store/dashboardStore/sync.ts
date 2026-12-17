@@ -465,7 +465,7 @@ export const performSave = async () => {
         delete parsedData.state.widgetOffsets;
         delete parsedData.state.customDesktopWallpapers;
         delete parsedData.state.customMobileWallpapers;
-        if (!Array.isArray(parsedData.state.customQuotes) || parsedData.state.customQuotes.length === 0) {
+        if (!modifiedKeys.includes('customQuotes') && (!Array.isArray(parsedData.state.customQuotes) || parsedData.state.customQuotes.length === 0)) {
           delete parsedData.state.customQuotes;
         }
         delete parsedData.state.customAlarmSounds;
@@ -706,10 +706,43 @@ export const forcePushTimerState = () => {
   }
 };
 
-export const triggerInstantSave = () => {
+const buildFilteredStatePayload = (): string | null => {
+  try {
+    const stateObj = useDashboardStore.getState();
+    if (!stateObj || typeof stateObj !== 'object' || !stateObj._hasHydrated) return null;
+    const filteredState = { ...stateObj } as any;
+    const transientKeys = [
+      'isQuotePopupOpen', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil',
+      'isTaskManagerOpen', 'isStatsOpen', 'isTasksModalOpen', 'isTimetableModalOpen',
+      'isLeaderboardModalOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen',
+      'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying',
+      'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices',
+      'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging',
+      'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen',
+      'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab', 'isHidden', 'isPanicHidden'
+    ];
+    transientKeys.forEach((key) => delete filteredState[key]);
+    return JSON.stringify({ version: 2, state: filteredState });
+  } catch {
+    return null;
+  }
+};
+
+export const triggerInstantSave = (delayMs: number = 2000) => {
   if (typeof window !== 'undefined' && !isOverlaySyncDisabled() && !isDemoSessionActive()) {
+    if (!pendingValue) {
+      const serialized = buildFilteredStatePayload();
+      if (serialized) {
+        const nextHash = computeStablePayloadHash(serialized);
+        if (!nextHash || nextHash !== lastSyncedPayloadHash) {
+          pendingValue = serialized;
+          hasUnsavedChanges = true;
+        }
+      }
+    }
+    if (!pendingValue) return;
     if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
-    saveTimeout = setTimeout(performSave, 2000);
+    saveTimeout = setTimeout(performSave, Math.max(0, delayMs));
   }
 };
 
@@ -718,14 +751,8 @@ if (typeof window !== 'undefined') {
     if (isOverlaySyncDisabled() || isDemoSessionActive()) return;
     try {
       syncFocusQueue();
-      const stateObj = useDashboardStore.getState();
-      if (!stateObj || typeof stateObj !== 'object' || !stateObj._hasHydrated) return;
-
-      const filteredState = { ...stateObj } as any;
-      const transientKeys = ['isQuotePopupOpen', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab'];
-      transientKeys.forEach(key => delete filteredState[key]);
-
-      const serialized = JSON.stringify({ state: filteredState });
+      const serialized = buildFilteredStatePayload();
+      if (!serialized) return;
       const nextHash = computeStablePayloadHash(serialized);
       if (nextHash && nextHash === lastSyncedPayloadHash) return;
 
@@ -735,8 +762,22 @@ if (typeof window !== 'undefined') {
       if (!saveTimeout) saveTimeout = setTimeout(performSave, 2000);
     } catch (e) { console.warn("Auto sync trigger failed:", e); }
   };
+  const flushPendingSaveNow = () => {
+    if (isOverlaySyncDisabled() || isDemoSessionActive()) return;
+    if (!pendingValue && hasUnsavedChanges) {
+      pendingValue = buildFilteredStatePayload();
+    }
+    if (pendingValue && !isSaving && navigator.onLine) {
+      if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
+      void performSave();
+    }
+  };
   window.addEventListener('online', triggerAutoSyncOnOnline);
   window.addEventListener('app_sync_now', triggerAutoSyncOnOnline);
+  window.addEventListener('pagehide', flushPendingSaveNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingSaveNow();
+  });
 }
 
 // ----------------------------------------------------------------------
@@ -903,6 +944,18 @@ export const fileStorage = createJSONStorage(() => ({
 
               const cloudStr = JSON.stringify({ version: 2, state: mergedState });
               localStorage.setItem('dashboard-storage', cloudStr);
+              if (cloudState.grindBotDesktopPos !== undefined || cloudState.grindBotLocked !== undefined) {
+                try {
+                  localStorage.setItem(
+                    'grindboard_companion_overlay_layout_v2',
+                    JSON.stringify({
+                      x: typeof cloudState.grindBotDesktopPos?.x === 'number' ? cloudState.grindBotDesktopPos.x : null,
+                      y: typeof cloudState.grindBotDesktopPos?.y === 'number' ? cloudState.grindBotDesktopPos.y : null,
+                      locked: Boolean(cloudState.grindBotLocked ?? false),
+                    }),
+                  );
+                } catch {}
+              }
 
               if (JSON.stringify(mergedDaily) !== JSON.stringify(cloudDailyNormalized)) {
                 lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
@@ -946,7 +999,16 @@ export const fileStorage = createJSONStorage(() => ({
     }
 
     try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
-    if (isOverlaySyncDisabled()) return;
+    if (isOverlaySyncDisabled()) {
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const ch = new BroadcastChannel('grindboard-overlay-sync');
+          ch.postMessage({ type: 'DASHBOARD_CLOUD_SYNC_REQUEST' });
+          ch.close();
+        } catch {}
+      }
+      return;
+    }
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       pendingValue = value;

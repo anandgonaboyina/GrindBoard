@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { 
   Info, EyeOff, Image as ImageIcon, Upload, LinkIcon, X, Eye, 
   Monitor, Smartphone, AlertTriangle, Quote, BarChart2, Map, 
@@ -19,6 +20,9 @@ interface FocusPeekTabProps {
 }
 
 export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModal, setConfirmModal }: FocusPeekTabProps) {
+  useEffect(() => {
+    ensureGlobalFilePickerListeners();
+  }, []);
   const [focusPlatform, setFocusPlatform] = useState<'desktop' | 'mobile'>('desktop');
 
   const {
@@ -235,10 +239,14 @@ export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModa
 
           {/* Action buttons */}
           <div className="flex gap-2 w-full mt-1.5">
-            <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 border-dashed rounded-lg text-[9px] md:text-[10px] text-blue-300 cursor-pointer transition-all hover:scale-[1.02] font-semibold shadow-sm">
+            <label
+              onClick={() => markFilePickerOpen()}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 border-dashed rounded-lg text-[9px] md:text-[10px] text-blue-300 cursor-pointer transition-all hover:scale-[1.02] font-semibold shadow-sm"
+            >
               <Upload className="w-3.5 h-3.5" /> Upload Media
               <input
                 type="file" accept="image/*,video/*" className="hidden"
+                onClick={() => markFilePickerOpen()}
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;

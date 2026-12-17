@@ -646,23 +646,21 @@ mod win_wallpaper {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, EnumChildWindows, EnumWindows, FindWindowExW,
-        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
+        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow,
         GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsIconic, IsWindow,
         IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
         SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-        TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE,
-        HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED,
-        LLKHF_UP, MSG,
-        MSLLHOOKSTRUCT, SMTO_NORMAL, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-        WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
-        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
-        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
-        WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
-        WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+        TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+        HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_UP, MSG,
+        MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+        WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
+        WM_NCPAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_STYLECHANGING, WS_BORDER,
+        WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW,
+        WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
 
     static HOOK_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
@@ -685,6 +683,7 @@ mod win_wallpaper {
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
+    pub static FILE_DIALOG_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
     pub static WALLPAPER_OCCLUDED_FLAG: AtomicBool = AtomicBool::new(false);
@@ -1004,6 +1003,46 @@ mod win_wallpaper {
             let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
             if fg == idle_hwnd || unsafe { IsChild(idle_hwnd, fg).as_bool() } {
                 return true;
+            }
+        }
+        false
+    }
+
+    fn is_file_dialog_or_owned(fg: HWND) -> bool {
+        if FILE_DIALOG_ACTIVE.load(Ordering::Relaxed) {
+            return true;
+        }
+        if fg.is_invalid() {
+            return false;
+        }
+        unsafe {
+            let mut fg_pid: u32 = 0;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid == std::process::id() {
+                let mut cls_buf = [0u16; 64];
+                let len = GetClassNameW(fg, &mut cls_buf);
+                if len > 0 && String::from_utf16_lossy(&cls_buf[..len as usize]) == "#32770" {
+                    return true;
+                }
+            }
+            if let Ok(owner) = GetWindow(fg, GW_OWNER) {
+                if !owner.is_invalid() {
+                    let owner_raw = owner.0 as isize;
+                    let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                    let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+                    let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+                    if (main_raw != 0 && owner_raw == main_raw)
+                        || (ov_raw != 0 && owner_raw == ov_raw)
+                        || (idle_raw != 0 && owner_raw == idle_raw)
+                    {
+                        return true;
+                    }
+                    let mut owner_pid: u32 = 0;
+                    GetWindowThreadProcessId(owner, Some(&mut owner_pid));
+                    if owner_pid == std::process::id() {
+                        return true;
+                    }
+                }
             }
         }
         false
@@ -1420,9 +1459,10 @@ mod win_wallpaper {
         if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
             && OVERLAY_VISIBLE.load(Ordering::Relaxed)
             && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
+            && !FILE_DIALOG_ACTIVE.load(Ordering::Relaxed)
         {
             if let Some(inside) = try_check_overlay_cursor_inside(msg == WM_LBUTTONDOWN) {
-                if !inside {
+                if !inside && !is_file_dialog_or_owned(unsafe { GetForegroundWindow() }) {
                     if let Some(app) = HOOK_APP_HANDLE.get() {
                         dispatch_overlay_outside_click(app);
                     }
@@ -2066,7 +2106,9 @@ mod win_wallpaper {
     }
 
     fn compute_plain_desktop(fg: HWND, main_hwnd: HWND, last_plain: Option<bool>) -> bool {
-        if is_overlay_or_child(fg) {
+        if is_file_dialog_or_owned(fg) {
+            last_plain.unwrap_or(false)
+        } else if is_overlay_or_child(fg) {
             last_plain.unwrap_or(false)
         } else if !main_hwnd.is_invalid()
             && (fg == main_hwnd || unsafe { IsChild(main_hwnd, fg).as_bool() })
@@ -2152,7 +2194,9 @@ mod win_wallpaper {
 
                 let plain_desktop = compute_plain_desktop(fg, main_hwnd, last_plain);
 
-                let occluded = if attached
+                let occluded = if is_file_dialog_or_owned(fg) {
+                    last_occluded.unwrap_or(false)
+                } else if attached
                     && !plain_desktop
                     && !fg.is_invalid()
                     && fg != main_hwnd
@@ -2461,6 +2505,21 @@ mod win_wallpaper {
             WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
             WM_NCPAINT => LRESULT(0),
             WM_NCACTIVATE => LRESULT(1),
+            WM_STYLECHANGING if (wparam.0 as i32) == GWL_STYLE.0 => {
+                if lparam.0 != 0 {
+                    let ss = &mut *(lparam.0 as *mut STYLESTRUCT);
+                    let strip: u32 = WS_CAPTION.0
+                        | WS_THICKFRAME.0
+                        | WS_BORDER.0
+                        | WS_DLGFRAME.0
+                        | WS_SYSMENU.0
+                        | WS_MINIMIZEBOX.0
+                        | WS_MAXIMIZEBOX.0
+                        | WS_OVERLAPPEDWINDOW.0;
+                    ss.styleNew = (ss.styleNew & !strip) | WS_POPUP.0;
+                }
+                LRESULT(0)
+            }
             WM_NCDESTROY => {
                 let _ = RemoveWindowSubclass(hwnd, Some(overlay_nc_subclass_proc), uid_subclass);
                 DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -2761,6 +2820,9 @@ mod win_wallpaper {
         pos: (i32, i32),
         size: (i32, i32),
     ) {
+        let _ = window.set_decorations(false);
+        let _ = window.set_resizable(false);
+        let _ = window.set_shadow(false);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             IDLE_OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -2794,6 +2856,22 @@ mod win_wallpaper {
         }
         let _ = window.show();
         let _ = window.set_focus();
+        let _ = window.set_decorations(false);
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                let _ = enforce_borderless_overlay_hwnd(hwnd);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    pos.0,
+                    pos.1,
+                    size.0.max(1),
+                    size.1.max(1),
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+                );
+            }
+        }
     }
 
     pub fn clear_idle_overlay_tracking() {
@@ -2809,6 +2887,7 @@ mod win_wallpaper {
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
+    pub static FILE_DIALOG_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
     pub static WALLPAPER_OCCLUDED_FLAG: AtomicBool = AtomicBool::new(false);
@@ -3278,6 +3357,14 @@ fn set_desktop_companion_rect(x: i32, y: i32, width: i32, height: i32) {
     win_wallpaper::set_desktop_companion_rect_win32(x, y, width, height);
 }
 
+#[tauri::command]
+fn set_file_dialog_active(active: bool) {
+    #[cfg(target_os = "windows")]
+    win_wallpaper::FILE_DIALOG_ACTIVE.store(active, Ordering::SeqCst);
+    #[cfg(not(target_os = "windows"))]
+    let _ = active;
+}
+
 fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
     if let Some(main_win) = app.get_webview_window("main") {
         if let Ok(json_str) = serde_json::to_string(&cfg) {
@@ -3391,6 +3478,7 @@ pub fn run() {
             get_primary_work_area_bounds,
             set_overlay_focusable,
             set_desktop_companion_rect,
+            set_file_dialog_active,
             play_alarm_sound,
             stop_alarm_sound,
             show_idle_overlay,

@@ -76,6 +76,7 @@ export interface SharedOverlayModalsState {
   isTasksModalOpen: boolean;
   isTimetableModalOpen: boolean;
   isLeaderboardModalOpen: boolean;
+  isNewsOpen: boolean;
 }
 
 export type OverlayCommand =
@@ -108,6 +109,8 @@ export type OverlayCommand =
   | { type: 'OPEN_PLANS' }
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
+  | { type: 'OPEN_NEWS' }
+  | { type: 'DASHBOARD_CLOUD_SYNC_REQUEST' }
   | { type: 'IDLE_NUDGE_CHANGED'; active: boolean; cooldownUntil?: number; lastFocusAt?: number }
   | { type: 'IDLE_STATE_UPDATED'; snapshot: any }
   | { type: 'QUOTE_PROMPT_UPDATED'; prompt: any }
@@ -163,6 +166,7 @@ export function pickSharedOverlayModalsState(state: Record<string, any>): Shared
     isTasksModalOpen: Boolean(state.isTasksModalOpen),
     isTimetableModalOpen: Boolean(state.isTimetableModalOpen),
     isLeaderboardModalOpen: Boolean(state.isLeaderboardModalOpen),
+    isNewsOpen: Boolean(state.isNewsOpen),
   };
 }
 
@@ -174,7 +178,8 @@ export function hasAnySharedOverlayModalOpen(s: SharedOverlayModalsState): boole
       s.isStatsOpen ||
       s.isTasksModalOpen ||
       s.isTimetableModalOpen ||
-      s.isLeaderboardModalOpen,
+      s.isLeaderboardModalOpen ||
+      s.isNewsOpen,
   );
 }
 
@@ -190,7 +195,8 @@ export function sharedModalsEqual(a: SharedOverlayModalsState, b: SharedOverlayM
       (b.viewingFriend?.username || b.viewingFriend?.id || null) &&
     a.isTasksModalOpen === b.isTasksModalOpen &&
     a.isTimetableModalOpen === b.isTimetableModalOpen &&
-    a.isLeaderboardModalOpen === b.isLeaderboardModalOpen
+    a.isLeaderboardModalOpen === b.isLeaderboardModalOpen &&
+    a.isNewsOpen === b.isNewsOpen
   );
 }
 

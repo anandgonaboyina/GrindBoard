@@ -9,6 +9,7 @@ import { syncNewsMediaCache } from '@/lib/newsMediaCache';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { getEmbedVideoUrl } from '@/components/NewsCardStack';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { isTauriDesktop } from '@/lib/desktopOverlay';
 
 interface NewsPost extends AdminNewsPost {
   mediaUrl?: string; // Kept for backward compatibility with older posts
@@ -39,6 +40,8 @@ export default function NewsModal() {
   const router = useRouter();
   const pathname = usePathname();
   const isRouteAdmin = pathname?.startsWith('/admin');
+  const isOverlayRoute = Boolean(pathname?.startsWith('/overlay'));
+  const suppressPortalInMainDesktop = isTauriDesktop() && !isOverlayRoute;
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -137,6 +140,27 @@ export default function NewsModal() {
 
   useEffect(() => { if (!isNewsOpen) setShowWarning(false); }, [isNewsOpen]);
 
+  useEffect(() => {
+    if (!isNewsOpen || suppressPortalInMainDesktop) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (isAutoOpened && timeLeft > 0) {
+          setShowWarning(true);
+          setTimeout(() => setShowWarning(false), 3500);
+          return;
+        }
+        if (unreadCount > 0) {
+          void handleMarkAsRead();
+        } else {
+          useDashboardStore.setState({ isNewsOpen: false });
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isNewsOpen, suppressPortalInMainDesktop, isAutoOpened, timeLeft, unreadCount]);
+
   const handleAttemptClose = (onCanClose: () => void) => {
     if (isAutoOpened && timeLeft > 0) {
       setShowWarning(true);
@@ -173,13 +197,22 @@ export default function NewsModal() {
   };
 
   if (isRouteAdmin || isDemoMode || isDemoSessionActive()) return null;
+  if (suppressPortalInMainDesktop) return null;
   if (!isNewsOpen || !mounted || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-1 sm:p-2 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className={`w-full h-[96vh] md:h-[85vh] max-w-2xl rounded-2xl md:rounded-3xl shadow-2xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border transition-colors ${
-        isLight ? 'bg-slate-50 border-slate-300' : 'bg-[#090e17] border-slate-800'
-      }`}>
+    <div
+      data-portal-modal="true"
+      onClick={() => handleAttemptClose(() => toggleNews())}
+      className="fixed inset-0 z-[100005] flex items-center justify-center p-1 sm:p-2 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        data-overlay-interactive="true"
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full h-[96vh] md:h-[85vh] max-w-2xl rounded-2xl md:rounded-3xl shadow-2xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border transition-colors ${
+          isLight ? 'bg-slate-50 border-slate-300' : 'bg-[#090e17] border-slate-800'
+        }`}
+      >
         <div className={`absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r ${isLight ? 'from-blue-400 to-indigo-500' : 'from-cyan-400 to-blue-600'} z-50`} />
 
         <div className={`px-4 py-3 md:py-4 flex justify-between items-center border-b shrink-0 z-40 ${isLight ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-800'}`}>

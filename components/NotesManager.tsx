@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import {
   copyText,
   normalizeEntryText,
@@ -1258,7 +1259,11 @@ function NotepadModal({
           </button>
 
           <button
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              ensureGlobalFilePickerListeners();
+              markFilePickerOpen();
+              fileInputRef.current?.click();
+            }}
             className={`p-1.5 rounded-full transition-all hover:scale-105 active:scale-95 ${
               isLight ? 'text-slate-600 hover:bg-slate-100' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}

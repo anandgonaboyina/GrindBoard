@@ -54,7 +54,7 @@ const processQueue = async (queueName: string, url: string) => {
 export const syncSettingsQueue = () => processQueue('settings_offline_queue', '/api/settings');
 let syncSettingsTimeout: NodeJS.Timeout | null = null;
 export const queueSettingsAction = (updates: Record<string, any>) => {
-    if (typeof window === 'undefined' || isDemoSessionActive()) return;
+    if (typeof window === 'undefined' || isDemoSessionActive() || isOverlaySyncDisabled()) return;
     let queue: any[] = [];
     try { const qs = localStorage.getItem('settings_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     if (queue.length > 0 && queue[queue.length - 1].type === 'UPDATE_SETTINGS') {
@@ -71,7 +71,8 @@ const SETTING_ARRAY_KEYS = [
   'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
   'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
   'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
-  'idleOverlayEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
+  'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
+  'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
   'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
   'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
   'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',

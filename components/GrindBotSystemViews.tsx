@@ -33,6 +33,8 @@ import {
 } from '@/lib/grindBotCharacters';
 import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { ensureGlobalFilePickerListeners, isFilePickerActive, markFilePickerOpen } from '@/lib/filePickerGuard';
+import { readCompanionOverlayLayout, saveCompanionOverlayLayout } from '@/lib/desktopOverlay';
 
 /* ───────────────────────── constants & design tokens ───────────────────────── */
 
@@ -1802,6 +1804,7 @@ export function CompanionPickerModal({
 
   useEffect(() => {
     setMounted(true);
+    ensureGlobalFilePickerListeners();
   }, []);
 
   useEffect(() => {
@@ -1813,16 +1816,21 @@ export function CompanionPickerModal({
       }
     };
     const onPointerDownOutside = (e: PointerEvent) => {
+      if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target || cardRef.current?.contains(target)) return;
       onClose();
     };
+    const onOverlayOutside = () => {
+      if (isFilePickerActive()) return;
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('grindboard-overlay-outside-click', onClose);
+    window.addEventListener('grindboard-overlay-outside-click', onOverlayOutside);
     document.addEventListener('pointerdown', onPointerDownOutside, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('grindboard-overlay-outside-click', onClose);
+      window.removeEventListener('grindboard-overlay-outside-click', onOverlayOutside);
       document.removeEventListener('pointerdown', onPointerDownOutside, true);
     };
   }, [isOpen, onClose]);
@@ -2004,6 +2012,7 @@ export function CompanionPickerModal({
                 if (customCompanionUrl) {
                   setGrindBotSkin('custom');
                 } else {
+                  markFilePickerOpen();
                   customPngInputRef.current?.click();
                 }
               }}
@@ -2192,16 +2201,21 @@ export function GrindBotSettingsModal({
       }
     };
     const onPointerDownOutside = (e: PointerEvent) => {
+      if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target || cardRef.current?.contains(target)) return;
       onClose();
     };
+    const onOverlayOutside = () => {
+      if (isFilePickerActive()) return;
+      onClose();
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('grindboard-overlay-outside-click', onClose);
+    window.addEventListener('grindboard-overlay-outside-click', onOverlayOutside);
     document.addEventListener('pointerdown', onPointerDownOutside, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('grindboard-overlay-outside-click', onClose);
+      window.removeEventListener('grindboard-overlay-outside-click', onOverlayOutside);
       document.removeEventListener('pointerdown', onPointerDownOutside, true);
     };
   }, [isOpen, onClose]);
@@ -2430,6 +2444,7 @@ export function GrindBotSettingsModal({
                       onClick={() => {
                         setGrindBotDesktopPos(null);
                         setGrindBotLocked(true);
+                        saveCompanionOverlayLayout({ x: null, y: null, locked: true });
                       }}
                       className={BTN_GHOST}
                     >
@@ -2439,7 +2454,16 @@ export function GrindBotSettingsModal({
                   <button
                     type="button"
                     aria-pressed={!grindBotLocked}
-                    onClick={() => setGrindBotLocked(!grindBotLocked)}
+                    onClick={() => {
+                      const nextLocked = !grindBotLocked;
+                      setGrindBotLocked(nextLocked);
+                      const curOverlay = readCompanionOverlayLayout();
+                      saveCompanionOverlayLayout({
+                        x: grindBotDesktopPos?.x ?? curOverlay.x ?? null,
+                        y: grindBotDesktopPos?.y ?? curOverlay.y ?? null,
+                        locked: nextLocked,
+                      });
+                    }}
                     className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${FOCUS_RING} ${
                       grindBotLocked
                         ? 'bg-slate-900 border-slate-800 text-slate-200'

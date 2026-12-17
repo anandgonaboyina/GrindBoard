@@ -22,6 +22,7 @@ import AuthModal from '@/components/auth/AuthModal';
 import GrindBotAvatar from '@/components/GrindBotAvatar';
 import { AVAILABLE_GRINDBOT_CHARACTERS, getCompanionMeta } from '@/lib/grindBotCharacters';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useBillingStore } from '@/store/billingStore';
 import type { GrindCompanionSkin } from '@/store/dashboardStore/types';
@@ -774,12 +775,22 @@ export default function ProfileTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="relative overflow-hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 transition-colors cursor-pointer flex-1 min-w-[140px]">
+              <label
+                onClick={() => {
+                  ensureGlobalFilePickerListeners();
+                  markFilePickerOpen();
+                }}
+                className="relative overflow-hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 transition-colors cursor-pointer flex-1 min-w-[140px]"
+              >
                 <Upload className="w-3.5 h-3.5 text-sky-400" />
                 <span>Upload Image</span>
                 <input
                   type="file"
                   accept="image/*"
+                  onClick={() => {
+                    ensureGlobalFilePickerListeners();
+                    markFilePickerOpen();
+                  }}
                   onChange={handleAvatarFileSelect}
                   disabled={profilePictureLoading}
                   className="absolute inset-0 opacity-0 cursor-pointer disabled:cursor-not-allowed"

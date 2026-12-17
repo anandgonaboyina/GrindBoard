@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { X, CalendarDays } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
+import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
 
 const DynamicOverlayLeaderboardModal = dynamic(() => import('./OverlayLeaderboardModal'), { ssr: false });
 const DynamicNotesManager = dynamic(() => import('@/components/NotesManager'), { ssr: false });
@@ -13,6 +14,7 @@ const DynamicTaskManager = dynamic(() => import('@/components/TaskManager'), { s
 const DynamicTimetable = dynamic(() => import('@/components/Timetable'), { ssr: false });
 const DynamicStatsModal = dynamic(() => import('@/components/modals/StatsModal'), { ssr: false });
 const DynamicSettingsModal = dynamic(() => import('@/components/SettingsModal'), { ssr: false });
+const DynamicNewsModal = dynamic(() => import('@/components/NewsModal'), { ssr: false });
 
 export interface OverlayFullModalsProps {
   isTasksOpen: boolean;
@@ -37,6 +39,11 @@ export default function OverlayFullModals({
   const isPlansOpen = useDashboardStore((s) => s.isPlansOpen);
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
+  const isNewsOpen = useDashboardStore((s) => s.isNewsOpen);
+
+  useEffect(() => {
+    ensureGlobalFilePickerListeners();
+  }, []);
 
   useEffect(() => {
     const anyOpen =
@@ -45,7 +52,8 @@ export default function OverlayFullModals({
       isNotesOpen ||
       isPlansOpen ||
       isStatsOpen ||
-      isSettingsOpen;
+      isSettingsOpen ||
+      isNewsOpen;
     if (!anyOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -57,6 +65,8 @@ export default function OverlayFullModals({
         useDashboardStore.setState({ isStatsOpen: false, viewingFriend: null });
       } else if (isSettingsOpen) {
         useDashboardStore.setState({ isSettingsOpen: false });
+      } else if (isNewsOpen) {
+        useDashboardStore.setState({ isNewsOpen: false });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -68,6 +78,7 @@ export default function OverlayFullModals({
     isPlansOpen,
     isStatsOpen,
     isSettingsOpen,
+    isNewsOpen,
     onCloseTasks,
     onCloseTimetable,
   ]);
@@ -220,6 +231,7 @@ export default function OverlayFullModals({
   useEffect(() => {
     if (!isTasksOpen && !isTimetableOpen) return;
     const onPointerDownOutside = (e: PointerEvent) => {
+      if (isFilePickerActive()) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.closest('[data-portal-modal="true"]') || target.closest('[data-companion-trigger="true"]')) {
@@ -245,6 +257,8 @@ export default function OverlayFullModals({
       {!suppressGlobalModals && isStatsOpen && <DynamicStatsModal />}
 
       {!suppressGlobalModals && isSettingsOpen && <DynamicSettingsModal />}
+
+      {!suppressGlobalModals && isNewsOpen && <DynamicNewsModal />}
 
       <DynamicOverlayLeaderboardModal isOpen={isLeaderboardOpen} onClose={onCloseLeaderboard} />
 

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock, Download } from 'lucide-react';
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
 import { useBillingStore } from '@/store/billingStore';
@@ -16,6 +17,9 @@ interface WallpaperTabProps {
 }
 
 export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModal, setIsWallpaperTutorialOpen }: WallpaperTabProps) {
+  useEffect(() => {
+    ensureGlobalFilePickerListeners();
+  }, []);
   const {
     customDesktopWallpapers, setCustomDesktopWallpapers,
     activeDesktopCustomIndex, setActiveDesktopCustomIndex,
@@ -243,10 +247,14 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
 
           {customDesktopWallpapers.length < 8 && (
             <div className="flex gap-2 w-full mt-1">
-              <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-black/40 hover:bg-black/60 border border-white/10 border-dashed rounded-lg text-[9px] md:text-[10px] text-white/60 hover:text-white cursor-pointer transition-colors font-semibold">
+              <label
+                onClick={() => markFilePickerOpen()}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-black/40 hover:bg-black/60 border border-white/10 border-dashed rounded-lg text-[9px] md:text-[10px] text-white/60 hover:text-white cursor-pointer transition-colors font-semibold"
+              >
                 <Plus className="w-3.5 h-3.5" /> File
                 <input
                   type="file" accept="image/*,video/*" className="hidden"
+                  onClick={() => markFilePickerOpen()}
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
@@ -354,10 +362,14 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
 
           {customMobileWallpapers.length < 8 && (
             <div className="flex gap-2 w-full mt-1">
-              <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-black/40 hover:bg-black/60 border border-white/10 border-dashed rounded-lg text-[9px] md:text-[10px] text-white/60 hover:text-white cursor-pointer transition-colors font-semibold">
+              <label
+                onClick={() => markFilePickerOpen()}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-black/40 hover:bg-black/60 border border-white/10 border-dashed rounded-lg text-[9px] md:text-[10px] text-white/60 hover:text-white cursor-pointer transition-colors font-semibold"
+              >
                 <Plus className="w-3.5 h-3.5" /> File
                 <input
                   type="file" accept="image/*,video/*" className="hidden"
+                  onClick={() => markFilePickerOpen()}
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;

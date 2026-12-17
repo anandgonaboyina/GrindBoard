@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import AdminNewsManager from '@/components/admin/News/AdminNewsManager';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 
 type AdminTab = 'plans' | 'offer' | 'coupons' | 'users' | 'news';
 
@@ -873,14 +874,20 @@ export default function AdminPage() {
                 )}
               </div>
 
-              <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-slate-700 hover:border-sky-400 bg-slate-950/60 cursor-pointer transition-colors text-xs text-slate-300">
+              <label
+                onClick={() => {
+                  ensureGlobalFilePickerListeners();
+                  markFilePickerOpen();
+                }}
+                className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-slate-700 hover:border-sky-400 bg-slate-950/60 cursor-pointer transition-colors text-xs text-slate-300"
+              >
                 {uploadingPng ? (
                   <Loader2 className="w-5 h-5 animate-spin text-sky-400" />
                 ) : (
                   <Upload className="w-5 h-5 text-sky-400" />
                 )}
                 <span>{uploadingPng ? 'Uploading transparent PNG...' : 'Click to upload transparent .png (max 5 MB)'}</span>
-                <input type="file" accept="image/png" className="hidden" onChange={handlePngUpload} />
+                <input type="file" accept="image/png" className="hidden" onClick={() => markFilePickerOpen()} onChange={handlePngUpload} />
               </label>
 
               <div className="rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 p-6 flex flex-col items-center justify-center min-h-[240px] text-center">

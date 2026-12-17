@@ -8,6 +8,7 @@ import { useEffect, useState, useRef, useMemo,  } from "react";
 import {createPortal} from 'react-dom';
 import ConfirmationModal from './ConfirmationModal';
 import Tooltip from './Tooltip';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const WEEKENDS = ["Sat", "Sun"];
@@ -813,7 +814,11 @@ useEffect(() => {
             ) : (
               <>
                 <button
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    ensureGlobalFilePickerListeners();
+                    markFilePickerOpen();
+                    fileInputRef.current?.click();
+                  }}
                   className={`text-[8px] md:text-[9px] px-2 py-0.5 rounded-full border transition-all flex items-center gap-1 font-semibold shadow-sm active:scale-95 ${isDark ? 'text-violet-300 bg-violet-500/10 border-violet-500/20 hover:bg-violet-500/20 hover:shadow-[0_0_10px_rgba(139,92,246,0.15)]' : 'text-violet-700 bg-violet-100 border-violet-200 hover:bg-violet-200'}`}
                 >
                   <Upload size={10} /> <span className="whitespace-nowrap">Restore</span>

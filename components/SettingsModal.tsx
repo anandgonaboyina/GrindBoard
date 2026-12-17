@@ -8,6 +8,9 @@ import {
   BookOpen, Info, Newspaper, Loader2, Crown
 } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
+import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
+import { broadcastOverlayMessage, isTauriDesktop } from '@/lib/desktopOverlay';
+import { triggerInstantSave } from '@/store/dashboardStore/sync';
 
 // Global Modals
 import ConnectTab from '@/components/settings/ConnectTab';
@@ -154,9 +157,10 @@ export default function SettingsModal() {
   // Close when clicking outside modal card (unless a child modal is open)
   useEffect(() => {
     if (!isSettingsOpen) return;
+    ensureGlobalFilePickerListeners();
 
     const handleOutsidePointerDown = (e: PointerEvent) => {
-      if (confirmModal.isOpen || infoModalKey || isUserManualOpen || isWallpaperTutorialOpen) return;
+      if (isFilePickerActive() || confirmModal.isOpen || infoModalKey || isUserManualOpen || isWallpaperTutorialOpen) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (modalCardRef.current && modalCardRef.current.contains(target)) return;
@@ -461,10 +465,14 @@ export default function SettingsModal() {
           </button>
 
           <button
+            type="button"
             onClick={() => {
               setIsMobileDrawerOpen(false);
-              toggleSettings();
-              useDashboardStore.setState({ isNewsOpen: true });
+              if (typeof window !== 'undefined') triggerInstantSave();
+              useDashboardStore.setState({ isSettingsOpen: false, isNewsOpen: true });
+              if (isTauriDesktop()) {
+                broadcastOverlayMessage({ type: 'OPEN_NEWS' });
+              }
             }}
             className="flex relative w-full items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold text-slate-400 hover:bg-white/5 hover:text-white border border-transparent"
           >
@@ -518,7 +526,7 @@ export default function SettingsModal() {
       <div
         ref={modalCardRef}
         data-overlay-interactive="true"
-        className="pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] flex flex-col md:flex-row rounded-2xl md:rounded-3xl bg-[#0f172a] border border-slate-700/90 shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden text-white animate-in zoom-in-95 fade-in duration-200"
+        className="pointer-events-auto relative w-full max-w-6xl h-[85vh] md:h-[88vh] flex flex-col md:flex-row rounded-2xl md:rounded-3xl bg-[#0f172a] border border-slate-700/90 overflow-hidden text-white animate-in zoom-in-95 fade-in duration-200"
       >
         {/* Desktop Left Sidebar */}
         <div className="hidden md:flex relative w-64 lg:w-72 shrink-0 h-full bg-[#090e17] border-r border-slate-800 flex-col">

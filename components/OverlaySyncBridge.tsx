@@ -8,7 +8,7 @@ import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
 import { attachGlobalAudioUnlockListeners, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
-import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
+import { forcePushTimerState, rehydrateDashboardFromLocalOnly, triggerInstantSave } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import { clearQuotePrompt } from '@/lib/idleState';
 import {
@@ -344,6 +344,14 @@ export default function OverlaySyncBridge({
             connectInitialTab: 'leaderboard',
           });
           break;
+        case 'OPEN_NEWS':
+          useDashboardStore.setState({ isNewsOpen: true });
+          break;
+        case 'DASHBOARD_CLOUD_SYNC_REQUEST':
+          void rehydrateDashboardFromLocalOnly().then(() => {
+            triggerInstantSave(350);
+          });
+          break;
         case 'SHARED_MODALS_SYNC': {
           if (msg.sender === 'main') break;
           lastSyncedModalsRef.current = msg.state;
@@ -355,6 +363,7 @@ export default function OverlaySyncBridge({
             isTasksModalOpen: msg.state.isTasksModalOpen,
             isTimetableModalOpen: msg.state.isTimetableModalOpen,
             isLeaderboardModalOpen: msg.state.isLeaderboardModalOpen,
+            isNewsOpen: msg.state.isNewsOpen,
             settingsActiveTab: msg.state.settingsActiveTab,
             connectInitialTab: msg.state.connectInitialTab,
             viewingFriend: msg.state.viewingFriend,
@@ -387,7 +396,9 @@ export default function OverlaySyncBridge({
 
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === 'dashboard-storage') {
-        void rehydrateDashboardFromLocalOnly();
+        void rehydrateDashboardFromLocalOnly().then(() => {
+          triggerInstantSave(450);
+        });
       } else if (ev.key === 'notes-storage') {
         void useNoteStore.persist.rehydrate();
       } else if (ev.key === 'tasks-storage') {
@@ -406,6 +417,7 @@ export default function OverlaySyncBridge({
             isTasksModalOpen: remote.isTasksModalOpen,
             isTimetableModalOpen: remote.isTimetableModalOpen,
             isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
+            isNewsOpen: remote.isNewsOpen,
             settingsActiveTab: remote.settingsActiveTab,
             connectInitialTab: remote.connectInitialTab,
             viewingFriend: remote.viewingFriend,

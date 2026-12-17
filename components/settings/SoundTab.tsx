@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { Info, Music, Music2, Mail, Play, Pause, Upload, Trash2, Volume2, Bell, Vibrate, Clock } from 'lucide-react';
 import { saveAudioToDB, deleteAudioFromDB } from '@/lib/indexedDB';
+import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import {
@@ -77,6 +78,7 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
   };
 
   useEffect(() => {
+    ensureGlobalFilePickerListeners();
     return () => {
       stopPreviewAudio();
       if (testAlarmTimeoutRef.current) clearTimeout(testAlarmTimeoutRef.current);
@@ -249,6 +251,7 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
                   openUpgradeModal('pro');
                   return;
                 }
+                markFilePickerOpen();
                 audioFileInputRef.current?.click();
               }}
               disabled={allowCustomAudio && (customAlarmSounds || []).length >= 3}
