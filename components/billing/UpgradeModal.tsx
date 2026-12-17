@@ -8,6 +8,7 @@ import PricingSection from './PricingSection';
 
 export default function UpgradeModal() {
   const isOpen = useBillingStore((s) => s.isUpgradeModalOpen);
+  const isRazorpayOpen = useBillingStore((s) => s.isRazorpayCheckoutOpen);
   const targetPlan = useBillingStore((s) => s.upgradeModalPlan);
   const targetDuration = useBillingStore((s) => s.upgradeModalDuration);
   const closeUpgradeModal = useBillingStore((s) => s.closeUpgradeModal);
@@ -16,11 +17,11 @@ export default function UpgradeModal() {
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeUpgradeModal();
+      if (e.key === 'Escape' && !isRazorpayOpen) closeUpgradeModal();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, closeUpgradeModal]);
+  }, [isOpen, isRazorpayOpen, closeUpgradeModal]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -31,7 +32,9 @@ export default function UpgradeModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Upgrade GrindBoard Pass"
-      onClick={closeUpgradeModal}
+      onClick={() => {
+        if (!isRazorpayOpen) closeUpgradeModal();
+      }}
     >
       <div
         data-overlay-interactive="true"

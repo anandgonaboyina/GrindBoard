@@ -148,16 +148,19 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
 interface BillingStoreState {
   plans: ClientPlanConfig[];
   spotlight: ActiveOfferSpotlight | null;
+  billingMode: { provider: 'mock' | 'razorpay'; isTestMode: boolean };
   serverClockOffsetMs: number;
   userEntitlement: UserEntitlementState;
   loaded: boolean;
   loading: boolean;
   lastFetchedAt: number;
   isUpgradeModalOpen: boolean;
+  isRazorpayCheckoutOpen: boolean;
   upgradeModalPlan: 'plus' | 'pro';
   upgradeModalDuration: BillingDurationKey | null;
   fetchBillingPlans: (force?: boolean) => Promise<void>;
   setEntitlement: (partial: Partial<UserEntitlementState>) => void;
+  setRazorpayCheckoutOpen: (open: boolean) => void;
   expireOfferLocally: () => void;
   openUpgradeModal: (plan?: 'plus' | 'pro', duration?: BillingDurationKey | null) => void;
   closeUpgradeModal: () => void;
@@ -173,6 +176,7 @@ export function getServerNowMs(): number {
 export const useBillingStore = create<BillingStoreState>((set, get) => ({
   plans: FALLBACK_PLANS,
   spotlight: null,
+  billingMode: { provider: 'razorpay', isTestMode: false },
   serverClockOffsetMs: 0,
   userEntitlement: {
     authenticated: false,
@@ -191,6 +195,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
   loading: false,
   lastFetchedAt: 0,
   isUpgradeModalOpen: false,
+  isRazorpayCheckoutOpen: false,
   upgradeModalPlan: 'pro',
   upgradeModalDuration: null,
 
@@ -233,6 +238,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
           set({
             plans: Array.isArray(data.plans) && data.plans.length > 0 ? data.plans : FALLBACK_PLANS,
             spotlight: data.spotlight || null,
+            billingMode: data.billingMode || get().billingMode,
             serverClockOffsetMs: nextOffset,
             userEntitlement: nextEntitlement,
             loaded: true,
@@ -264,6 +270,8 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
       } catch {}
       return { userEntitlement: merged };
     }),
+
+  setRazorpayCheckoutOpen: (open) => set({ isRazorpayCheckoutOpen: open }),
 
   expireOfferLocally: () =>
     set((state) => ({

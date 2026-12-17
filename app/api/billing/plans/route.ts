@@ -6,6 +6,7 @@ import {
   extractActiveSpotlight,
   sanitizePlanConfigForClient,
 } from '@/lib/billing';
+import { getActivePaymentProvider, isRazorpayTestMode } from '@/lib/paymentAdapter';
 import NoteDoc from '@/models/NoteDoc';
 import RoadmapDoc from '@/models/RoadmapDoc';
 
@@ -19,10 +20,15 @@ export async function GET(request: Request) {
     const spotlight = extractActiveSpotlight(plans);
 
     const ctx = await getAuthenticatedUserContext(request);
+    const billingMode = {
+      provider: getActivePaymentProvider(),
+      isTestMode: isRazorpayTestMode(),
+    };
     if (!ctx) {
       return NextResponse.json({
         serverNow,
         serverNowMs,
+        billingMode,
         plans,
         spotlight,
         userEntitlement: {
@@ -47,6 +53,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       serverNow,
       serverNowMs,
+      billingMode,
       plans,
       spotlight,
       userEntitlement: {

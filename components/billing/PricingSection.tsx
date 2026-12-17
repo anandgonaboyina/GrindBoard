@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import AuthModal from '@/components/auth/AuthModal';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { loadRazorpayCheckoutScript } from '@/lib/razorpayClient';
 import {
   DURATION_META,
   computePreviewExpiryDate,
@@ -89,10 +90,12 @@ export default function PricingSection({
   const {
     plans,
     spotlight,
+    billingMode,
     serverClockOffsetMs,
     userEntitlement,
     fetchBillingPlans,
     setEntitlement,
+    setRazorpayCheckoutOpen,
     expireOfferLocally,
   } = useBillingStore();
 
@@ -103,6 +106,7 @@ export default function PricingSection({
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
   );
@@ -232,7 +236,7 @@ export default function PricingSection({
     });
   };
 
-  const handleTestModeUpgrade = async () => {
+  const handlePayWithRazorpay = async () => {
     setStatusMessage(null);
     if (inDemo) {
       setAuthModalOpen(true);
@@ -261,54 +265,146 @@ export default function PricingSection({
           durationKey,
           currency,
           couponCode: quote?.validCoupon ? quote.couponCode : couponInput.trim() || null,
-          provider: 'mock',
         }),
       });
 
       const checkoutData = await checkoutRes.json();
-      if (!checkoutRes.ok || !checkoutData.order?.id) {
-        setStatusMessage({ type: 'err', text: checkoutData.error || 'Checkout failed.' });
+      if (!checkoutRes.ok || !checkoutData.success) {
+        setStatusMessage({ type: 'err', text: checkoutData.error || 'Unable to start checkout.' });
+        setCheckoutLoading(false);
         return;
       }
 
-      const confirmRes = await fetch('/api/billing/mock-confirm', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ orderId: checkoutData.order.id }),
-      });
+      const durLabel = DURATION_META.find((d) => d.key === durationKey)?.label || durationKey;
 
-      const confirmData = await confirmRes.json();
-      if (!confirmRes.ok || !confirmData.success) {
+      // 100% promo coupon redemption (no Razorpay checkout modal needed)
+      if (checkoutData.freeRedemption && checkoutData.entitlement) {
+        setEntitlement({
+          effectivePlan: checkoutData.entitlement.plan,
+          rawPlan: checkoutData.entitlement.plan,
+          planExpiresAt: checkoutData.entitlement.planExpiresAt,
+          isLifetime: checkoutData.entitlement.isLifetime,
+          isSupporter: checkoutData.entitlement.isSupporter,
+        });
+        await fetchBillingPlans(true);
+        setStatusMessage({
+          type: 'ok',
+          text: `${selectedPlan.toUpperCase()} Pass (${durLabel}) activated with promo code!`,
+        });
+        setCheckoutLoading(false);
+        onUpgradeComplete?.();
+        return;
+      }
+
+      if (!checkoutData.keyId || !checkoutData.orderId) {
         setStatusMessage({
           type: 'err',
-          text: confirmData.error || 'Test confirmation failed.',
+          text: 'Razorpay checkout could not be initialized. Please retry.',
         });
+        setCheckoutLoading(false);
         return;
       }
 
-      if (confirmData.entitlement) {
-        setEntitlement({
-          effectivePlan: confirmData.entitlement.plan,
-          rawPlan: confirmData.entitlement.plan,
-          planExpiresAt: confirmData.entitlement.planExpiresAt,
-          isLifetime: confirmData.entitlement.isLifetime,
-          isSupporter: confirmData.entitlement.isSupporter,
+      const scriptLoaded = await loadRazorpayCheckoutScript();
+      if (!scriptLoaded || typeof window.Razorpay !== 'function') {
+        setStatusMessage({
+          type: 'err',
+          text: 'Could not load Razorpay Checkout script. Check your internet connection and retry.',
         });
+        setCheckoutLoading(false);
+        return;
       }
-      await fetchBillingPlans(true);
-      const durLabel = DURATION_META.find((d) => d.key === durationKey)?.label || durationKey;
-      setStatusMessage({
-        type: 'ok',
-        text: `${selectedPlan.toUpperCase()} Pass (${durLabel}) activated in Test Mode!`,
+
+      setRazorpayCheckoutOpen(true);
+
+      const rzp = new window.Razorpay({
+        key: checkoutData.keyId,
+        amount: checkoutData.amount,
+        currency: checkoutData.currency,
+        name: 'GrindBoard',
+        description: `GrindBoard ${activePaidPlanConfig.displayName} · ${durLabel} (Prepaid Pass)`,
+        order_id: checkoutData.orderId,
+        prefill: {
+          name: userEntitlement.username || '',
+          email: userEntitlement.email || '',
+        },
+        theme: {
+          color: '#38bdf8',
+        },
+        handler: async (response) => {
+          setVerifyingPayment(true);
+          setStatusMessage(null);
+          try {
+            const verifyRes = await fetch('/api/billing/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            });
+
+            const verifyData = await verifyRes.json();
+            if (!verifyRes.ok || !verifyData.success) {
+              setStatusMessage({
+                type: 'err',
+                text: verifyData.error || 'Payment signature verification failed.',
+              });
+              return;
+            }
+
+            if (verifyData.entitlement) {
+              setEntitlement({
+                effectivePlan: verifyData.entitlement.plan,
+                rawPlan: verifyData.entitlement.plan,
+                planExpiresAt: verifyData.entitlement.planExpiresAt,
+                isLifetime: verifyData.entitlement.isLifetime,
+                isSupporter: verifyData.entitlement.isSupporter,
+              });
+            }
+            await fetchBillingPlans(true);
+            setStatusMessage({
+              type: 'ok',
+              text: `${selectedPlan.toUpperCase()} Pass (${durLabel}) activated! Thank you for supporting GrindBoard.`,
+            });
+            onUpgradeComplete?.();
+          } catch {
+            setStatusMessage({
+              type: 'err',
+              text: 'Network error while verifying payment. Please refresh or contact support if debited.',
+            });
+          } finally {
+            setVerifyingPayment(false);
+            setCheckoutLoading(false);
+            setRazorpayCheckoutOpen(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setRazorpayCheckoutOpen(false);
+            setCheckoutLoading(false);
+          },
+        },
       });
-      onUpgradeComplete?.();
+
+      rzp.on('payment.failed', (resp) => {
+        setRazorpayCheckoutOpen(false);
+        setCheckoutLoading(false);
+        setStatusMessage({
+          type: 'err',
+          text: resp?.error?.description || 'Payment failed. You can safely try again.',
+        });
+      });
+
+      rzp.open();
     } catch {
-      setStatusMessage({ type: 'err', text: 'Network error during Test Mode purchase.' });
-    } finally {
+      setRazorpayCheckoutOpen(false);
       setCheckoutLoading(false);
+      setStatusMessage({ type: 'err', text: 'Network error while starting Razorpay checkout.' });
     }
   };
 
@@ -664,8 +760,13 @@ export default function PricingSection({
           <div className="lg:col-span-7 space-y-3 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
-                Test Mode
+                Razorpay Prepaid
               </span>
+              {billingMode.isTestMode && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
+                  Test Mode
+                </span>
+              )}
               <h4 className="text-sm sm:text-base font-bold text-white">
                 GrindBoard {activePaidPlanConfig.displayName} ·{' '}
                 {DURATION_META.find((d) => d.key === durationKey)?.label}
@@ -802,11 +903,11 @@ export default function PricingSection({
 
             <button
               type="button"
-              onClick={handleTestModeUpgrade}
-              disabled={checkoutLoading || isSelectedTierOwnedForever}
+              onClick={handlePayWithRazorpay}
+              disabled={checkoutLoading || verifyingPayment || isSelectedTierOwnedForever}
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {checkoutLoading ? (
+              {checkoutLoading || verifyingPayment ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <ShieldCheck className="w-4 h-4" />
@@ -814,11 +915,15 @@ export default function PricingSection({
               <span>
                 {isSelectedTierOwnedForever
                   ? 'Owned Forever'
-                  : inDemo
-                    ? 'Sign Up to Purchase'
-                    : 'Complete Test-Mode Purchase'}
+                  : verifyingPayment
+                    ? 'Verifying payment...'
+                    : checkoutLoading
+                      ? 'Opening Razorpay...'
+                      : inDemo
+                        ? 'Sign Up to Purchase'
+                        : 'Pay with Razorpay'}
               </span>
-              {!isSelectedTierOwnedForever && !inDemo && (
+              {!isSelectedTierOwnedForever && !inDemo && billingMode.isTestMode && (
                 <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
                   Test Mode
                 </span>

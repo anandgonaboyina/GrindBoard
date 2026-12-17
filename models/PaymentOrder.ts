@@ -14,6 +14,7 @@ export interface IPaymentOrder extends Document {
   providerOrderId: string;
   providerPaymentId: string | null;
   status: 'pending' | 'paid' | 'failed';
+  webhookEvents: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +43,7 @@ const PaymentOrderSchema = new Schema<IPaymentOrder>(
       required: true,
       default: 'pending',
     },
+    webhookEvents: { type: [String], default: [] },
   },
   {
     timestamps: true,
