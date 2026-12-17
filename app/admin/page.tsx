@@ -198,14 +198,43 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
+      const tauriMeta = (
+        window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }
+      ).__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+      if (tauriMeta === 'overlay') {
+        void tauriInvoke('open_admin_window');
+        window.location.replace('/overlay');
+        return;
+      }
       document.documentElement.classList.remove('tauri-overlay-transparent');
       document.body.classList.remove('tauri-overlay-transparent');
       document.documentElement.style.background = '#020617';
       document.body.style.background = '#020617';
-      document.body.style.overflow = 'auto';
+      document.documentElement.style.overflowX = 'hidden';
+      document.body.style.overflowX = 'hidden';
+      document.body.style.overflowY = 'auto';
+      document.body.style.margin = '0';
     }
     void loadAdminData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      const label = (
+        window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } }
+      ).__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+      if (isTauriDesktop() && label === 'admin') {
+        void tauriInvoke('close_admin_window');
+      } else {
+        window.location.assign('/dashboard');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const handleSavePlan = async (plan: any) => {
@@ -416,44 +445,56 @@ export default function AdminPage() {
     );
   }
 
+  const isStandaloneAdminWin =
+    isTauriDesktop() &&
+    typeof window !== 'undefined' &&
+    (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+      .__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'admin';
+
+  const handleCloseOrReturn = () => {
+    if (isStandaloneAdminWin) {
+      void tauriInvoke('close_admin_window');
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/dashboard');
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-950/90 backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            {isTauriDesktop() &&
-            typeof window !== 'undefined' &&
-            (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
-              .__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'admin' ? (
-              <button
-                type="button"
-                onClick={() => void tauriInvoke('close_admin_window')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Close</span>
-              </button>
-            ) : (
-              <Link
-                href="/dashboard"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Dashboard</span>
-              </Link>
-            )}
-            <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-sky-400" />
-              <span>GrindBoard Admin Console</span>
+    <div className="min-h-screen w-full min-w-0 box-border bg-slate-950 text-slate-100 flex flex-col overflow-x-hidden">
+      <header className="sticky top-0 z-40 w-full border-b border-slate-800 bg-slate-950/95 backdrop-blur-xl">
+        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 box-border">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={handleCloseOrReturn}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{isStandaloneAdminWin ? 'Close' : 'Dashboard'}</span>
+            </button>
+            <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 min-w-0 truncate">
+              <ShieldAlert className="w-4 h-4 text-sky-400 shrink-0" />
+              <span className="truncate">GrindBoard Admin Console</span>
             </h1>
           </div>
 
-          <Link
-            href="/pricing"
-            className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-300"
-          >
-            View Live /pricing
-          </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/pricing"
+              className="px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-semibold text-sky-300"
+            >
+              View Live /pricing
+            </Link>
+            <button
+              type="button"
+              onClick={handleCloseOrReturn}
+              aria-label="Close Admin Console"
+              title="Close (Esc)"
+              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Sub-Nav Tabs */}
@@ -498,7 +539,7 @@ export default function AdminPage() {
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="flex-1 w-full min-w-0 max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6 box-border">
         {/* TAB 1: PLANS & QUOTAS */}
         {activeTab === 'plans' && (
           <div className="space-y-4">
@@ -531,11 +572,11 @@ export default function AdminPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 min-w-0">
             {plans.map((plan, pIdx) => (
               <div
                 key={plan.planId}
-                className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4"
+                className="min-w-0 rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4"
               >
                 <div className="flex items-center justify-between">
                   <div>

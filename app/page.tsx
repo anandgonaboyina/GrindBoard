@@ -319,7 +319,12 @@ export default function CloudLogin() {
 
     if (token && token !== 'null') {
       if (role === 'admin') {
-        router.push('/admin');
+        if (inTauri) {
+          void tauriInvoke('open_admin_window');
+          router.push('/dashboard');
+        } else {
+          router.push('/admin');
+        }
         return;
       } else if (syncToken && syncToken !== 'null') {
         router.push('/dashboard');

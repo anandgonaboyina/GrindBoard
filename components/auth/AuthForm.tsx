@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { User as UserIcon, Loader2, Eye, EyeOff, KeyRound, Mail, Lock, ArrowLeft } from 'lucide-react';
 import { clearDemoSessionStorage } from '@/lib/demoSession';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
 interface AuthFormProps {
   initialMode?: 'login' | 'register';
@@ -194,7 +195,12 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
 
           if (data.role === 'admin') {
             localStorage.setItem('dashboard_role', 'admin');
-            window.location.href = '/admin';
+            if (isTauriDesktop()) {
+              void tauriInvoke('open_admin_window');
+              window.location.href = '/dashboard';
+            } else {
+              window.location.href = '/admin';
+            }
           } else {
             window.location.href = '/dashboard';
           }

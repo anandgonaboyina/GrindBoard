@@ -19,11 +19,18 @@ export default function VideoBackground() {
 
   const isMobile = useIsMobile(769);
   const [hasMounted, setHasMounted] = useState(false);
+  const [isWallpaperPaused, setIsWallpaperPaused] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const isOccluded = useWallpaperOccluded();
 
   useEffect(() => {
     setHasMounted(true);
+    const onPauseChanged = (ev: Event) => {
+      const paused = Boolean((ev as CustomEvent<boolean>).detail);
+      setIsWallpaperPaused(paused);
+    };
+    window.addEventListener('grindboard-wallpaper-paused', onPauseChanged);
+    return () => window.removeEventListener('grindboard-wallpaper-paused', onPauseChanged);
   }, []);
 
   // Determine standard active source cleanly after breakpoint hydration.
@@ -126,14 +133,14 @@ export default function VideoBackground() {
     if (!hasMounted || isResolvingCustom) return;
     const el = videoRef.current;
     if (!el || !finalIsVideo) return;
-    if (isOccluded) {
+    if (isOccluded || isWallpaperPaused) {
       try {
         el.pause();
       } catch {}
     } else {
       el.play().catch(() => {});
     }
-  }, [hasMounted, isResolvingCustom, isOccluded, finalIsVideo, finalUrl]);
+  }, [hasMounted, isResolvingCustom, isOccluded, isWallpaperPaused, finalIsVideo, finalUrl]);
 
   if (!hasMounted) {
     return <div className="fixed inset-0 -z-20 bg-[#05070d]" />;
@@ -151,7 +158,7 @@ export default function VideoBackground() {
           ref={videoRef}
           key={finalUrl}
           src={finalUrl}
-          autoPlay={!isOccluded}
+          autoPlay={!isOccluded && !isWallpaperPaused}
           muted
           loop
           playsInline

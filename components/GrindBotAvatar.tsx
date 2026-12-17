@@ -362,7 +362,7 @@ export const GrindBotAvatar: React.FC<GrindBotAvatarProps> = ({
 
       {/* Character-colored chakra / energy halo */}
       <div
-        className={`absolute inset-0 rounded-full blur-md pointer-events-none transition-all duration-500 ${
+        className={`absolute inset-0 rounded-full ${showEmote ? '' : 'blur-md'} pointer-events-none transition-all duration-500 ${
           mood === 'urgent' ? 'animate-pulse opacity-95' : mood === 'nudge' ? 'opacity-45' : 'opacity-80'
         }`}
         style={{

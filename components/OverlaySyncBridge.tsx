@@ -22,8 +22,10 @@ import {
   hasAnySharedOverlayModalOpen,
   isTauriDesktop,
   pickSharedOverlayModalsState,
+  readCompanionOverlayLayout,
   readOverlayWidgetsConfig,
   readSharedOverlayModalsState,
+  saveCompanionOverlayLayout,
   saveOverlayWidgetsConfig,
   setIdleNudgeActiveState,
   sharedModalsEqual,
@@ -177,6 +179,9 @@ export default function OverlaySyncBridge({
           const localCfg = readOverlayWidgetsConfig();
           tauriInvoke('set_overlay_widgets', { config: localCfg }).catch(() => {});
         }
+      });
+      void tauriInvoke('sync_companion_lock_tray', {
+        locked: Boolean(useDashboardStore.getState().grindBotLocked),
       });
     }
 
@@ -433,13 +438,30 @@ export default function OverlaySyncBridge({
         saveOverlayWidgetsConfig(detail, { syncRust: false }).catch(() => {});
       }
     };
+    const onTauriLockSync = (ev: Event) => {
+      const nextLocked = Boolean((ev as CustomEvent<boolean>).detail);
+      useDashboardStore.getState().setGrindBotLocked(nextLocked);
+      const cur = readCompanionOverlayLayout();
+      saveCompanionOverlayLayout({ ...cur, locked: nextLocked });
+    };
+    const onTauriOpenSettings = () => {
+      useDashboardStore.setState({
+        isSettingsOpen: true,
+        settingsActiveTab: 'preferences',
+        connectInitialTab: undefined,
+      });
+    };
     window.addEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
+    window.addEventListener('grindboard-tray-companion-lock', onTauriLockSync);
+    window.addEventListener('grindboard-tray-open-settings', onTauriOpenSettings);
 
     return () => {
       unsubModals();
       channel?.close();
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('grindboard-tray-overlay-sync', onTauriTraySync);
+      window.removeEventListener('grindboard-tray-companion-lock', onTauriLockSync);
+      window.removeEventListener('grindboard-tray-open-settings', onTauriOpenSettings);
     };
   }, []);
 

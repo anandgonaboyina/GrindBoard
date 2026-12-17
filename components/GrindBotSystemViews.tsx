@@ -34,7 +34,7 @@ import {
 import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { ensureGlobalFilePickerListeners, isFilePickerActive, markFilePickerOpen } from '@/lib/filePickerGuard';
-import { readCompanionOverlayLayout, saveCompanionOverlayLayout } from '@/lib/desktopOverlay';
+import { isTauriDesktop, readCompanionOverlayLayout, saveCompanionOverlayLayout, tauriInvoke } from '@/lib/desktopOverlay';
 import { triggerInstantSave } from '@/store/dashboardStore/sync';
 
 /* ───────────────────────── constants & design tokens ───────────────────────── */
@@ -2453,6 +2453,9 @@ export function GrindBotSettingsModal({
                         setGrindBotDesktopPos(null);
                         setGrindBotLocked(false);
                         saveCompanionOverlayLayout({ x: null, y: null, locked: false });
+                        if (isTauriDesktop()) {
+                          void tauriInvoke('sync_companion_lock_tray', { locked: false });
+                        }
                       }}
                       className={BTN_GHOST}
                     >
@@ -2465,6 +2468,9 @@ export function GrindBotSettingsModal({
                     onClick={() => {
                       const nextLocked = !grindBotLocked;
                       setGrindBotLocked(nextLocked);
+                      if (isTauriDesktop()) {
+                        void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
+                      }
                       const curOverlay = readCompanionOverlayLayout();
                       saveCompanionOverlayLayout({
                         x: grindBotDesktopPos?.x ?? curOverlay.x ?? null,

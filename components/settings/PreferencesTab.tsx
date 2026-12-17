@@ -309,6 +309,9 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                       updateCompanionLayout({ x: null, y: null, locked: false });
                       setGrindBotDesktopPos(null);
                       setGrindBotLocked(false);
+                      if (isTauriDesktop()) {
+                        void tauriInvoke('sync_companion_lock_tray', { locked: false });
+                      }
                     }}
                     className="px-2 py-1 rounded-md text-[9.5px] font-bold bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white cursor-pointer transition-all"
                   >
@@ -321,6 +324,9 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                     const nextLocked = !companionLayout.locked;
                     updateCompanionLayout({ ...companionLayout, locked: nextLocked });
                     setGrindBotLocked(nextLocked);
+                    if (isTauriDesktop()) {
+                      void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
+                    }
                   }}
                   className={`px-2.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
                     companionLayout.locked

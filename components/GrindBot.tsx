@@ -1079,7 +1079,11 @@ export default function GrindBot({
                 setDesktopLeaderboardOpen(true);
               }
             }}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/75 hover:bg-sky-950/90 border border-sky-400/35 text-[9.5px] sm:text-[10px] font-extrabold text-sky-200 shadow-md backdrop-blur-md cursor-pointer transition-colors"
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] sm:text-[10px] font-extrabold text-sky-200 cursor-pointer transition-colors ${
+              isOverlayMode
+                ? 'bg-black/92 border-sky-400/45 hover:bg-sky-950'
+                : 'bg-black/75 hover:bg-sky-950/90 border-sky-400/35 shadow-md backdrop-blur-md'
+            }`}
             title="Live GrindBoard Rank Today — Click to open Leaderboard"
           >
             <Trophy className="w-2.5 h-2.5 text-amber-400 shrink-0" />
@@ -1179,6 +1183,9 @@ export default function GrindBot({
               const nextLocked = !effectiveLocked;
               updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: nextLocked });
               setGrindBotLocked(nextLocked);
+              if (isTauriDesktop()) {
+                void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
+              }
             }
           }}
           onToggleRoadmapNotes={() => {
