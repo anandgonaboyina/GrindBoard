@@ -587,18 +587,40 @@ export default function OverlayPage() {
           : s,
       );
     };
-    window.addEventListener('grindboard-overlay-rects-dirty', scheduleSync);
+    const onRectsDirty = () => {
+      lastSentLayoutSigRef.current = '';
+      scheduleSync();
+    };
+    const onDragSafetyReset = () => {
+      isNotesInteractingRef.current = false;
+      isIdleSlidingRef.current = false;
+      setIsPillDragging(false);
+      setIsCompanionDragging(false);
+      scheduleSync();
+    };
+    window.addEventListener('grindboard-overlay-rects-dirty', onRectsDirty);
     window.addEventListener('grindboard-notes-drag-state', onNotesDragState);
     window.addEventListener('grindboard-overlay-outside-click', onOutsideClick);
+    window.addEventListener('blur', onDragSafetyReset);
     return () => {
       cancelAnimationFrame(frame);
       resizeObs.disconnect();
       mutObs.disconnect();
-      window.removeEventListener('grindboard-overlay-rects-dirty', scheduleSync);
+      window.removeEventListener('grindboard-overlay-rects-dirty', onRectsDirty);
       window.removeEventListener('grindboard-notes-drag-state', onNotesDragState);
       window.removeEventListener('grindboard-overlay-outside-click', onOutsideClick);
+      window.removeEventListener('blur', onDragSafetyReset);
     };
   }, [config, plainDesktop, syncLayoutToTauri]);
+
+  // Force fresh layout emission whenever returning from plain desktop back to other apps
+  useEffect(() => {
+    if (!plainDesktop) {
+      lastSentLayoutSigRef.current = '';
+      const raf = requestAnimationFrame(() => syncLayoutToTauri());
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [plainDesktop, syncLayoutToTauri]);
 
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));

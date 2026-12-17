@@ -855,6 +855,41 @@ mod win_wallpaper {
         });
     }
 
+    fn update_overlay_exstyle_direct(ov_hwnd: HWND, want_transparent: bool) {
+        unsafe {
+            if !IsWindow(Some(ov_hwnd)).as_bool() {
+                return;
+            }
+            let ex = GetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE);
+            let next_ex = if want_transparent {
+                ex | (WS_EX_TRANSPARENT.0 as isize)
+            } else {
+                ex & !(WS_EX_TRANSPARENT.0 as isize)
+            };
+            if next_ex != ex {
+                let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+            }
+        }
+    }
+
+    pub fn sync_overlay_hit_test_immediate(window: &WebviewWindow) {
+        let Ok(raw_hwnd) = window.hwnd() else {
+            return;
+        };
+        let ov_hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+        if !unsafe { IsWindow(Some(ov_hwnd)).as_bool() } {
+            return;
+        }
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return;
+        }
+        let inside = point_in_overlay_rects(pt);
+        let want_transparent = !inside;
+        OVERLAY_CLICK_THROUGH.store(want_transparent, Ordering::SeqCst);
+        update_overlay_exstyle_direct(ov_hwnd, want_transparent);
+    }
+
     pub fn sync_overlay_hit_test_at_cursor() {
         let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
         if ov_raw == 0 {
@@ -891,19 +926,7 @@ mod win_wallpaper {
                     }
                     let current_transparent = OVERLAY_CLICK_THROUGH.load(Ordering::Acquire);
                     let hwnd = HWND(raw as *mut std::ffi::c_void);
-                    unsafe {
-                        if IsWindow(Some(hwnd)).as_bool() {
-                            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                            let next_ex = if current_transparent {
-                                ex | (WS_EX_TRANSPARENT.0 as isize)
-                            } else {
-                                ex & !(WS_EX_TRANSPARENT.0 as isize)
-                            };
-                            if next_ex != ex {
-                                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
-                            }
-                        }
-                    }
+                    update_overlay_exstyle_direct(hwnd, current_transparent);
                 });
             }
         }
@@ -1403,9 +1426,46 @@ mod win_wallpaper {
         let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         let msg = wparam.0 as u32;
 
-        // Never intercept synthetic/injected mouse events from AutoHotkey, X-Mouse, or gesture scripts
+        // Never intercept synthetic/injected mouse events from AutoHotkey, X-Mouse, or gesture scripts,
+        // but allow injected button-up to release any stale drag state we were tracking.
         if (ms.flags & 0x03) != 0 {
+            if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
+                OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                RBUTTON_ON_COMPANION.store(false, Ordering::SeqCst);
+                if PRESSED_ON_DESKTOP.swap(false, Ordering::SeqCst) {
+                    LBUTTON_DOWN.store(false, Ordering::SeqCst);
+                    MBUTTON_DOWN.store(false, Ordering::SeqCst);
+                    if let Some(app) = HOOK_APP_HANDLE.get() {
+                        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                        if main_raw != 0 {
+                            dispatch_mouse_button(app, main_raw, false, "left", 1, ms.pt.x, ms.pt.y);
+                        }
+                    }
+                }
+            }
             return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        // Auto-recover if a physical button release was missed (e.g. UAC, focus loss, gesture cancel)
+        if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN) {
+            if LBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x01) {
+                LBUTTON_DOWN.store(false, Ordering::SeqCst);
+                OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                if PRESSED_ON_DESKTOP.swap(false, Ordering::SeqCst) && !MBUTTON_DOWN.load(Ordering::Relaxed) {
+                    if let Some(app) = HOOK_APP_HANDLE.get() {
+                        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                        if main_raw != 0 {
+                            dispatch_mouse_button(app, main_raw, false, "left", 1, ms.pt.x, ms.pt.y);
+                        }
+                    }
+                }
+            }
+            if MBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x04) {
+                MBUTTON_DOWN.store(false, Ordering::SeqCst);
+                if !LBUTTON_DOWN.load(Ordering::Relaxed) {
+                    PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
+                }
+            }
         }
 
         // Guarantee button-up always releases desktop drag/press state regardless of active window
@@ -1473,16 +1533,41 @@ mod win_wallpaper {
             }
         }
 
-        // Lock-free hit-test on discrete button presses (no Win32 style or SetWindowPos mutations inside WH_MOUSE_LL)
-        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
-            && OVERLAY_VISIBLE.load(Ordering::Relaxed)
+        // Self-heal stale file-dialog guard if foreground is clearly another normal window
+        if msg == WM_LBUTTONDOWN && FILE_DIALOG_ACTIVE.load(Ordering::Relaxed) {
+            let fg_now = unsafe { GetForegroundWindow() };
+            let cls = get_window_class(fg_now);
+            if cls != "#32770" && !is_desktop_context_or_shell_popup(fg_now) {
+                let mut fg_pid: u32 = 0;
+                unsafe {
+                    let _ = GetWindowThreadProcessId(fg_now, Some(&mut fg_pid));
+                }
+                if fg_pid != std::process::id() {
+                    FILE_DIALOG_ACTIVE.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+
+        // Instant lock-free overlay hit-test sync on cursor move + discrete outside-click detection
+        if OVERLAY_VISIBLE.load(Ordering::Relaxed)
             && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0
             && !FILE_DIALOG_ACTIVE.load(Ordering::Relaxed)
         {
-            if let Some(inside) = try_check_overlay_cursor_inside(msg == WM_LBUTTONDOWN) {
-                if !inside && !is_file_dialog_or_owned(unsafe { GetForegroundWindow() }) {
-                    if let Some(app) = HOOK_APP_HANDLE.get() {
-                        dispatch_overlay_outside_click(app);
+            if msg == WM_MOUSEMOVE {
+                if let Some(inside) = try_check_overlay_cursor_inside(false) {
+                    let want_transparent = !inside;
+                    if OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) != want_transparent {
+                        sync_overlay_hit_test_at_cursor();
+                    }
+                }
+            } else if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+                if let Some(inside) = try_check_overlay_cursor_inside(msg == WM_LBUTTONDOWN) {
+                    if inside && OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+                        sync_overlay_hit_test_at_cursor();
+                    } else if !inside && !is_file_dialog_or_owned(unsafe { GetForegroundWindow() }) {
+                        if let Some(app) = HOOK_APP_HANDLE.get() {
+                            dispatch_overlay_outside_click(app);
+                        }
                     }
                 }
             }
@@ -2687,24 +2772,27 @@ mod win_wallpaper {
         if let Ok(mut reg_guard) = last_overlay_region_sig_store().lock() {
             *reg_guard = None;
         }
-        if !visible {
-            OVERLAY_HAS_VALID_RECTS.store(false, Ordering::SeqCst);
-            if let Ok(mut data_guard) = last_overlay_region_data_store().lock() {
-                *data_guard = None;
-            }
-        }
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
             unsafe {
                 let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
                 if show_now {
+                    let saved_region = last_overlay_region_data_store()
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.clone());
+                    if let Some((rx, ry, rw, rh, rects)) = saved_region {
+                        resize_overlay_bounds(window, rx, ry, rw, rh);
+                        apply_overlay_region(window, rx, ry, rw, rh, &rects);
+                    }
                     let _ = ShowWindow(hwnd, SW_SHOWNA);
                     let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
                     if frame_changed {
                         flags |= SWP_FRAMECHANGED;
                     }
                     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    sync_overlay_hit_test_immediate(window);
                 } else {
                     // Keep invisible until /overlay commits valid widget bounds so no black 1x1 or stale box flashes
                     OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
@@ -2727,24 +2815,47 @@ mod win_wallpaper {
         if !visible {
             let _ = window.hide();
         } else {
-            let saved_region = if has_valid {
-                last_overlay_region_data_store()
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.clone())
-            } else {
-                None
-            };
-            if let Some((rx, ry, rw, rh, rects)) = saved_region {
-                apply_overlay_region(window, rx, ry, rw, rh, &rects);
-            } else {
+            if !has_valid {
                 // Keep empty region clipped 0x0 until /overlay mounts and pushes real widget bounds
                 apply_overlay_region(window, 0, 0, 1, 1, &[]);
             }
             let _ = window.eval(
                 "try{window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));}catch(e){}",
             );
-            sync_overlay_hit_test_at_cursor();
+            sync_overlay_hit_test_immediate(window);
+        }
+    }
+
+    pub fn set_overlay_reveal_win32(window: &WebviewWindow, reveal: bool) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
+            unsafe {
+                let frame_changed = enforce_borderless_overlay_hwnd(hwnd);
+                if reveal {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                    if frame_changed {
+                        flags |= SWP_FRAMECHANGED;
+                    }
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    sync_overlay_hit_test_immediate(window);
+                } else {
+                    OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
+                    OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                    update_overlay_exstyle_direct(hwnd, true);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                    );
+                }
+            }
         }
     }
 
@@ -2959,6 +3070,8 @@ mod win_wallpaper {
     pub fn clear_overlay_tracking() {}
 
     pub fn set_overlay_visible(_window: &WebviewWindow, _visible: bool) {}
+
+    pub fn set_overlay_reveal_win32(_window: &WebviewWindow, _reveal: bool) {}
 
     pub fn set_overlay_focusable_win32(_window: &WebviewWindow, _focusable: bool) {}
 
@@ -3485,13 +3598,20 @@ fn apply_plain_desktop_state(app: &AppHandle, plain_desktop: bool) {
 
 fn notify_main_plain_desktop(app: &AppHandle, plain_desktop: bool) {
     let _ = app.emit_to("main", "overlay-desktop-mode", plain_desktop);
+    let _ = app.emit_to(OVERLAY_WINDOW_LABEL, "overlay-desktop-mode", plain_desktop);
+    let flag_str = if plain_desktop { "\"1\"" } else { "\"0\"" };
+    let flag_bool = if plain_desktop { "true" } else { "false" };
     if let Some(main_win) = app.get_webview_window("main") {
-        let flag_str = if plain_desktop { "\"1\"" } else { "\"0\"" };
-        let flag_bool = if plain_desktop { "true" } else { "false" };
         let script = format!(
             "try{{localStorage.setItem('grindboard_overlay_plain_desktop',{flag_str});window.dispatchEvent(new CustomEvent('grindboard-plain-desktop',{{detail:{flag_bool}}}));if(typeof BroadcastChannel!=='undefined'){{var c=new BroadcastChannel('grindboard-overlay-sync');c.postMessage({{type:'PLAIN_DESKTOP_CHANGED',plainDesktop:{flag_bool}}});c.close();}}}}catch(e){{}}"
         );
         let _ = main_win.eval(&script);
+    }
+    if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        let script = format!(
+            "try{{localStorage.setItem('grindboard_overlay_plain_desktop',{flag_str});window.dispatchEvent(new CustomEvent('grindboard-plain-desktop',{{detail:{flag_bool}}}));}}catch(e){{}}"
+        );
+        let _ = ov_win.eval(&script);
     }
 }
 
@@ -3523,11 +3643,8 @@ fn update_overlay_layout(
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         win_wallpaper::resize_overlay_bounds(&win, x, y, width, height);
         win_wallpaper::apply_overlay_region(&win, x, y, width, height, &region_rects);
-        if has_content && win_wallpaper::OVERLAY_VISIBLE.load(Ordering::Relaxed) {
-            let _ = win.show();
-        } else if !has_content {
-            let _ = win.hide();
-        }
+        let should_reveal = has_content && win_wallpaper::OVERLAY_VISIBLE.load(Ordering::Relaxed);
+        win_wallpaper::set_overlay_reveal_win32(&win, should_reveal);
     }
 }
 

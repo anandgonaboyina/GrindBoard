@@ -72,6 +72,7 @@ export default function AdminPage() {
   });
   const [uploadingPng, setUploadingPng] = useState(false);
   const [savingOffer, setSavingOffer] = useState(false);
+  const [deletingOffer, setDeletingOffer] = useState(false);
 
   // Coupons state
   const [coupons, setCoupons] = useState<any[]>([]);
@@ -328,13 +329,117 @@ export default function AdminPage() {
             window.localStorage.removeItem(`grindboard_dismissed_offer_${updatedHolder.offerCampaignId}`);
           } catch {}
         }
-        showToast('ok', 'Special Offer & Day-End Token activated!');
+        const couponsRes = await fetch('/api/admin/billing/coupons', {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (couponsRes.ok) {
+          const cd = await couponsRes.json();
+          setCoupons(cd.coupons || []);
+        }
+        showToast('ok', offerForm.offerActive ? 'Special Offer saved & activated!' : 'Offer settings saved.');
       } else {
         showToast('err', data.error || 'Failed to save flash offer.');
       }
     } finally {
       setSavingOffer(false);
     }
+  };
+
+  const handleDeleteOffer = async () => {
+    setDeletingOffer(true);
+    try {
+      const res = await fetch('/api/admin/billing/plans', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ clearFlashOffer: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setPlans(data.plans || plans);
+        setOfferForm({
+          offerActive: false,
+          offerTargetPlan: offerForm.offerTargetPlan,
+          offerLabel: 'Launch Offer',
+          offerHeadline: 'Unlock Unlimited Sync & Focus Insights',
+          offerSubtext: 'Limited-time one-time prepaid pass discount — ends tonight!',
+          offerEndsAt: getTodayEndLocalInput(),
+          offerBannerPngUrl: '',
+          offerBannerPublicId: null,
+          offerCouponCode: '',
+          offerCouponDiscountPercent: '',
+          bumpCampaignId: true,
+          durations: {
+            '1m': { offerPriceInr: '', offerPriceUsd: '' },
+            '6m': { offerPriceInr: '', offerPriceUsd: '' },
+            '12m': { offerPriceInr: '', offerPriceUsd: '' },
+            lifetime: { offerPriceInr: '', offerPriceUsd: '' },
+          },
+        });
+        const couponsRes = await fetch('/api/admin/billing/coupons', {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (couponsRes.ok) {
+          const cd = await couponsRes.json();
+          setCoupons(cd.coupons || []);
+        }
+        showToast('ok', 'Special offer, prices, token & PNG deleted.');
+      } else {
+        showToast('err', data.error || 'Failed to remove offer.');
+      }
+    } finally {
+      setDeletingOffer(false);
+    }
+  };
+
+  const handleSwitchOfferTargetPlan = (nextTarget: 'plus' | 'pro') => {
+    const planObj = plans.find((p: any) => p.planId === nextTarget);
+    setOfferForm((prev) => ({
+      ...prev,
+      offerTargetPlan: nextTarget,
+      durations: {
+        '1m': {
+          offerPriceInr: planObj?.durations?.['1m']?.offerPriceInr ?? '',
+          offerPriceUsd: planObj?.durations?.['1m']?.offerPriceUsd ?? '',
+        },
+        '6m': {
+          offerPriceInr: planObj?.durations?.['6m']?.offerPriceInr ?? '',
+          offerPriceUsd: planObj?.durations?.['6m']?.offerPriceUsd ?? '',
+        },
+        '12m': {
+          offerPriceInr: planObj?.durations?.['12m']?.offerPriceInr ?? '',
+          offerPriceUsd: planObj?.durations?.['12m']?.offerPriceUsd ?? '',
+        },
+        lifetime: {
+          offerPriceInr: planObj?.durations?.lifetime?.offerPriceInr ?? '',
+          offerPriceUsd: planObj?.durations?.lifetime?.offerPriceUsd ?? '',
+        },
+      },
+    }));
+  };
+
+  const handleAutoFillOfferPrices = () => {
+    const pct = Math.max(1, Math.min(95, Number(offerForm.offerCouponDiscountPercent) || 20));
+    const planObj = plans.find((p: any) => p.planId === offerForm.offerTargetPlan);
+    if (!planObj?.durations) return;
+    const nextDurations: Record<string, { offerPriceInr: string; offerPriceUsd: string }> = {
+      ...offerForm.durations,
+    };
+    for (const dk of DURATION_KEYS) {
+      const baseInr = Number(planObj.durations?.[dk]?.basePriceInr || 0);
+      const baseUsd = Number(planObj.durations?.[dk]?.basePriceUsd || 0);
+      nextDurations[dk] = {
+        offerPriceInr: baseInr > 0 ? String(Math.max(1, Math.round(baseInr * (1 - pct / 100)))) : '',
+        offerPriceUsd: baseUsd > 0 ? String(Math.max(1, Math.round(baseUsd * (1 - pct / 100) * 100) / 100)) : '',
+      };
+    }
+    setOfferForm((prev) => ({
+      ...prev,
+      offerCouponDiscountPercent: prev.offerCouponDiscountPercent || String(pct),
+      durations: nextDurations,
+    }));
   };
 
   const handleCreateCoupon = async (e: React.FormEvent) => {
@@ -735,246 +840,503 @@ export default function AdminPage() {
         )}
 
         {/* TAB 2: FLASH OFFER & TRANSPARENT PNG SPOTLIGHT */}
-        {activeTab === 'offer' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-white">Active Flash Offer &amp; Spotlight</h2>
-                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={offerForm.offerActive}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, offerActive: e.target.checked }))}
-                  />
-                  <span className={offerForm.offerActive ? 'text-emerald-400' : 'text-slate-400'}>
-                    {offerForm.offerActive ? 'Offer Live' : 'Inactive'}
-                  </span>
-                </label>
-              </div>
+        {activeTab === 'offer' && (() => {
+          const livePlanInDb = plans.find((p: any) => p.offerActive);
+          const targetPlanObj = plans.find((p: any) => p.planId === offerForm.offerTargetPlan);
+          const hasAnySpecialPrices = DURATION_KEYS.some(
+            (dk) =>
+              String(offerForm.durations[dk]?.offerPriceInr ?? '').trim() !== '' ||
+              String(offerForm.durations[dk]?.offerPriceUsd ?? '').trim() !== '',
+          );
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <label className="space-y-1">
-                  <span className="text-slate-400">Target Tier</span>
-                  <select
-                    value={offerForm.offerTargetPlan}
-                    onChange={(e) =>
-                      setOfferForm((p) => ({
-                        ...p,
-                        offerTargetPlan: e.target.value === 'plus' ? 'plus' : 'pro',
-                      }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+          return (
+            <div className="space-y-5">
+              {/* Top Live Offer Status & Quick Delete Bar */}
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider border ${
+                      livePlanInDb
+                        ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                        : 'bg-slate-800 border-slate-700 text-slate-400'
+                    }`}
                   >
-                    <option value="pro">Pro Pass</option>
-                    <option value="plus">Plus Pass</option>
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-slate-400">Offer Badge Label</span>
-                  <input
-                    type="text"
-                    value={offerForm.offerLabel}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, offerLabel: e.target.value }))}
-                    placeholder="Launch Offer"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
-                  />
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-400">Spotlight Headline</span>
-                  <input
-                    type="text"
-                    value={offerForm.offerHeadline}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, offerHeadline: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
-                  />
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-400">Spotlight Subtext</span>
-                  <textarea
-                    rows={2}
-                    value={offerForm.offerSubtext}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, offerSubtext: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
-                  />
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-400">Offer Ends At (Day-End Loss Timer)</span>
-                    <button
-                      type="button"
-                      onClick={() => setOfferForm((p) => ({ ...p, offerEndsAt: getTodayEndLocalInput() }))}
-                      className="text-[10px] font-bold text-sky-400 hover:text-sky-300 cursor-pointer"
-                    >
-                      Set Today 11:59 PM
-                    </button>
-                  </div>
-                  <input
-                    type="datetime-local"
-                    value={offerForm.offerEndsAt}
-                    onChange={(e) => setOfferForm((p) => ({ ...p, offerEndsAt: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-slate-400">Special Token Code (Optional)</span>
-                  <input
-                    type="text"
-                    placeholder="e.g. TODAY30"
-                    value={offerForm.offerCouponCode}
-                    onChange={(e) =>
-                      setOfferForm((p) => ({ ...p, offerCouponCode: e.target.value.toUpperCase() }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white uppercase font-mono"
-                  />
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-slate-400">Token Discount (%)</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={95}
-                    placeholder="20"
-                    value={offerForm.offerCouponDiscountPercent}
-                    onChange={(e) =>
-                      setOfferForm((p) => ({ ...p, offerCouponDiscountPercent: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
-                  />
-                </label>
-              </div>
-
-              {/* Offer Prices */}
-              <div className="space-y-2 pt-2 border-t border-slate-800">
-                <div className="text-xs font-bold text-slate-300">
-                  Discounted Offer Prices ({offerForm.offerTargetPlan.toUpperCase()})
-                </div>
-                {DURATION_KEYS.map((dk) => (
-                  <div key={dk} className="grid grid-cols-3 gap-2 items-center text-xs">
-                    <span className="font-mono text-slate-400 uppercase">{dk}</span>
-                    <input
-                      type="number"
-                      placeholder="Offer INR ₹"
-                      value={offerForm.durations[dk]?.offerPriceInr ?? ''}
-                      onChange={(e) =>
-                        setOfferForm((p) => ({
-                          ...p,
-                          durations: {
-                            ...p.durations,
-                            [dk]: { ...p.durations[dk], offerPriceInr: e.target.value },
-                          },
-                        }))
-                      }
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${livePlanInDb ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`}
                     />
-                    <input
-                      type="number"
-                      placeholder="Offer USD $"
-                      value={offerForm.durations[dk]?.offerPriceUsd ?? ''}
-                      onChange={(e) =>
-                        setOfferForm((p) => ({
-                          ...p,
-                          durations: {
-                            ...p.durations,
-                            [dk]: { ...p.durations[dk], offerPriceUsd: e.target.value },
-                          },
-                        }))
-                      }
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={offerForm.bumpCampaignId}
-                  onChange={(e) => setOfferForm((p) => ({ ...p, bumpCampaignId: e.target.checked }))}
-                />
-                <span>Generate new campaign ID (re-enables 1-time spotlight for users)</span>
-              </label>
-
-              <button
-                type="button"
-                disabled={savingOffer}
-                onClick={handleSaveOffer}
-                className="w-full py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-sm cursor-pointer disabled:opacity-50"
-              >
-                {savingOffer ? 'Saving Offer...' : 'Launch / Update Offer'}
-              </button>
-            </div>
-
-            {/* Transparent PNG Upload & Live Dark Surface Preview */}
-            <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-white">Transparent Offer Artwork (.png)</h2>
-                  <p className="text-xs text-slate-400">
-                    Blends natively onto the dark spotlight modal with zero opaque background box.
-                  </p>
+                    {livePlanInDb ? `Live on ${livePlanInDb.displayName}` : 'No Active Offer in DB'}
+                  </span>
+                  {livePlanInDb?.offerCouponCode && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300 text-xs font-mono font-bold">
+                      Token: {livePlanInDb.offerCouponCode}
+                      {livePlanInDb.offerCouponDiscountPercent ? ` (-${livePlanInDb.offerCouponDiscountPercent}%)` : ''}
+                    </span>
+                  )}
+                  {livePlanInDb?.offerEndsAt && (
+                    <span className="text-xs text-slate-400">
+                      Ends {new Date(livePlanInDb.offerEndsAt).toLocaleString()}
+                    </span>
+                  )}
                 </div>
-                {offerForm.offerBannerPngUrl && (
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      setOfferForm((p) => ({
-                        ...p,
-                        offerBannerPngUrl: '',
-                        offerBannerPublicId: null,
-                      }))
-                    }
-                    className="p-2 rounded-xl bg-slate-950 hover:bg-rose-500/20 border border-slate-800 text-slate-400 hover:text-rose-300 cursor-pointer"
-                    title="Clear PNG"
+                    onClick={() => window.dispatchEvent(new CustomEvent('grindboard-preview-offer'))}
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
                   >
-                    <X className="w-4 h-4" />
+                    Preview Popup
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={deletingOffer}
+                    onClick={handleDeleteOffer}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-bold text-rose-300 cursor-pointer disabled:opacity-50"
+                  >
+                    {deletingOffer ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    <span>Delete Entire Offer</span>
+                  </button>
+                </div>
               </div>
 
-              <label
-                onClick={() => {
-                  ensureGlobalFilePickerListeners();
-                  markFilePickerOpen();
-                }}
-                className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-slate-700 hover:border-sky-400 bg-slate-950/60 cursor-pointer transition-colors text-xs text-slate-300"
-              >
-                {uploadingPng ? (
-                  <Loader2 className="w-5 h-5 animate-spin text-sky-400" />
-                ) : (
-                  <Upload className="w-5 h-5 text-sky-400" />
-                )}
-                <span>{uploadingPng ? 'Uploading transparent PNG...' : 'Click to upload transparent .png (max 5 MB)'}</span>
-                <input type="file" accept="image/png" className="hidden" onClick={() => markFilePickerOpen()} onChange={handlePngUpload} />
-              </label>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left Column: Structured Offer Configuration */}
+                <div className="lg:col-span-7 space-y-5">
+                  {/* Card 1: Campaign Status, Copy & Timer */}
+                  <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-bold text-white">1. Campaign Details &amp; Timer</h2>
+                        <p className="text-[11px] text-slate-400">Configure spotlight text, target pass, and loss countdown.</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={offerForm.offerActive}
+                        onClick={() => setOfferForm((p) => ({ ...p, offerActive: !p.offerActive }))}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          offerForm.offerActive
+                            ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${offerForm.offerActive ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                        <span>{offerForm.offerActive ? 'Offer Live' : 'Paused / Draft'}</span>
+                      </button>
+                    </div>
 
-              <div className="rounded-2xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 p-6 flex flex-col items-center justify-center min-h-[240px] text-center">
-                {offerForm.offerBannerPngUrl ? (
-                  <img
-                    src={offerForm.offerBannerPngUrl}
-                    alt="Transparent offer preview"
-                    className="max-h-48 w-auto bg-transparent object-contain drop-shadow-[0_14px_32px_rgba(56,189,248,0.28)]"
-                  />
-                ) : (
-                  <span className="text-xs text-slate-500">
-                    No PNG uploaded yet — spotlight preview will appear here cleanly.
-                  </span>
-                )}
-                <div className="mt-4 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[10px] font-bold uppercase">
-                  {offerForm.offerLabel || 'Offer'}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-slate-400 font-medium">Target Tier</span>
+                        <select
+                          value={offerForm.offerTargetPlan}
+                          onChange={(e) =>
+                            handleSwitchOfferTargetPlan(e.target.value === 'plus' ? 'plus' : 'pro')
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                        >
+                          <option value="pro">Pro Pass</option>
+                          <option value="plus">Plus Pass</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-1">
+                        <span className="text-slate-400 font-medium">Badge Label</span>
+                        <input
+                          type="text"
+                          value={offerForm.offerLabel}
+                          onChange={(e) => setOfferForm((p) => ({ ...p, offerLabel: e.target.value }))}
+                          placeholder="Flash Offer"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1 sm:col-span-2">
+                        <span className="text-slate-400 font-medium">Headline</span>
+                        <input
+                          type="text"
+                          value={offerForm.offerHeadline}
+                          onChange={(e) => setOfferForm((p) => ({ ...p, offerHeadline: e.target.value }))}
+                          placeholder="e.g. Midnight Focus Sale"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1 sm:col-span-2">
+                        <span className="text-slate-400 font-medium">Subtext</span>
+                        <textarea
+                          rows={2}
+                          value={offerForm.offerSubtext}
+                          onChange={(e) => setOfferForm((p) => ({ ...p, offerSubtext: e.target.value }))}
+                          placeholder="Short benefit line shown inside spotlight & pricing banner..."
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none resize-none"
+                        />
+                      </label>
+
+                      <div className="space-y-1.5 sm:col-span-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-slate-400 font-medium">Offer Expiry Time</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setOfferForm((p) => ({ ...p, offerEndsAt: getTodayEndLocalInput() }))}
+                              className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] font-semibold text-sky-400 cursor-pointer"
+                            >
+                              Today 11:59 PM
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOfferForm((p) => ({
+                                  ...p,
+                                  offerEndsAt: toLocalDateTimeInput(new Date(Date.now() + 24 * 3600 * 1000)),
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                            >
+                              +24h
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOfferForm((p) => ({
+                                  ...p,
+                                  offerEndsAt: toLocalDateTimeInput(new Date(Date.now() + 72 * 3600 * 1000)),
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] font-semibold text-slate-300 cursor-pointer"
+                            >
+                              +3 Days
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          type="datetime-local"
+                          value={offerForm.offerEndsAt}
+                          onChange={(e) => setOfferForm((p) => ({ ...p, offerEndsAt: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Special Promo Token (Coupon) & Discount % */}
+                  <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-white">2. Special Offer Token (Auto-Coupon)</h2>
+                        <p className="text-[11px] text-slate-400">
+                          Shown prominently on Pricing &amp; Spotlight when Offer is Live. Works across Plus &amp; Pro.
+                        </p>
+                      </div>
+                      {(offerForm.offerCouponCode || offerForm.offerCouponDiscountPercent) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOfferForm((p) => ({
+                              ...p,
+                              offerCouponCode: '',
+                              offerCouponDiscountPercent: '',
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove Token</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-slate-400 font-medium">Token Code</span>
+                        <input
+                          type="text"
+                          placeholder="e.g. TODAY30"
+                          value={offerForm.offerCouponCode}
+                          onChange={(e) =>
+                            setOfferForm((p) => ({ ...p, offerCouponCode: e.target.value.toUpperCase() }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white uppercase font-mono outline-none"
+                        />
+                      </label>
+
+                      <label className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400 font-medium">Discount (%)</span>
+                          <div className="flex items-center gap-1">
+                            {['10', '20', '30', '50'].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() =>
+                                  setOfferForm((p) => ({ ...p, offerCouponDiscountPercent: pct }))
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                  offerForm.offerCouponDiscountPercent === pct
+                                    ? 'bg-sky-400 text-slate-950'
+                                    : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {pct}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <input
+                          type="number"
+                          min={1}
+                          max={95}
+                          placeholder="20"
+                          value={offerForm.offerCouponDiscountPercent}
+                          onChange={(e) =>
+                            setOfferForm((p) => ({ ...p, offerCouponDiscountPercent: e.target.value }))
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Card 3: Special Offer Prices Table with Clear Controls */}
+                  <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-white">
+                          3. Direct Special Offer Prices ({offerForm.offerTargetPlan.toUpperCase()})
+                        </h2>
+                        <p className="text-[11px] text-slate-400">
+                          Optional per-duration override prices shown crossed-out against Base Price.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleAutoFillOfferPrices}
+                          className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] font-semibold text-sky-300 cursor-pointer"
+                        >
+                          Fill from {offerForm.offerCouponDiscountPercent || 20}% Off
+                        </button>
+                        {hasAnySpecialPrices && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOfferForm((p) => ({
+                                ...p,
+                                durations: {
+                                  '1m': { offerPriceInr: '', offerPriceUsd: '' },
+                                  '6m': { offerPriceInr: '', offerPriceUsd: '' },
+                                  '12m': { offerPriceInr: '', offerPriceUsd: '' },
+                                  lifetime: { offerPriceInr: '', offerPriceUsd: '' },
+                                },
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-300 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Clear All</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {DURATION_KEYS.map((dk) => {
+                        const baseInr = Number(targetPlanObj?.durations?.[dk]?.basePriceInr || 0);
+                        const baseUsd = Number(targetPlanObj?.durations?.[dk]?.basePriceUsd || 0);
+                        const curInr = offerForm.durations[dk]?.offerPriceInr ?? '';
+                        const curUsd = offerForm.durations[dk]?.offerPriceUsd ?? '';
+                        const pctOffInr =
+                          curInr !== '' && baseInr > 0 && Number(curInr) < baseInr
+                            ? Math.round(((baseInr - Number(curInr)) / baseInr) * 100)
+                            : null;
+                        const hasRowVal = String(curInr).trim() !== '' || String(curUsd).trim() !== '';
+
+                        return (
+                          <div
+                            key={dk}
+                            className="grid grid-cols-12 gap-2 items-center rounded-xl bg-slate-950/70 border border-slate-800/80 px-3 py-2 text-xs"
+                          >
+                            <div className="col-span-3 sm:col-span-3 min-w-0">
+                              <div className="font-mono font-bold text-slate-200 uppercase">{dk}</div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                Base ₹{baseInr} / ${baseUsd}
+                              </div>
+                            </div>
+                            <div className="col-span-4">
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder={`₹ (<${baseInr})`}
+                                value={curInr}
+                                onChange={(e) =>
+                                  setOfferForm((p) => ({
+                                    ...p,
+                                    durations: {
+                                      ...p.durations,
+                                      [dk]: { ...p.durations[dk], offerPriceInr: e.target.value },
+                                    },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                              />
+                            </div>
+                            <div className="col-span-3">
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                placeholder={`$ (<${baseUsd})`}
+                                value={curUsd}
+                                onChange={(e) =>
+                                  setOfferForm((p) => ({
+                                    ...p,
+                                    durations: {
+                                      ...p.durations,
+                                      [dk]: { ...p.durations[dk], offerPriceUsd: e.target.value },
+                                    },
+                                  }))
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 focus:border-sky-400 text-white outline-none"
+                              />
+                            </div>
+                            <div className="col-span-2 flex items-center justify-end gap-1">
+                              {pctOffInr !== null && (
+                                <span className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                                  -{pctOffInr}%
+                                </span>
+                              )}
+                              {hasRowVal && (
+                                <button
+                                  type="button"
+                                  title={`Clear ${dk} offer prices`}
+                                  onClick={() =>
+                                    setOfferForm((p) => ({
+                                      ...p,
+                                      durations: {
+                                        ...p.durations,
+                                        [dk]: { offerPriceInr: '', offerPriceUsd: '' },
+                                      },
+                                    }))
+                                  }
+                                  className="p-1 rounded-md hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 flex flex-col gap-3">
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={offerForm.bumpCampaignId}
+                          onChange={(e) => setOfferForm((p) => ({ ...p, bumpCampaignId: e.target.checked }))}
+                        />
+                        <span>Generate fresh campaign ID (re-shows 1-time popup spotlight to users)</span>
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={savingOffer}
+                          onClick={handleSaveOffer}
+                          className="flex-1 min-w-[180px] py-2.5 px-4 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-sm cursor-pointer disabled:opacity-50"
+                        >
+                          {savingOffer
+                            ? 'Saving Offer...'
+                            : offerForm.offerActive
+                              ? 'Save & Launch Offer'
+                              : 'Save Offer Settings'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-2 text-base font-bold text-white">
-                  {offerForm.offerHeadline || 'Offer Headline'}
+
+                {/* Right Column: Transparent PNG Artwork & Live Modal Preview */}
+                <div className="lg:col-span-5 rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4 lg:sticky lg:top-20">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-bold text-white">4. Offer Artwork (.png) &amp; Preview</h2>
+                      <p className="text-[11px] text-slate-400">
+                        Transparent PNG rendered cleanly on dark glass.
+                      </p>
+                    </div>
+                    {offerForm.offerBannerPngUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOfferForm((p) => ({
+                            ...p,
+                            offerBannerPngUrl: '',
+                            offerBannerPublicId: null,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-300 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete PNG</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <label
+                    onClick={() => {
+                      ensureGlobalFilePickerListeners();
+                      markFilePickerOpen();
+                    }}
+                    className="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl border-2 border-dashed border-slate-700 hover:border-sky-400 bg-slate-950/60 cursor-pointer transition-colors text-xs text-slate-300"
+                  >
+                    {uploadingPng ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-sky-400" />
+                    ) : (
+                      <Upload className="w-5 h-5 text-sky-400" />
+                    )}
+                    <span>{uploadingPng ? 'Uploading transparent PNG...' : 'Upload transparent .png (max 5 MB)'}</span>
+                    <input type="file" accept="image/png" className="hidden" onClick={() => markFilePickerOpen()} onChange={handlePngUpload} />
+                  </label>
+
+                  <div className="rounded-3xl bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 p-6 flex flex-col items-center justify-center min-h-[260px] text-center space-y-2.5">
+                    {offerForm.offerBannerPngUrl ? (
+                      <img
+                        src={offerForm.offerBannerPngUrl}
+                        alt="Transparent offer preview"
+                        className="max-h-40 w-auto bg-transparent object-contain drop-shadow-[0_14px_32px_rgba(56,189,248,0.28)]"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300">
+                        <Sparkles className="w-6 h-6" />
+                      </div>
+                    )}
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[10px] font-bold uppercase">
+                      {offerForm.offerLabel || 'Special Offer'}
+                    </div>
+                    <div className="text-base font-bold text-white">
+                      {offerForm.offerHeadline || 'Offer Headline'}
+                    </div>
+                    {offerForm.offerSubtext && (
+                      <p className="text-xs text-slate-400 max-w-xs">{offerForm.offerSubtext}</p>
+                    )}
+                    {offerForm.offerCouponCode && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-400/40 text-xs font-mono font-bold text-amber-300">
+                        <Tag className="w-3.5 h-3.5" />
+                        <span>
+                          {offerForm.offerCouponCode}
+                          {offerForm.offerCouponDiscountPercent ? ` (-${offerForm.offerCouponDiscountPercent}%)` : ''}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* TAB 3: COUPONS */}
         {activeTab === 'coupons' && (

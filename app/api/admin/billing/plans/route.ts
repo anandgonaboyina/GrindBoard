@@ -57,6 +57,40 @@ export async function PATCH(request: Request) {
       }
     }
 
+    // Option 0b: Clear / Delete Active Flash Offer completely across plus & pro
+    if (body.clearFlashOffer === true) {
+      for (const prev of currentPlans as any[]) {
+        if (prev.offerBannerPublicId || prev.offerBannerPngUrl) {
+          await destroyCloudinaryAsset(prev.offerBannerPublicId, prev.offerBannerPngUrl);
+        }
+        if (prev.offerCouponCode) {
+          await Coupon.deleteOne({ code: String(prev.offerCouponCode).trim().toUpperCase() });
+        }
+      }
+
+      const resetFields: Record<string, any> = {
+        offerActive: false,
+        offerLabel: null,
+        offerEndsAt: null,
+        offerCampaignId: null,
+        offerHeadline: null,
+        offerSubtext: null,
+        offerBannerPngUrl: null,
+        offerBannerPublicId: null,
+        offerCouponCode: null,
+        offerCouponDiscountPercent: null,
+      };
+      for (const key of ['1m', '6m', '12m', 'lifetime']) {
+        resetFields[`durations.${key}.offerPriceInr`] = null;
+        resetFields[`durations.${key}.offerPriceUsd`] = null;
+      }
+
+      await PlanConfig.updateMany(
+        { planId: { $in: ['plus', 'pro'] } },
+        { $set: resetFields },
+      );
+    }
+
     // Option A: Update global Flash Offer Campaign metadata across pro/plus
     if (body.flashOffer) {
       const fo = body.flashOffer;
@@ -79,11 +113,22 @@ export async function PATCH(request: Request) {
           ? fo.offerCouponCode.trim().toUpperCase()
           : null;
       const cleanCouponDiscount =
+        cleanCouponCode &&
         fo.offerCouponDiscountPercent !== undefined &&
         fo.offerCouponDiscountPercent !== '' &&
         fo.offerCouponDiscountPercent !== null
           ? Math.max(1, Math.min(95, Number(fo.offerCouponDiscountPercent)))
           : null;
+
+      // Clean up any previously attached offer coupon if removed, changed, or disabled
+      for (const p of currentPlans as any[]) {
+        const oldCode = p.offerCouponCode ? String(p.offerCouponCode).trim().toUpperCase() : null;
+        if (oldCode && (!cleanCouponCode || oldCode !== cleanCouponCode)) {
+          await Coupon.deleteOne({ code: oldCode });
+        } else if (oldCode && oldCode === cleanCouponCode && !isLive) {
+          await Coupon.updateOne({ code: oldCode }, { $set: { active: false } });
+        }
+      }
 
       // Auto-sync Special Token into Coupons collection expiring at day end / offerEndsAt
       if (cleanCouponCode && cleanCouponDiscount) {
@@ -127,6 +172,8 @@ export async function PATCH(request: Request) {
           $set: {
             offerActive: false,
             offerCampaignId: null,
+            offerCouponCode: null,
+            offerCouponDiscountPercent: null,
           },
         },
       );
@@ -136,7 +183,7 @@ export async function PATCH(request: Request) {
         {
           $set: {
             offerActive: isLive,
-            offerLabel: fo.offerLabel ? String(fo.offerLabel) : 'Special Offer',
+            offerLabel: fo.offerLabel ? String(fo.offerLabel) : isLive ? 'Special Offer' : null,
             offerEndsAt: resolvedEndsAt,
             offerCampaignId: campaignId,
             offerHeadline: fo.offerHeadline ? String(fo.offerHeadline) : null,
