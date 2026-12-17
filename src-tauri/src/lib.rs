@@ -634,7 +634,7 @@ mod win_wallpaper {
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
+        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, RGN_OR,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, GetDoubleClickTime, GetFocus, GetKeyState, GetKeyboardLayout, SetFocus,
@@ -2819,10 +2819,9 @@ mod win_wallpaper {
         window: &WebviewWindow,
         pos: (i32, i32),
         size: (i32, i32),
+        reveal_now: bool,
+        scale_factor: f64,
     ) {
-        let _ = window.set_decorations(false);
-        let _ = window.set_resizable(false);
-        let _ = window.set_shadow(false);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             IDLE_OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -2841,35 +2840,33 @@ mod win_wallpaper {
                     (ex_style & !strip_ex) | (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0) as isize;
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
 
+                let w = size.0.max(1);
+                let h = size.1.max(1);
+                let r = ((48.0 * scale_factor).round() as i32).max(24);
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
+                if SetWindowRgn(hwnd, Some(rgn), reveal_now) == 0 {
+                    let _ = DeleteObject(rgn.into());
+                }
+
+                let flags = if reveal_now {
+                    SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                } else {
+                    SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                };
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
                     pos.0,
                     pos.1,
-                    size.0.max(1),
-                    size.1.max(1),
-                    SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    w,
+                    h,
+                    flags,
                 );
-                let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(hwnd);
-            }
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-        let _ = window.set_decorations(false);
-        if let Ok(raw_hwnd) = window.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
-            unsafe {
-                let _ = enforce_borderless_overlay_hwnd(hwnd);
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    pos.0,
-                    pos.1,
-                    size.0.max(1),
-                    size.1.max(1),
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
-                );
+                if reveal_now {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
         }
     }
@@ -2941,6 +2938,8 @@ mod win_wallpaper {
         _window: &WebviewWindow,
         _pos: (i32, i32),
         _size: (i32, i32),
+        _reveal_now: bool,
+        _scale_factor: f64,
     ) {
     }
 
@@ -3158,14 +3157,20 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
     let logical_w = 520.0_f64;
-    let logical_h = 340.0_f64;
+    let logical_h = 360.0_f64;
     let phys_w = ((logical_w * scale).round() as i32).min(mon_w.max(320));
     let phys_h = ((logical_h * scale).round() as i32).min(mon_h.max(240));
     let pos_x = mon_x + ((mon_w - phys_w) / 2);
     let pos_y = mon_y + ((mon_h - phys_h) / 2);
 
     if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
-        win_wallpaper::apply_idle_overlay_win32_styles(&existing, (pos_x, pos_y), (phys_w, phys_h));
+        win_wallpaper::apply_idle_overlay_win32_styles(
+            &existing,
+            (pos_x, pos_y),
+            (phys_w, phys_h),
+            true,
+            scale,
+        );
         return Ok(());
     }
 
@@ -3181,7 +3186,7 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         .skip_taskbar(true)
         .shadow(false)
         .resizable(false)
-        .focused(true)
+        .focused(false)
         .visible(false)
         .inner_size(logical_w, logical_h)
         .data_directory(data_dir)
@@ -3191,8 +3196,43 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Failed creating idle overlay window: {e}"))?;
 
     win_wallpaper::configure_webview_defaults(&win, true);
-    win_wallpaper::apply_idle_overlay_win32_styles(&win, (pos_x, pos_y), (phys_w, phys_h));
+    win_wallpaper::apply_idle_overlay_win32_styles(
+        &win,
+        (pos_x, pos_y),
+        (phys_w, phys_h),
+        false,
+        scale,
+    );
 
+    Ok(())
+}
+
+#[tauri::command]
+async fn reveal_idle_overlay(app: AppHandle) -> Result<(), String> {
+    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let phys_w = ((520.0_f64 * scale).round() as i32).min(mon_w.max(320));
+    let phys_h = ((360.0_f64 * scale).round() as i32).min(mon_h.max(240));
+    let pos_x = mon_x + ((mon_w - phys_w) / 2);
+    let pos_y = mon_y + ((mon_h - phys_h) / 2);
+
+    if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+        win_wallpaper::apply_idle_overlay_win32_styles(
+            &existing,
+            (pos_x, pos_y),
+            (phys_w, phys_h),
+            true,
+            scale,
+        );
+    }
     Ok(())
 }
 
@@ -3482,6 +3522,7 @@ pub fn run() {
             play_alarm_sound,
             stop_alarm_sound,
             show_idle_overlay,
+            reveal_idle_overlay,
             hide_idle_overlay,
         ])
         .setup(|app| {

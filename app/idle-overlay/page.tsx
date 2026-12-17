@@ -13,25 +13,41 @@ import {
 } from '@/lib/idleState';
 
 export default function IdleOverlayRoutePage() {
+  const [mounted, setMounted] = useState(false);
   const idleState = useIdleState();
   const quotePrompt = useQuotePrompt();
-  const [cooldownMins, setCooldownMins] = useState<number>(() => readIdleConfigSnapshot().cooldownMins || 5);
+  const [cooldownMins, setCooldownMins] = useState<number>(5);
 
   useEffect(() => {
+    setMounted(true);
     document.documentElement.classList.add('tauri-overlay-transparent');
     document.body.classList.add('tauri-overlay-transparent');
     setCooldownMins(readIdleConfigSnapshot().cooldownMins || 5);
+
+    let raf = 0;
+    if (isTauriDesktop()) {
+      raf = requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          void tauriInvoke('reveal_idle_overlay');
+        });
+      });
+    }
 
     const onStorage = () => {
       setCooldownMins(readIdleConfigSnapshot().cooldownMins || 5);
     };
     window.addEventListener('storage', onStorage);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener('storage', onStorage);
       document.documentElement.classList.remove('tauri-overlay-transparent');
       document.body.classList.remove('tauri-overlay-transparent');
     };
   }, []);
+
+  if (!mounted) {
+    return <div className="w-screen h-screen bg-transparent" />;
+  }
 
   const handleSqueeze = () => {
     const cfg = readIdleConfigSnapshot();

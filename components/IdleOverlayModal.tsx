@@ -29,7 +29,7 @@ export default function IdleOverlayModal({
   onStopTimerAlarm,
   onContinueInterval,
 }: IdleOverlayModalProps) {
-  const [now, setNow] = useState<number>(() => Date.now());
+  const [now, setNow] = useState<number>(0);
 
   useEffect(() => {
     setNow(Date.now());
@@ -41,13 +41,16 @@ export default function IdleOverlayModal({
   const isInterval = quotePrompt?.kind === 'interval';
   const isPrompt = Boolean(quotePrompt);
 
-  const elapsedMs = Math.max(
-    0,
-    now -
-      (isPrompt && quotePrompt
-        ? quotePrompt.startedAt
-        : idleState.awayFromFocusStartedAt || idleState.lastActiveAt || now),
-  );
+  const elapsedMs =
+    now === 0
+      ? 0
+      : Math.max(
+          0,
+          now -
+            (isPrompt && quotePrompt
+              ? quotePrompt.startedAt
+              : idleState.awayFromFocusStartedAt || idleState.lastActiveAt || now),
+        );
   const formattedElapsed = formatIdleDuration(elapsedMs);
   const quote = (isPrompt && quotePrompt ? quotePrompt.quote : idleState.quote) || {
     text: 'The secret of getting ahead is getting started.',
@@ -64,14 +67,20 @@ export default function IdleOverlayModal({
     }
   };
 
-  const accentBorder = isTimerComplete
-    ? 'border-rose-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(244,63,94,0.25)]'
-    : isInterval
-      ? 'border-sky-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(56,189,248,0.22)]'
-      : 'border-amber-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.85),0_0_40px_rgba(245,158,11,0.18)]';
+  const accentBorder = isStandaloneWindow
+    ? isTimerComplete
+      ? 'border-rose-400/50'
+      : isInterval
+        ? 'border-sky-400/50'
+        : 'border-amber-400/45'
+    : isTimerComplete
+      ? 'border-rose-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(244,63,94,0.25)]'
+      : isInterval
+        ? 'border-sky-400/45 shadow-[0_24px_80px_rgba(0,0,0,0.88),0_0_46px_rgba(56,189,248,0.22)]'
+        : 'border-amber-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.85),0_0_40px_rgba(245,158,11,0.18)]';
 
   const cardWidthClass = isStandaloneWindow
-    ? 'w-full max-w-[496px] p-5 gap-3'
+    ? 'w-full h-full justify-between p-5 gap-3'
     : 'w-full max-w-[500px] md:max-w-[780px] p-5 sm:p-7 md:p-8 gap-4 md:gap-5';
 
   const quoteTextSizeClass = isStandaloneWindow
@@ -239,7 +248,7 @@ export default function IdleOverlayModal({
 
   if (isStandaloneWindow) {
     return (
-      <div className="w-screen h-screen flex items-center justify-center p-2.5 bg-transparent">
+      <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden">
         {card}
       </div>
     );
