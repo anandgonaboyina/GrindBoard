@@ -94,6 +94,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
     showGrindBot, setShowGrindBot, grindBotSkin,
     grindBotDesktopSize, setGrindBotDesktopSize, grindBotMobileSize, setGrindBotMobileSize,
+    setGrindBotDesktopPos, setGrindBotLocked,
     startTour, toggleSettings
   } = useDashboardStore();
   const [companionLayout, updateCompanionLayout] = useCompanionOverlayLayout();
@@ -304,7 +305,11 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                 {(companionLayout.x !== null || companionLayout.y !== null) && (
                   <button
                     type="button"
-                    onClick={() => updateCompanionLayout({ x: null, y: null, locked: false })}
+                    onClick={() => {
+                      updateCompanionLayout({ x: null, y: null, locked: false });
+                      setGrindBotDesktopPos(null);
+                      setGrindBotLocked(false);
+                    }}
                     className="px-2 py-1 rounded-md text-[9.5px] font-bold bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white cursor-pointer transition-all"
                   >
                     Reset Pos
@@ -312,7 +317,11 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                 )}
                 <button
                   type="button"
-                  onClick={() => updateCompanionLayout({ ...companionLayout, locked: !companionLayout.locked })}
+                  onClick={() => {
+                    const nextLocked = !companionLayout.locked;
+                    updateCompanionLayout({ ...companionLayout, locked: nextLocked });
+                    setGrindBotLocked(nextLocked);
+                  }}
                   className={`px-2.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
                     companionLayout.locked
                       ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/30'

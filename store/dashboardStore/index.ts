@@ -53,6 +53,14 @@ const processQueue = async (queueName: string, url: string) => {
 // Settings
 export const syncSettingsQueue = () => processQueue('settings_offline_queue', '/api/settings');
 let syncSettingsTimeout: NodeJS.Timeout | null = null;
+if (typeof window !== 'undefined') {
+    window.addEventListener('grindboard-clear-settings-timer', () => {
+        if (syncSettingsTimeout) {
+            clearTimeout(syncSettingsTimeout);
+            syncSettingsTimeout = null;
+        }
+    });
+}
 export const queueSettingsAction = (updates: Record<string, any>) => {
     if (typeof window === 'undefined' || isDemoSessionActive() || isOverlaySyncDisabled()) return;
     let queue: any[] = [];
@@ -258,7 +266,7 @@ export const useDashboardStore = create<DashboardState>()(
       cycleBackground: () => set((state) => {
         const BUILT_IN = [ "/wallpapers/naruto.webp", "https://static.toiimg.com/photo/imgsize-23456,msid-122440968,resizemode-4/naruto-vs-sasuke.jpg", "https://images4.alphacoders.com/140/1402795.mp4", "https://images4.alphacoders.com/476/thumb-1920-47698.png" ];
         const nextIndex = (state.bgIndex + 1) % BUILT_IN.length;
-        queueSettingsAction({ 'generalSettings.lockedWallpaper': null, 'generalSettings.bgIndex': nextIndex, 'generalSettings.wallpaper': BUILT_IN[nextIndex] });
+        queueSettingsAction({ lockedWallpaper: null, bgIndex: nextIndex, wallpaper: BUILT_IN[nextIndex] });
         return { lockedWallpaper: null, bgIndex: nextIndex, wallpaper: BUILT_IN[nextIndex] };
       }),
       setCurrentBgType: (type) => set((state) => { queueSetting('currentBgType', type); return { currentBgType: type }; }),
@@ -527,14 +535,14 @@ export const useDashboardStore = create<DashboardState>()(
       settingsActiveTab: 'preferences',
       connectInitialTab: undefined,
 
-      toggleSettings: () => set((state) => {
-        const willClose = state.isSettingsOpen;
-        if (willClose && typeof window !== 'undefined') { triggerInstantSave(); }
-        return {
+      toggleSettings: () => {
+        const willClose = get().isSettingsOpen;
+        set((state) => ({
           isSettingsOpen: !state.isSettingsOpen, isAlarmPlaying: false, isGrindBotOpen: false,
           ...(willClose ? { connectInitialTab: undefined } : { settingsActiveTab: state.settingsActiveTab === 'connect' ? 'preferences' : state.settingsActiveTab, connectInitialTab: undefined })
-        };
-      }),
+        }));
+        if (willClose && typeof window !== 'undefined') { triggerInstantSave(150); }
+      },
 
       setSettingsActiveTab: (tab) => set({ settingsActiveTab: tab }),
       setConnectInitialTab: (tab) => set({ connectInitialTab: tab }),

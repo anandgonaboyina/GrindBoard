@@ -19,6 +19,9 @@ export let hasCloudStoreSynced = false;
 let saveTimeout: NodeJS.Timeout | null = null;
 let skipNextCloudGetItem = false;
 let lastSyncedPayloadHash: string | null = null;
+let localEditRevision = 0;
+let inFlightLocalRehydrate: Promise<void> | null = null;
+let queuedLocalRehydrate = false;
 let lastStoreFetchAt = 0;
 let inFlightStoreFetch: Promise<{
   ok: boolean;
@@ -109,14 +112,26 @@ export async function fetchStoreFromCloudShared(opts: {
 
 export async function rehydrateDashboardFromLocalOnly(): Promise<void> {
   if (typeof window === 'undefined') return;
-  skipNextCloudGetItem = true;
-  setSyncingFromCloud(true);
-  try {
-    await useDashboardStore.persist.rehydrate();
-  } finally {
-    skipNextCloudGetItem = false;
-    setSyncingFromCloud(false);
+  if (inFlightLocalRehydrate) {
+    queuedLocalRehydrate = true;
+    return inFlightLocalRehydrate;
   }
+  inFlightLocalRehydrate = (async () => {
+    do {
+      queuedLocalRehydrate = false;
+      skipNextCloudGetItem = true;
+      setSyncingFromCloud(true);
+      try {
+        await useDashboardStore.persist.rehydrate();
+      } finally {
+        skipNextCloudGetItem = false;
+        setSyncingFromCloud(false);
+      }
+    } while (queuedLocalRehydrate);
+  })().finally(() => {
+    inFlightLocalRehydrate = null;
+  });
+  return inFlightLocalRehydrate;
 }
 export const setAuthTransition = (val: boolean) => { isAuthTransition = val; };
 export const setBypassCloudSync = (bypass: boolean = true) => { bypassCloudSync = bypass; };
@@ -353,7 +368,8 @@ export const performSave = async () => {
   }
 
   if (isSyncing) {
-    if (!saveTimeout) saveTimeout = setTimeout(performSave, 1000);
+    if (saveTimeout) clearTimeout(saveTimeout);
+    saveTimeout = setTimeout(performSave, 500);
     return;
   }
   isSyncing = true;
@@ -366,7 +382,13 @@ export const performSave = async () => {
     return;
   }
 
-  const valueToSave = pendingValue;
+  // Always serialize the latest committed Zustand state at execution time (prevents stale slider/toggle snapshots)
+  const freshPayload = buildFilteredStatePayload();
+  if (freshPayload) {
+    pendingValue = freshPayload;
+  }
+  const valueToSave = pendingValue!;
+  const saveRevision = localEditRevision;
   isSaving = true;
 
   if (failedToLoadDB || !getSyncToken()) {
@@ -511,6 +533,7 @@ export const performSave = async () => {
       'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
       'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
       'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes', 'customQuotes',
+      'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
       'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding',
       'lockedWidgets', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
     ];
@@ -541,17 +564,26 @@ export const performSave = async () => {
     if (res.status === 409) {
       const json = await res.json();
       const parsedCloud = json.cloudData;
-      const parsedLocal = JSON.parse(valueToSave); 
+      const latestLiveStr = buildFilteredStatePayload() || valueToSave;
+      const parsedLocal = JSON.parse(latestLiveStr);
 
       const userModifications: any = {};
-      if (lastSavedValue && modifiedKeys && modifiedKeys.length > 0) {
-        modifiedKeys.forEach(k => {
+      const liveModifiedKeys = new Set<string>(modifiedKeys || []);
+      if (parsedCloud?.state && parsedLocal?.state) {
+        Object.keys(parsedLocal.state).forEach((k) => {
+          if (k !== 'lastModified' && JSON.stringify(parsedLocal.state[k]) !== JSON.stringify(parsedCloud.state[k])) {
+            liveModifiedKeys.add(k);
+          }
+        });
+      }
+      if (lastSavedValue && liveModifiedKeys.size > 0) {
+        liveModifiedKeys.forEach((k) => {
           if (k !== 'lastModified' && parsedLocal.state && parsedLocal.state[k] !== undefined) {
             userModifications[k] = parsedLocal.state[k];
           }
         });
       }
-        
+
       const mergedState = {
         ...parsedLocal.state,
         ...parsedCloud.state,
@@ -568,19 +600,21 @@ export const performSave = async () => {
       setSyncingFromCloud(true);
       if (json.cloudLastModified) setSyncLastModified(json.cloudLastModified);
 
-      try { localStorage.setItem('dashboard-storage', mergedStr); } catch (e) { }
-      useDashboardStore.setState(mergedState);
+      if (localEditRevision === saveRevision) {
+        try { localStorage.setItem('dashboard-storage', mergedStr); } catch (e) { }
+        useDashboardStore.setState(mergedState);
+      }
 
       const pureCloudBaseline = { ...parsedLocal.state, ...parsedCloud.state };
       lastSavedValue = JSON.stringify({ version: 2, state: pureCloudBaseline });
       lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);
 
-      const hasRealUserMods = Object.keys(userModifications).length > 0;
+      const hasRealUserMods = Object.keys(userModifications).length > 0 || localEditRevision !== saveRevision;
       if (hasRealUserMods) {
-        pendingValue = mergedStr;
+        pendingValue = localEditRevision !== saveRevision ? (buildFilteredStatePayload() || mergedStr) : mergedStr;
         hasUnsavedChanges = true;
         if (saveTimeout) clearTimeout(saveTimeout);
-        saveTimeout = setTimeout(performSave, 2000);
+        saveTimeout = setTimeout(performSave, 500);
       } else {
         pendingValue = null;
         hasUnsavedChanges = false;
@@ -611,7 +645,9 @@ export const performSave = async () => {
         if (currentPending.state) {
           currentPending.state.history = { ...currentPending.state.history, ...json.updatedHistory };
           const updatedStr = JSON.stringify(currentPending);
-          pendingValue = updatedStr;
+          if (localEditRevision === saveRevision) {
+            pendingValue = updatedStr;
+          }
           lastSavedValue = updatedStr;
           lastSyncedPayloadHash = computeStablePayloadHash(updatedStr);
         }
@@ -635,18 +671,29 @@ export const performSave = async () => {
         localStorage.removeItem('timetable_offline_queue');
         localStorage.removeItem('daily_routine_offline_queue');
         localStorage.removeItem('roadmaps_offline_queue');
+        window.dispatchEvent(new CustomEvent('grindboard-clear-settings-timer'));
       }
-      
-      if (pendingValue === valueToSave || computeStablePayloadHash(pendingValue) === lastSyncedPayloadHash) {
+
+      const latestLiveStr = buildFilteredStatePayload();
+      const latestLiveHash = computeStablePayloadHash(latestLiveStr);
+      const hasNewerEdits =
+        localEditRevision !== saveRevision ||
+        Boolean(latestLiveStr && latestLiveHash && latestLiveHash !== lastSyncedPayloadHash);
+
+      if (!hasNewerEdits) {
         pendingValue = null;
         hasUnsavedChanges = false;
-        saveTimeout = null;
+        if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
       } else {
-        saveTimeout = setTimeout(performSave, 2000);
+        if (latestLiveStr) pendingValue = latestLiveStr;
+        hasUnsavedChanges = true;
+        if (saveTimeout) clearTimeout(saveTimeout);
+        saveTimeout = setTimeout(performSave, 400);
       }
     } else {
       hasUnsavedChanges = true;
-      if (!saveTimeout) saveTimeout = setTimeout(performSave, 5000);
+      if (saveTimeout) clearTimeout(saveTimeout);
+      saveTimeout = setTimeout(performSave, 5000);
     }
   }
 };
@@ -728,16 +775,15 @@ const buildFilteredStatePayload = (): string | null => {
   }
 };
 
-export const triggerInstantSave = (delayMs: number = 2000) => {
+export const triggerInstantSave = (delayMs: number = 400) => {
   if (typeof window !== 'undefined' && !isOverlaySyncDisabled() && !isDemoSessionActive()) {
-    if (!pendingValue) {
-      const serialized = buildFilteredStatePayload();
-      if (serialized) {
-        const nextHash = computeStablePayloadHash(serialized);
-        if (!nextHash || nextHash !== lastSyncedPayloadHash) {
-          pendingValue = serialized;
-          hasUnsavedChanges = true;
-        }
+    const serialized = buildFilteredStatePayload();
+    if (serialized) {
+      const nextHash = computeStablePayloadHash(serialized);
+      if (!nextHash || nextHash !== lastSyncedPayloadHash) {
+        localEditRevision += 1;
+        pendingValue = serialized;
+        hasUnsavedChanges = true;
       }
     }
     if (!pendingValue) return;
@@ -847,10 +893,14 @@ export const fileStorage = createJSONStorage(() => ({
       (typeof navigator !== 'undefined' && !navigator.onLine) ||
       abortInstantLoad
     ) {
+      const wasLocalRehydrate = skipNextCloudGetItem;
       abortInstantLoad = false;
       bypassCloudSync = false;
-      lastSavedValue = localDataStr;
-      lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
+      // Preserve existing cloud baseline during local-only rehydration so unsaved /overlay edits are still diffed & pushed
+      if (!wasLocalRehydrate || lastSavedValue === null) {
+        lastSavedValue = localDataStr;
+        lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
+      }
       hasCloudStoreSynced = true;
       return localDataStr;
     }
@@ -1011,10 +1061,11 @@ export const fileStorage = createJSONStorage(() => ({
     }
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
+      localEditRevision += 1;
       pendingValue = value;
       hasUnsavedChanges = true;
       if (saveTimeout) clearTimeout(saveTimeout);
-      saveTimeout = setTimeout(performSave, 2000);
+      saveTimeout = setTimeout(performSave, 800);
     }
   },
   removeItem: async (_name: string): Promise<void> => {

@@ -31,6 +31,7 @@ interface SettingsState {
 // ----------------------------------------------------------------------
 export const syncSettingsQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
+    if (window.location.pathname.startsWith('/overlay') || window.location.pathname.startsWith('/idle-overlay') || window.location.pathname.startsWith('/notes')) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -59,6 +60,10 @@ export const syncSettingsQueue = async () => {
         });
         
         if (res.ok) {
+            const json = await res.json().catch(() => null);
+            if (json?.lastModified) {
+                localStorage.setItem('dashboard_last_modified', String(json.lastModified));
+            }
             localStorage.removeItem('settings_offline_queue');
         }
     } catch (e) {
@@ -70,6 +75,7 @@ let syncSettingsTimeout: any = null;
 
 const queueSettingsAction = (action: SettingsAction) => {
     if (typeof window === 'undefined' || isDemoSessionActive()) return;
+    if (window.location.pathname.startsWith('/overlay') || window.location.pathname.startsWith('/idle-overlay') || window.location.pathname.startsWith('/notes')) return;
     try {
         if (!useSettingsStore.getState()._hasHydrated) {
             console.warn("Blocked a ghost save! Settings haven't hydrated yet.", action.type);

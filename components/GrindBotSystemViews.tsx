@@ -35,6 +35,7 @@ import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { ensureGlobalFilePickerListeners, isFilePickerActive, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { readCompanionOverlayLayout, saveCompanionOverlayLayout } from '@/lib/desktopOverlay';
+import { triggerInstantSave } from '@/store/dashboardStore/sync';
 
 /* ───────────────────────── constants & design tokens ───────────────────────── */
 
@@ -2138,7 +2139,14 @@ export function CompanionPickerModal({
           <span className="text-xs text-slate-400 truncate">
             Active: <strong className="text-white">{activeHero.name}</strong>
           </span>
-          <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
+          <button
+            type="button"
+            onClick={() => {
+              triggerInstantSave(100);
+              onClose();
+            }}
+            className={`${BTN_PRIMARY} px-6`}
+          >
             Done
           </button>
         </div>
@@ -2513,7 +2521,14 @@ export function GrindBotSettingsModal({
         </div>
 
         <div className="flex items-center justify-end px-4 sm:px-6 py-3.5 border-t border-slate-800/80 bg-slate-950 shrink-0">
-          <button type="button" onClick={onClose} className={`${BTN_PRIMARY} px-6`}>
+          <button
+            type="button"
+            onClick={() => {
+              triggerInstantSave(100);
+              onClose();
+            }}
+            className={`${BTN_PRIMARY} px-6`}
+          >
             Done
           </button>
         </div>
