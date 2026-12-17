@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { X, Trophy, CalendarDays, Sliders, Target, Calendar, Hourglass, Palette } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
@@ -830,6 +831,21 @@ export default function GrindBot({
     }
   };
 
+  useEffect(() => {
+    if (!isDraggingCompanion) return;
+    const cancelDragOnBlur = () => {
+      dragSessionRef.current = null;
+      setDragPreviewPos(null);
+      setIsDraggingCompanion(false);
+      wasDraggedRef.current = false;
+      if (isOverlayMode) {
+        onDragActiveChange?.(false);
+      }
+    };
+    window.addEventListener('blur', cancelDragOnBlur);
+    return () => window.removeEventListener('blur', cancelDragOnBlur);
+  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
+
   const handleCompanionPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const sess = dragSessionRef.current;
     if (!sess || sess.pointerId !== e.pointerId) return;
@@ -852,11 +868,7 @@ export default function GrindBot({
         }
         wasDraggedRef.current = true;
         const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
-        if (isOverlayMode) {
-          updateCompanionOverlayLayout({ ...companionOverlayLayout, x: clamped.x, y: clamped.y });
-        } else {
-          setDragPreviewPos(clamped);
-        }
+        setDragPreviewPos(clamped);
       }
     } else if (dist > 10) {
       clearLongPressTimer();
@@ -881,6 +893,10 @@ export default function GrindBot({
       onDragActiveChange?.(false);
     }
     dragSessionRef.current = null;
+    setTimeout(() => {
+      wasDraggedRef.current = false;
+      longPressTriggeredRef.current = false;
+    }, 0);
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -917,9 +933,21 @@ export default function GrindBot({
     ? dragPreviewPos || demoDefaultDesktopPos || resolvedDesktopPos
     : null;
 
+  const overlayDragOffset =
+    isOverlayMode && dragPreviewPos
+      ? {
+          x: Math.round(dragPreviewPos.x - (overlayAnchorPos?.x ?? resolvedDesktopPos.x)),
+          y: Math.round(dragPreviewPos.y - (overlayAnchorPos?.y ?? resolvedDesktopPos.y)),
+        }
+      : null;
+
   const transformParts: string[] = [];
-  if (pointDelta) transformParts.push(`translate(${pointDelta.x}px, ${pointDelta.y}px)`);
-  if (radialMenuState?.shiftX) transformParts.push(`translateX(${radialMenuState.shiftX}px)`);
+  if (overlayDragOffset) {
+    transformParts.push(`translate(${overlayDragOffset.x}px, ${overlayDragOffset.y}px)`);
+  } else {
+    if (pointDelta) transformParts.push(`translate(${pointDelta.x}px, ${pointDelta.y}px)`);
+    if (radialMenuState?.shiftX) transformParts.push(`translateX(${radialMenuState.shiftX}px)`);
+  }
 
   const wrapperStyle: React.CSSProperties = {
     ...(effectiveDesktopPos ? { left: effectiveDesktopPos.x, top: effectiveDesktopPos.y } : {}),
@@ -937,8 +965,8 @@ export default function GrindBot({
           data-companion-trigger="true"
           data-tour={isOverlayMode ? undefined : 'grindbot-toggle'}
           data-overlay-interactive={isOverlayMode ? 'true' : undefined}
-          onTransitionEnd={() => {
-            if (isOverlayMode) {
+          onTransitionEnd={(e) => {
+            if (isOverlayMode && e.target === e.currentTarget && e.propertyName === 'transform') {
               onIdlePointChangedRef.current?.();
             }
           }}
@@ -946,10 +974,10 @@ export default function GrindBot({
             ...(Object.keys(wrapperStyle).length > 0 ? wrapperStyle : {}),
             background: 'transparent',
           }}
-          className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 will-change-transform [transform:translateZ(0)] ${
-            isDraggingCompanion || radialMenuState ? 'z-[10300]' : 'z-[9700]'
+          className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 ${
+            isDraggingCompanion ? 'z-[9850]' : radialMenuState ? 'z-[9985]' : 'z-[9700]'
           } ${
-            isDraggingCompanion || dragPreviewPos
+            isDraggingCompanion || dragPreviewPos || (isOverlayMode && !pointDelta && !radialMenuState?.shiftX)
               ? 'transition-none select-none'
               : 'transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
           } ${
@@ -1066,8 +1094,8 @@ export default function GrindBot({
         </div>
       )}
 
-      {/* 1B. SMART EDGE-AWARE RADIAL QUICK WHEEL (Long-press / Right-click) */}
-      {!effectiveGrindBotOpen && radialMenuState && (
+      {/* 1B. SMART EDGE-AWARE RADIAL QUICK WHEEL (Long-press / Right-click, portaled to document.body) */}
+      {!effectiveGrindBotOpen && radialMenuState && typeof document !== 'undefined' && createPortal(
         <GrindBotRadialMenu
           centerX={radialMenuState.centerX}
           centerY={radialMenuState.centerY}
@@ -1162,11 +1190,12 @@ export default function GrindBot({
               useDashboardStore.setState({ isPlansOpen: true });
             }
           }}
-        />
+        />,
+        document.body
       )}
 
-      {/* 2. UNIFIED [ SYSTEM ] QUESTS OVERVIEW MODAL (Desktop + Overlay share one crisp design; transparent outside area) */}
-      {isModalMounted && (
+      {/* 2. UNIFIED [ SYSTEM ] QUESTS OVERVIEW MODAL (Portaled to document.body; transparent outside area) */}
+      {isModalMounted && typeof document !== 'undefined' && createPortal(
         <div
           className={`fixed inset-0 z-[9990] pointer-events-none bg-transparent flex items-center justify-center p-2 sm:p-4 lg:p-6 transition-opacity duration-250 ${
             isModalVisible ? 'opacity-100' : 'opacity-0'
@@ -1389,7 +1418,8 @@ export default function GrindBot({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Companion Selector Overlay Modal & Companion Settings Overlay Modal */}

@@ -261,13 +261,22 @@ export function TopFloatingPill({
       setDragPreview(null);
       onDragPreviewChange?.(null);
     };
+    const onBlur = () => {
+      dragSessionRef.current = null;
+      setIsDraggingPill(false);
+      onDragStateChange?.(false);
+      setDragPreview(null);
+      onDragPreviewChange?.(null);
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [isDraggingPill, pillLayout, setPillLayout, onDragStateChange, onDragPreviewChange, workAreaWidthCss, workAreaHeightCss]);
 
@@ -645,7 +654,7 @@ export function TopFloatingPill({
             top: `${effectiveY}px`,
             transform: `translateX(calc(-50% + ${effectiveDx}px))`,
           }}
-          className={`no-drag fixed ${isExpanded ? 'z-[10200]' : 'z-[9600]'} flex flex-col items-center pointer-events-none will-change-transform [transform:translateZ(0)] ${
+          className={`no-drag fixed ${isExpanded ? 'z-[9800]' : 'z-[9600]'} flex flex-col items-center pointer-events-none ${
             isDraggingPill ? 'transition-none' : 'transition-all duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
           }`}
         >

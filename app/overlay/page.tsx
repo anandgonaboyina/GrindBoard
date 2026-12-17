@@ -642,14 +642,14 @@ export default function OverlayPage() {
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >
-      {config.topPill && !plainDesktop && !isCompanionFullscreen && (
+      {config.topPill && !plainDesktop && (
         <div
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
             top: activePillY - activeOrigin.y,
-            transform: 'translateX(-50%) translateZ(0)',
+            transform: 'translateX(-50%)',
           }}
-          className={`fixed ${isPillExpanded ? 'z-[10200]' : 'z-[9600]'} pointer-events-none will-change-transform`}
+          className={`fixed ${isPillExpanded ? 'z-[9800]' : 'z-[9600]'} pointer-events-none`}
         >
           <DynamicTopFloatingPill
             isOverlayMode={true}
@@ -673,15 +673,16 @@ export default function OverlayPage() {
           style={{
             left: compX - activeOrigin.x,
             top: compY - activeOrigin.y,
-            transform: 'translateZ(0)',
           }}
           className={`fixed ${
-            isCompanionDragging || isCompanionRadialMenuOpen
-              ? 'z-[10300]'
+            isCompanionDragging
+              ? 'z-[9850]'
               : isAnyFullModalOpen
                 ? 'z-40'
-                : 'z-[9700]'
-          } pointer-events-none will-change-transform`}
+                : isCompanionRadialMenuOpen
+                  ? 'z-[9985]'
+                  : 'z-[9700]'
+          } pointer-events-none`}
         >
           <DynamicGrindBot
             isOverlayMode={true}
