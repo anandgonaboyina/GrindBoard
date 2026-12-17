@@ -22,6 +22,13 @@ export async function POST(request: Request) {
       ? body.durationKey
       : '1m';
     const currency: 'INR' | 'USD' = body.currency === 'USD' ? 'USD' : 'INR';
+    const usdEnabled = process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true';
+    if (currency === 'USD' && !usdEnabled) {
+      return NextResponse.json(
+        { error: 'INR payments are live now · International USD checkout is coming soon.' },
+        { status: 400 },
+      );
+    }
     const couponCode = typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : null;
 
     if (!planId) {
@@ -76,11 +83,15 @@ export async function POST(request: Request) {
     });
   } catch (error: any) {
     console.error('Billing checkout error:', error);
-    const msg = error?.message || 'Checkout failed';
+    const msg = typeof error?.message === 'string' ? error.message : 'Checkout failed';
     const isClientErr =
       msg.includes('Minimum payable amount') ||
       msg.includes('zero without') ||
-      msg.includes('Invalid');
-    return NextResponse.json({ error: msg }, { status: isClientErr ? 400 : 500 });
+      msg.includes('Invalid') ||
+      msg.includes('International USD');
+    return NextResponse.json(
+      { error: isClientErr ? msg : process.env.NODE_ENV === 'production' ? 'Checkout failed. Please try again.' : msg },
+      { status: isClientErr ? 400 : 500 },
+    );
   }
 }

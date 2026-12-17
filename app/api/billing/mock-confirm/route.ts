@@ -1,10 +1,17 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUserContext } from '@/lib/authServer';
-import { confirmMockPaymentOrder } from '@/lib/paymentAdapter';
+import { confirmMockPaymentOrder, hasRazorpayCredentials } from '@/lib/paymentAdapter';
 
 export async function POST(request: Request) {
   try {
+    if (process.env.NODE_ENV === 'production' || hasRazorpayCredentials()) {
+      return NextResponse.json(
+        { error: 'Mock checkout is disabled.' },
+        { status: 403 },
+      );
+    }
+
     const ctx = await getAuthenticatedUserContext(request);
     if (!ctx) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

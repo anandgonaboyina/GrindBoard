@@ -12,6 +12,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Receipt,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -85,6 +86,9 @@ export default function ProfileTab({
   const [showAliasPassword, setShowAliasPassword] = useState(false);
   const [aliasUnlockLoading, setAliasUnlockLoading] = useState(false);
   const [aliasUnlockError, setAliasUnlockError] = useState('');
+  const [pastOrders, setPastOrders] = useState<any[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [showBillingHistory, setShowBillingHistory] = useState(false);
 
   const openAdminConsole = () => {
     useDashboardStore.setState({ isSettingsOpen: false });
@@ -106,7 +110,29 @@ export default function ProfileTab({
     }
     fetchProfile();
     void useBillingStore.getState().fetchBillingPlans();
+    void fetchPastOrders();
   }, [effectiveDemoMode]);
+
+  const fetchPastOrders = async () => {
+    if (effectiveDemoMode) return;
+    const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
+    if (!token) return;
+    setOrdersLoading(true);
+    try {
+      const res = await fetch('/api/billing/orders', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPastOrders(Array.isArray(data.orders) ? data.orders : []);
+      }
+    } catch {
+      // Fail silently
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
 
   const statsSummary = useMemo(() => {
     const h = history || {};
@@ -716,42 +742,118 @@ export default function ProfileTab({
       ) : (
         /* ── AUTHENTICATED ACCOUNT SETTINGS ── */
         <div className="rounded-2xl border border-slate-800 bg-slate-900/50 divide-y divide-slate-800/80">
-          {/* Prepaid Pass & Admin Section */}
-          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-200">GrindBoard Pass</span>
-                <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
-                  {billingEntitlement.effectivePlan}
-                  {billingEntitlement.isLifetime ? ' · Lifetime' : ''}
-                </span>
+          {/* Prepaid Pass & Billing History Section */}
+          <div className="p-4 sm:p-5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-200">GrindBoard Pass</span>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                    {billingEntitlement.effectivePlan}
+                    {billingEntitlement.isLifetime ? ' · Lifetime' : ''}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {billingEntitlement.isLifetime
+                    ? 'Lifetime access unlocked across Web & Desktop.'
+                    : billingEntitlement.planExpiresAt
+                      ? `Active until ${new Date(billingEntitlement.planExpiresAt).toLocaleDateString()}.`
+                      : 'Upgrade to unlock unlimited cloud Notes, Roadmaps & Pro companions.'}
+                </p>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {billingEntitlement.isLifetime
-                  ? 'Lifetime access unlocked across Web & Desktop.'
-                  : billingEntitlement.planExpiresAt
-                    ? `Active until ${new Date(billingEntitlement.planExpiresAt).toLocaleDateString()}.`
-                    : 'Upgrade to unlock unlimited cloud Notes, Roadmaps & Pro companions.'}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {(isAdminUser || billingEntitlement.isAdmin) && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(isAdminUser || billingEntitlement.isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={openAdminConsole}
+                    className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-sky-500/35 text-xs font-bold text-sky-400 transition-colors cursor-pointer"
+                  >
+                    Admin Console
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={openAdminConsole}
-                  className="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-sky-500/35 text-xs font-bold text-sky-400 transition-colors cursor-pointer"
+                  onClick={() => {
+                    setShowBillingHistory((v) => !v);
+                    if (!showBillingHistory) void fetchPastOrders();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
                 >
-                  Admin Console
+                  <Receipt className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Receipts{pastOrders.length > 0 ? ` (${pastOrders.length})` : ''}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => openUpgradeModal('pro')}
-                className="px-3.5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
-              >
-                {billingEntitlement.effectivePlan === 'free' ? 'Upgrade Pass' : 'Manage Pass'}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModal('pro')}
+                  className="px-3.5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  {billingEntitlement.effectivePlan === 'free' ? 'Upgrade Pass' : 'Manage Pass'}
+                </button>
+              </div>
             </div>
+
+            {showBillingHistory && (
+              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">Billing &amp; Past Passes</span>
+                  <a
+                    href="mailto:support@grindboard.app?subject=GrindBoard%20Billing%20Support"
+                    className="text-[11px] text-sky-400 hover:underline"
+                  >
+                    Billing support: support@grindboard.app
+                  </a>
+                </div>
+
+                {ordersLoading ? (
+                  <div className="flex items-center gap-2 py-3 text-slate-400 text-[11px]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Loading receipts...</span>
+                  </div>
+                ) : pastOrders.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 py-2">
+                    No prepaid pass receipts recorded on this account yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar pr-1">
+                    {pastOrders.map((o) => (
+                      <div
+                        key={o.id}
+                        className="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="uppercase font-bold text-white">
+                              {o.planId} · {o.durationKey}
+                            </span>
+                            <span className="font-semibold text-slate-200 tabular-nums">
+                              {o.currency === 'USD' ? `$${o.finalAmount}` : `₹${o.finalAmount}`}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                o.status === 'paid'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : o.status === 'failed'
+                                    ? 'bg-rose-500/15 text-rose-300'
+                                    : 'bg-amber-500/15 text-amber-300'
+                              }`}
+                            >
+                              {o.status}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-mono truncate">
+                            Order: {o.providerOrderId}
+                            {o.providerPaymentId ? ` · Pay: ${o.providerPaymentId}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                          {o.createdAt ? new Date(o.createdAt).toLocaleDateString() : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Avatar Section */}

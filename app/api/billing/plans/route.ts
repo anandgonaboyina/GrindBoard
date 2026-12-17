@@ -23,6 +23,7 @@ export async function GET(request: Request) {
     const billingMode = {
       provider: getActivePaymentProvider(),
       isTestMode: isRazorpayTestMode(),
+      usdEnabled: process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true',
     };
     if (!ctx) {
       return NextResponse.json({

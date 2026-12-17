@@ -6,7 +6,9 @@ import {
   Check,
   Clock,
   Crown,
+  ExternalLink,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 import AuthModal from '@/components/auth/AuthModal';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { loadRazorpayCheckoutScript } from '@/lib/razorpayClient';
 import {
   DURATION_META,
@@ -111,11 +114,15 @@ export default function PricingSection({
     null,
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [refreshingPass, setRefreshingPass] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverClockOffsetMs);
 
   const summaryRef = useRef<HTMLDivElement>(null);
   const couponTouchedRef = useRef(false);
   const inDemo = typeof window !== 'undefined' && isDemoSessionActive();
+  const inTauriDesktop = typeof window !== 'undefined' && isTauriDesktop();
+  const usdCheckoutEnabled =
+    billingMode.usdEnabled || process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true';
 
   useEffect(() => {
     setSelectedPlan(initialPlan);
@@ -240,6 +247,31 @@ export default function PricingSection({
     setStatusMessage(null);
     if (inDemo) {
       setAuthModalOpen(true);
+      return;
+    }
+
+    if (currency === 'USD' && !usdCheckoutEnabled) {
+      setCurrency('INR');
+      setStatusMessage({
+        type: 'err',
+        text: 'INR payments are live now — international USD checkout is coming soon.',
+      });
+      return;
+    }
+
+    if (inTauriDesktop) {
+      const targetUrl =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/pricing`
+          : 'https://wallpaper-dashboard-cloud.vercel.app/pricing';
+      const invoked = await tauriInvoke('open_external_url', { url: targetUrl });
+      if (invoked === null && typeof window !== 'undefined') {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      }
+      setStatusMessage({
+        type: 'ok',
+        text: 'Opened checkout in your default browser. Click "Refresh Pass Status" once payment completes.',
+      });
       return;
     }
 
@@ -549,11 +581,14 @@ export default function PricingSection({
                   key={cur}
                   type="button"
                   onClick={() => setCurrency(cur)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1 ${
                     active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  {cur === 'INR' ? 'INR (₹)' : 'USD ($)'}
+                  <span>{cur === 'INR' ? 'INR (₹)' : 'USD ($)'}</span>
+                  {cur === 'USD' && !usdCheckoutEnabled && (
+                    <span className="text-[9px] text-amber-300/90 font-semibold">Soon</span>
+                  )}
                 </button>
               );
             })}
@@ -901,34 +936,83 @@ export default function PricingSection({
               </div>
             </div>
 
+            {currency === 'USD' && !usdCheckoutEnabled && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+                <span>INR payments live · International cards coming soon</span>
+                <button
+                  type="button"
+                  onClick={() => setCurrency('INR')}
+                  className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-bold cursor-pointer"
+                >
+                  Switch to INR (₹)
+                </button>
+              </div>
+            )}
+
+            {inTauriDesktop && (
+              <div className="rounded-xl bg-sky-500/10 border border-sky-400/30 px-3 py-2 text-[11px] text-sky-200">
+                Desktop purchases open cleanly in your default browser so UPI / 3DS bank popups work reliably.
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handlePayWithRazorpay}
-              disabled={checkoutLoading || verifyingPayment || isSelectedTierOwnedForever}
+              disabled={
+                checkoutLoading ||
+                verifyingPayment ||
+                isSelectedTierOwnedForever ||
+                (currency === 'USD' && !usdCheckoutEnabled)
+              }
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {checkoutLoading || verifyingPayment ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
+              ) : inTauriDesktop ? (
+                <ExternalLink className="w-4 h-4" />
               ) : (
                 <ShieldCheck className="w-4 h-4" />
               )}
               <span>
                 {isSelectedTierOwnedForever
                   ? 'Owned Forever'
-                  : verifyingPayment
-                    ? 'Verifying payment...'
-                    : checkoutLoading
-                      ? 'Opening Razorpay...'
-                      : inDemo
-                        ? 'Sign Up to Purchase'
-                        : 'Pay with Razorpay'}
+                  : currency === 'USD' && !usdCheckoutEnabled
+                    ? 'Switch to INR (₹) to Pay'
+                    : verifyingPayment
+                      ? 'Verifying payment...'
+                      : checkoutLoading
+                        ? 'Opening Razorpay...'
+                        : inDemo
+                          ? 'Sign Up to Purchase'
+                          : inTauriDesktop
+                            ? 'Open Checkout in Browser'
+                            : 'Pay with Razorpay'}
               </span>
-              {!isSelectedTierOwnedForever && !inDemo && billingMode.isTestMode && (
-                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
-                  Test Mode
-                </span>
-              )}
+              {!isSelectedTierOwnedForever &&
+                !inDemo &&
+                !(currency === 'USD' && !usdCheckoutEnabled) &&
+                billingMode.isTestMode && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
+                    Test Mode
+                  </span>
+                )}
             </button>
+
+            {inTauriDesktop && (
+              <button
+                type="button"
+                disabled={refreshingPass}
+                onClick={async () => {
+                  setRefreshingPass(true);
+                  await fetchBillingPlans(true);
+                  setRefreshingPass(false);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingPass ? 'animate-spin' : ''}`} />
+                <span>Refresh Pass Status</span>
+              </button>
+            )}
           </div>
         </div>
       )}

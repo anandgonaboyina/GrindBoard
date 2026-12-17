@@ -148,7 +148,7 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
 interface BillingStoreState {
   plans: ClientPlanConfig[];
   spotlight: ActiveOfferSpotlight | null;
-  billingMode: { provider: 'mock' | 'razorpay'; isTestMode: boolean };
+  billingMode: { provider: 'mock' | 'razorpay'; isTestMode: boolean; usdEnabled: boolean };
   serverClockOffsetMs: number;
   userEntitlement: UserEntitlementState;
   loaded: boolean;
@@ -176,7 +176,11 @@ export function getServerNowMs(): number {
 export const useBillingStore = create<BillingStoreState>((set, get) => ({
   plans: FALLBACK_PLANS,
   spotlight: null,
-  billingMode: { provider: 'razorpay', isTestMode: false },
+  billingMode: {
+    provider: 'razorpay',
+    isTestMode: false,
+    usdEnabled: process.env.NEXT_PUBLIC_ENABLE_USD_CHECKOUT === 'true',
+  },
   serverClockOffsetMs: 0,
   userEntitlement: {
     authenticated: false,

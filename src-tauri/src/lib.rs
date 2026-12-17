@@ -3516,6 +3516,36 @@ async fn close_admin_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://localhost:")) {
+        return Err("Only HTTPS or localhost URLs may be opened externally.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let url_h = HSTRING::from(trimmed);
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(url_h.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err("Failed opening system browser.".to_string());
+        }
+    }
+    Ok(())
+}
+
 fn reconcile_overlay_window(app: &AppHandle, defer_window_ops: bool) -> Result<(), String> {
     let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
@@ -3833,6 +3863,7 @@ pub fn run() {
             hide_idle_overlay,
             open_admin_window,
             close_admin_window,
+            open_external_url,
             sync_companion_lock_tray,
         ])
         .setup(|app| {

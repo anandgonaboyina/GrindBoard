@@ -70,8 +70,9 @@ export async function POST(request: Request) {
     });
   } catch (error: any) {
     console.error('Razorpay verify error:', error);
+    const msg = typeof error?.message === 'string' ? error.message : 'Payment verification failed';
     return NextResponse.json(
-      { error: error?.message || 'Payment verification failed' },
+      { error: process.env.NODE_ENV === 'production' ? 'Payment verification failed' : msg },
       { status: 500 },
     );
   }

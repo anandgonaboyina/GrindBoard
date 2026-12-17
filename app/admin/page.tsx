@@ -12,6 +12,7 @@ import {
   Newspaper,
   Plus,
   Power,
+  Receipt,
   Search,
   ShieldAlert,
   Sparkles,
@@ -27,7 +28,7 @@ import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/fileP
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { formatCurrencyAmount, formatOfferCountdownParts } from '@/lib/billingClient';
 
-type AdminTab = 'plans' | 'offer' | 'coupons' | 'users' | 'news';
+type AdminTab = 'plans' | 'offer' | 'coupons' | 'orders' | 'users' | 'news';
 
 const DURATION_KEYS = ['1m', '6m', '12m', 'lifetime'] as const;
 
@@ -108,6 +109,13 @@ export default function AdminPage() {
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [grantState, setGrantState] = useState<Record<string, { planId: string; durationKey: string }>>({});
 
+  // Orders Reconciliation state
+  const [ordersList, setOrdersList] = useState<any[]>([]);
+  const [ordersCounts, setOrdersCounts] = useState({ all: 0, paid: 0, pending: 0, failed: 0 });
+  const [ordersStatusFilter, setOrdersStatusFilter] = useState<'all' | 'paid' | 'pending' | 'failed'>('all');
+  const [ordersQuery, setOrdersQuery] = useState('');
+  const [ordersLoading, setOrdersLoading] = useState(false);
+
   const getToken = () =>
     typeof window !== 'undefined'
       ? localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token') || ''
@@ -138,10 +146,11 @@ export default function AdminPage() {
       }
 
       setIsAdmin(true);
-      const [plansRes, couponsRes, usersRes] = await Promise.all([
+      const [plansRes, couponsRes, usersRes, ordersRes] = await Promise.all([
         fetch('/api/admin/billing/plans', { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/admin/billing/coupons', { headers: { Authorization: `Bearer ${token}` } }),
         fetch('/api/admin/billing/users', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/admin/billing/orders', { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
       if (plansRes.ok) {
@@ -203,6 +212,12 @@ export default function AdminPage() {
         setUsersList(ud.users || []);
         if (ud.tierCounts) setTierCounts(ud.tierCounts);
         setRecentOrders(ud.recentOrders || []);
+      }
+
+      if (ordersRes.ok) {
+        const od = await ordersRes.json();
+        setOrdersList(od.orders || []);
+        if (od.counts) setOrdersCounts(od.counts);
       }
     } catch {
       showToast('err', 'Failed to load admin console.');
@@ -585,6 +600,28 @@ export default function AdminPage() {
     }
   };
 
+  const handleSearchOrders = async (
+    nextStatus: 'all' | 'paid' | 'pending' | 'failed' = ordersStatusFilter,
+    nextQ: string = ordersQuery,
+  ) => {
+    setOrdersLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.set('status', nextStatus);
+      if (nextQ.trim()) params.set('q', nextQ.trim());
+      const res = await fetch(`/api/admin/billing/orders?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setOrdersList(data.orders || []);
+        if (data.counts) setOrdersCounts(data.counts);
+      }
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
   const handleGrantUserPass = async (userId: string) => {
     const sel = grantState[userId] || { planId: 'pro', durationKey: '1m' };
     const res = await fetch('/api/admin/billing/users', {
@@ -695,6 +732,7 @@ export default function AdminPage() {
             { id: 'plans', label: 'Plans & Quotas', icon: Crown },
             { id: 'offer', label: 'Flash Offer', icon: Sparkles },
             { id: 'coupons', label: 'Promo Codes', icon: Tag },
+            { id: 'orders', label: 'Orders', icon: Receipt },
             { id: 'users', label: 'Users & Passes', icon: Users },
             { id: 'news', label: 'News Broadcasts', icon: Newspaper },
           ].map((t) => {
@@ -1980,7 +2018,125 @@ export default function AdminPage() {
           );
         })()}
 
-        {/* TAB 4: USERS & PASSES */}
+        {/* TAB 4: ORDERS & RECONCILIATION */}
+        {activeTab === 'orders' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { key: 'all', label: `All (${ordersCounts.all})` },
+                    { key: 'paid', label: `Paid (${ordersCounts.paid})` },
+                    { key: 'pending', label: `Pending (${ordersCounts.pending})` },
+                    { key: 'failed', label: `Failed (${ordersCounts.failed})` },
+                  ] as const
+                ).map((pill) => {
+                  const active = ordersStatusFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => {
+                        setOrdersStatusFilter(pill.key);
+                        void handleSearchOrders(pill.key, ordersQuery);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-sky-400 text-slate-950 font-bold'
+                          : 'bg-slate-950 text-slate-300 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-80">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search email, order_id, payment_id..."
+                    value={ordersQuery}
+                    onChange={(e) => setOrdersQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSearchOrders(ordersStatusFilter, ordersQuery);
+                    }}
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-xs text-white outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={ordersLoading}
+                  onClick={() => void handleSearchOrders(ordersStatusFilter, ordersQuery)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                >
+                  {ordersLoading ? '...' : 'Search'}
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+              {ordersList.length === 0 ? (
+                <p className="text-xs text-slate-500 py-8 text-center">
+                  No payment orders match the current filter.
+                </p>
+              ) : (
+                ordersList.map((o) => (
+                  <div
+                    key={o.id}
+                    className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-white">{o.username}</span>
+                        <span className="text-slate-400 truncate">{o.email || o.userId}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 uppercase text-[10px] font-bold">
+                          {o.planId} · {o.durationKey}
+                        </span>
+                        {o.couponCode && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/35 text-amber-300 font-mono text-[10px] font-bold">
+                            {o.couponCode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-500">
+                        <span>Order: {o.providerOrderId}</span>
+                        {o.providerPaymentId && <span>Payment: {o.providerPaymentId}</span>}
+                        <span>Provider: {o.provider}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+                      <div className="text-left md:text-right">
+                        <div className="text-sm font-extrabold text-white tabular-nums">
+                          {o.currency === 'USD' ? `$${o.finalAmount}` : `₹${o.finalAmount}`}
+                        </div>
+                        <div className="text-[10px] text-slate-500 tabular-nums">
+                          {o.createdAt ? new Date(o.createdAt).toLocaleString() : ''}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg font-bold uppercase text-[10px] ${
+                          o.status === 'paid'
+                            ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-300'
+                            : o.status === 'failed'
+                              ? 'bg-rose-500/15 border border-rose-500/35 text-rose-300'
+                              : 'bg-amber-500/15 border border-amber-400/35 text-amber-300'
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: USERS & PASSES */}
         {activeTab === 'users' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
