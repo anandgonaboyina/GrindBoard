@@ -41,6 +41,7 @@ import BurnoutRadar from '@/components/modals/BurnoutRadar';
 import DemoSessionBar from '@/components/modals/DemoSessionBar';
 import UpgradeModal from '@/components/billing/UpgradeModal';
 import OfferSpotlightModal from '@/components/billing/OfferSpotlightModal';
+import FloatingOfferWidget from '@/components/billing/FloatingOfferWidget';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { useBillingStore } from '@/store/billingStore';
 // Logic & Stores
@@ -416,6 +417,7 @@ export default function Dashboard() {
         <DemoSessionBar isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
         <UpgradeModal />
         <OfferSpotlightModal isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
+        <FloatingOfferWidget isDashboardReady={Boolean(_hasHydrated && !isOverlayVisible)} />
       </main>
       )}
     </>

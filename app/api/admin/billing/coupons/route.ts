@@ -84,6 +84,13 @@ export async function PATCH(request: Request) {
     if (typeof body.active === 'boolean') updateFields.active = body.active;
     if (body.maxUses !== undefined) updateFields.maxUses = body.maxUses === null || body.maxUses === '' ? null : Number(body.maxUses);
     if (body.discountValue !== undefined) updateFields.discountValue = Number(body.discountValue);
+    if (body.discountType === 'flat' || body.discountType === 'percent') updateFields.discountType = body.discountType;
+    if (Array.isArray(body.applicablePlans)) {
+      updateFields.applicablePlans = body.applicablePlans.filter((p: string) => p === 'plus' || p === 'pro');
+    }
+    if (body.expiresAt !== undefined) {
+      updateFields.expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+    }
 
     const updated = await Coupon.findByIdAndUpdate(id, { $set: updateFields }, { new: true }).lean();
     return NextResponse.json({ success: true, coupon: updated });

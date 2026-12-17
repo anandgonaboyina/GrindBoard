@@ -9,6 +9,7 @@ import PricingSection from './PricingSection';
 export default function UpgradeModal() {
   const isOpen = useBillingStore((s) => s.isUpgradeModalOpen);
   const targetPlan = useBillingStore((s) => s.upgradeModalPlan);
+  const targetDuration = useBillingStore((s) => s.upgradeModalDuration);
   const closeUpgradeModal = useBillingStore((s) => s.closeUpgradeModal);
   const userEntitlement = useBillingStore((s) => s.userEntitlement);
 
@@ -47,7 +48,8 @@ export default function UpgradeModal() {
                 GrindBoard Prepaid Passes
               </h2>
               <p className="text-xs text-slate-400 truncate">
-                Current plan: <strong className="uppercase text-sky-400">{userEntitlement.effectivePlan}</strong>
+                One-Time Prepaid Pass · No Auto-Renewal · Current:{' '}
+                <strong className="uppercase text-sky-400">{userEntitlement.effectivePlan}</strong>
                 {userEntitlement.isLifetime
                   ? ' · Lifetime'
                   : userEntitlement.planExpiresAt
@@ -68,7 +70,7 @@ export default function UpgradeModal() {
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-6">
-          <PricingSection initialPlan={targetPlan} compact />
+          <PricingSection initialPlan={targetPlan} initialDuration={targetDuration} compact />
         </div>
       </div>
     </div>,

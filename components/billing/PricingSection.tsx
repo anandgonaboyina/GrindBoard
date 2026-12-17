@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarCheck,
   Check,
   Clock,
   Crown,
@@ -14,15 +15,18 @@ import {
 } from 'lucide-react';
 import AuthModal from '@/components/auth/AuthModal';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import {
+  DURATION_META,
+  computePreviewExpiryDate,
+  formatCurrencyAmount,
+  formatOfferCountdownParts,
+  getDurationPriceBreakdown,
+  getTierRank,
+  isSpotlightStrictlyLive,
+  planHasAnyValidOffer,
+} from '@/lib/billingClient';
 import { useBillingStore, type ClientPlanConfig } from '@/store/billingStore';
 import type { BillingDurationKey } from '@/models/PlanConfig';
-
-const DURATION_OPTIONS: Array<{ key: BillingDurationKey; label: string; sub?: string }> = [
-  { key: '1m', label: '1 Month' },
-  { key: '6m', label: '6 Months' },
-  { key: '12m', label: '1 Year', sub: 'Best Value' },
-  { key: 'lifetime', label: 'Lifetime', sub: 'One-time' },
-];
 
 interface QuoteResponse {
   planId: 'plus' | 'pro';
@@ -40,57 +44,73 @@ interface QuoteResponse {
 
 interface PricingSectionProps {
   initialPlan?: 'plus' | 'pro';
+  initialDuration?: BillingDurationKey | null;
   compact?: boolean;
   onUpgradeComplete?: () => void;
 }
 
-function formatCurrency(amount: number, currency: 'INR' | 'USD'): string {
-  if (currency === 'INR') return `₹${amount.toLocaleString('en-IN')}`;
-  return `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`;
-}
-
-function buildPlanFeatures(plan: ClientPlanConfig): string[] {
-  const notesText =
+function buildConcisePerks(plan: ClientPlanConfig): string[] {
+  const isFree = plan.planId === 'free';
+  const notesLine =
     plan.maxSyncedNotes === -1
       ? 'Unlimited cloud-synced Notes'
       : `${plan.maxSyncedNotes} cloud-synced Note${plan.maxSyncedNotes === 1 ? '' : 's'} (unlimited local)`;
-  const roadmapsText =
+  const roadmapsLine =
     plan.maxSyncedRoadmaps === -1
       ? 'Unlimited cloud-synced Roadmaps'
-      : `${plan.maxSyncedRoadmaps} cloud-synced Roadmap${plan.maxSyncedRoadmaps === 1 ? '' : 's'} (unlimited local)`;
-  const sizeText =
+      : `${plan.maxSyncedRoadmaps} cloud-synced Roadmap${plan.maxSyncedRoadmaps === 1 ? '' : 's'}`;
+  const sizeLine =
     plan.maxItemSizeKb >= 1024
-      ? `Up to ${Math.round(plan.maxItemSizeKb / 1024)} MB per cloud item`
-      : `Up to ${plan.maxItemSizeKb} KB per cloud item`;
-  const historyText =
+      ? `${Math.round(plan.maxItemSizeKb / 1024)} MB per cloud item`
+      : `${plan.maxItemSizeKb} KB per cloud item`;
+  const historyLine =
     plan.analyticsHistoryDays === -1
       ? 'All-time focus history & heatmaps'
-      : `${plan.analyticsHistoryDays}-day analytics & heatmap window`;
+      : `${plan.analyticsHistoryDays}-day analytics & heatmap history`;
 
-  const items = [notesText, roadmapsText, sizeText, historyText, 'All 22+ built-in Companion skins free'];
-  if (plan.allowCustomCompanion) items.push('Upload your own Custom Transparent PNG Companion');
-  if (plan.allowCloudAudioWallpaper) items.push('Custom alarm uploads & cloud wallpaper URLs');
-  return items;
+  const perks = [notesLine, roadmapsLine, `${sizeLine} · ${historyLine}`];
+  if (isFree) {
+    perks.push('All 22+ built-in Companions free');
+  } else if (plan.allowCustomCompanion && plan.allowCloudAudioWallpaper) {
+    perks.push('Custom Transparent PNG Companion + all 22+ free');
+    perks.push('Cloud alarm audio & custom wallpaper URLs');
+  } else {
+    perks.push('All 22+ built-in Companions free');
+  }
+  return perks.slice(0, 6);
 }
 
 export default function PricingSection({
   initialPlan = 'pro',
+  initialDuration = null,
   compact = false,
   onUpgradeComplete,
 }: PricingSectionProps) {
-  const { plans, spotlight, userEntitlement, fetchBillingPlans, setEntitlement } = useBillingStore();
+  const {
+    plans,
+    spotlight,
+    serverClockOffsetMs,
+    userEntitlement,
+    fetchBillingPlans,
+    setEntitlement,
+    expireOfferLocally,
+  } = useBillingStore();
 
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
-  const [durationKey, setDurationKey] = useState<BillingDurationKey>('1m');
+  const [durationKey, setDurationKey] = useState<BillingDurationKey>(initialDuration || '1m');
   const [selectedPlan, setSelectedPlan] = useState<'plus' | 'pro'>(initialPlan);
   const [couponInput, setCouponInput] = useState('');
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const couponTouchedRef = useRef(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now() + serverClockOffsetMs);
 
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const couponTouchedRef = useRef(false);
   const inDemo = typeof window !== 'undefined' && isDemoSessionActive();
 
   useEffect(() => {
@@ -98,33 +118,60 @@ export default function PricingSection({
   }, [initialPlan]);
 
   useEffect(() => {
+    if (initialDuration) {
+      setDurationKey(initialDuration);
+    }
+  }, [initialDuration]);
+
+  useEffect(() => {
     if (!inDemo) {
       void fetchBillingPlans(true);
     }
   }, [fetchBillingPlans, inDemo]);
 
-  const activeSpotlightLive =
-    Boolean(spotlight) &&
-    (!spotlight?.offerEndsAt || new Date(spotlight.offerEndsAt).getTime() > Date.now());
+  // Keep synced with server clock and auto-drop offer pricing at 00:00:00
+  const spotlightLive = isSpotlightStrictlyLive(spotlight, plans, nowMs);
 
-  // Automatically apply active special-offer token when pricing opens (unless user manually cleared/edited)
+  useEffect(() => {
+    setNowMs(Date.now() + serverClockOffsetMs);
+    if (!spotlight?.offerEndsAt) return;
+    const id = setInterval(() => {
+      const adjusted = Date.now() + serverClockOffsetMs;
+      setNowMs(adjusted);
+      const endsMs = new Date(spotlight.offerEndsAt!).getTime();
+      if (Number.isFinite(endsMs) && endsMs <= adjusted) {
+        expireOfferLocally();
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [serverClockOffsetMs, spotlight?.offerEndsAt, expireOfferLocally]);
+
+  // Auto-apply active offer coupon code once if present & untouched
   useEffect(() => {
     if (
-      activeSpotlightLive &&
+      spotlightLive &&
       spotlight?.offerCouponCode &&
       !couponTouchedRef.current &&
       !couponInput.trim()
     ) {
       setCouponInput(spotlight.offerCouponCode.toUpperCase());
     }
-  }, [activeSpotlightLive, spotlight?.offerCouponCode, couponInput]);
+  }, [spotlightLive, spotlight?.offerCouponCode, couponInput]);
 
   const activePaidPlanConfig = useMemo(
-    () => plans.find((p) => p.planId === selectedPlan) || plans.find((p) => p.planId === 'pro') || plans[0],
+    () =>
+      plans.find((p) => p.planId === selectedPlan) ||
+      plans.find((p) => p.planId === 'pro') ||
+      plans[0],
     [plans, selectedPlan],
   );
 
-  // Compute server quote cleanly whenever selection or plans/spotlight change
+  // Reference tier for dynamic duration savings pills (uses selected plan)
+  const referencePaidPlan = useMemo(
+    () => plans.find((p) => p.planId === selectedPlan) || plans.find((p) => p.planId === 'pro'),
+    [plans, selectedPlan],
+  );
+
   const refreshServerQuote = async (codeOverride?: string) => {
     setQuoteLoading(true);
     try {
@@ -143,7 +190,7 @@ export default function PricingSection({
         setQuote(data.quote);
       }
     } catch {
-      // Fall back silently to plan card values
+      // Fallback to local card breakdown when offline
     } finally {
       setQuoteLoading(false);
     }
@@ -153,13 +200,37 @@ export default function PricingSection({
     if (!inDemo) {
       const activeCode =
         couponInput.trim() ||
-        (!couponTouchedRef.current && activeSpotlightLive && spotlight?.offerCouponCode
+        (!couponTouchedRef.current && spotlightLive && spotlight?.offerCouponCode
           ? spotlight.offerCouponCode
           : '');
       void refreshServerQuote(activeCode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlan, durationKey, currency, plans, activeSpotlightLive, spotlight?.offerCouponCode]);
+  }, [selectedPlan, durationKey, currency, plans, spotlightLive, spotlight?.offerCouponCode]);
+
+  const currentRank = getTierRank(userEntitlement.effectivePlan);
+  const selectedPlanBreakdown = useMemo(
+    () => getDurationPriceBreakdown(activePaidPlanConfig, durationKey, currency, nowMs),
+    [activePaidPlanConfig, durationKey, currency, nowMs],
+  );
+
+  const expiryPreview = useMemo(
+    () => computePreviewExpiryDate(userEntitlement, selectedPlan, durationKey, nowMs),
+    [userEntitlement, selectedPlan, durationKey, nowMs],
+  );
+
+  const isSelectedTierOwnedForever =
+    userEntitlement.authenticated &&
+    userEntitlement.isLifetime &&
+    currentRank >= getTierRank(selectedPlan);
+
+  const handleSelectPlan = (planId: 'plus' | 'pro') => {
+    setSelectedPlan(planId);
+    setStatusMessage(null);
+    requestAnimationFrame(() => {
+      summaryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
 
   const handleTestModeUpgrade = async () => {
     setStatusMessage(null);
@@ -211,7 +282,10 @@ export default function PricingSection({
 
       const confirmData = await confirmRes.json();
       if (!confirmRes.ok || !confirmData.success) {
-        setStatusMessage({ type: 'err', text: confirmData.error || 'Test confirmation failed.' });
+        setStatusMessage({
+          type: 'err',
+          text: confirmData.error || 'Test confirmation failed.',
+        });
         return;
       }
 
@@ -225,80 +299,107 @@ export default function PricingSection({
         });
       }
       await fetchBillingPlans(true);
+      const durLabel = DURATION_META.find((d) => d.key === durationKey)?.label || durationKey;
       setStatusMessage({
         type: 'ok',
-        text: `${selectedPlan.toUpperCase()} Pass (${DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}) activated in Test Mode!`,
+        text: `${selectedPlan.toUpperCase()} Pass (${durLabel}) activated in Test Mode!`,
       });
       onUpgradeComplete?.();
     } catch {
-      setStatusMessage({ type: 'err', text: 'Network error during Test Mode upgrade.' });
+      setStatusMessage({ type: 'err', text: 'Network error during Test Mode purchase.' });
     } finally {
       setCheckoutLoading(false);
     }
   };
 
+  const countdownParts = spotlightLive
+    ? formatOfferCountdownParts(spotlight?.offerEndsAt, nowMs)
+    : null;
+
+  // Fallback-safe clamped totals for display
+  const rawOriginal = quote?.originalAmount ?? selectedPlanBreakdown.basePrice;
+  const rawOfferAmount = quote?.offerAmount ?? selectedPlanBreakdown.effectivePrice;
+  const offerSavingsAmount = Math.max(0, rawOriginal - rawOfferAmount);
+  const couponSavingsAmount = quote?.validCoupon ? Math.max(0, quote.couponDiscount) : 0;
+  const finalPayable = Math.max(
+    0,
+    quote?.finalAmount ?? Math.max(0, rawOfferAmount - couponSavingsAmount),
+  );
+
   return (
-    <div className="w-full space-y-6">
-      {activeSpotlightLive && spotlight && (
-        <div className="rounded-2xl bg-gradient-to-r from-amber-500/15 via-sky-500/10 to-slate-900 border border-amber-400/35 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
-                {spotlight.offerLabel}
-              </span>
-              <span className="text-sm font-bold text-white">{spotlight.offerHeadline}</span>
-              {spotlight.offerCouponDiscountPercent ? (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider">
-                  {spotlight.offerCouponDiscountPercent}% OFF
-                </span>
-              ) : null}
-            </div>
-            <p className="text-xs text-slate-300 flex flex-wrap items-center gap-1.5">
-              <span>{spotlight.offerSubtext}</span>
-              {spotlight.offerEndsAt && (
-                <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
-                  <Clock className="w-3 h-3" />
-                  Ends {new Date(spotlight.offerEndsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
+    <div className="w-full space-y-5">
+      {/* Live Active Offer Strip (compact high-signal strip when offer is strictly valid) */}
+      {spotlightLive && spotlight && countdownParts && !countdownParts.expired && (
+        <div className="rounded-2xl bg-slate-900 border border-emerald-400/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <span className="px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold uppercase tracking-wider shrink-0">
+              {spotlight.offerLabel}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-white truncate">
+                {spotlight.offerHeadline}
+              </p>
+              {spotlight.offerSubtext && (
+                <p className="text-[11px] text-slate-400 truncate">{spotlight.offerSubtext}</p>
               )}
-            </p>
+            </div>
           </div>
-          {spotlight.offerCouponCode && (
-            <button
-              type="button"
-              onClick={() => {
-                const code = spotlight.offerCouponCode!;
-                couponTouchedRef.current = false;
-                setCouponInput(code);
-                void refreshServerQuote(code);
-              }}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-extrabold text-xs cursor-pointer transition-colors ${
-                couponInput.trim().toUpperCase() === spotlight.offerCouponCode.toUpperCase() && quote?.validCoupon
-                  ? 'bg-emerald-400 text-slate-950'
-                  : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-              }`}
-            >
-              <Tag className="w-3.5 h-3.5" />
-              <span>
-                {couponInput.trim().toUpperCase() === spotlight.offerCouponCode.toUpperCase() && quote?.validCoupon
-                  ? `Applied: ${spotlight.offerCouponCode}`
-                  : `Apply Token: ${spotlight.offerCouponCode}`}
-                {spotlight.offerCouponDiscountPercent ? ` (-${spotlight.offerCouponDiscountPercent}%)` : ''}
-              </span>
-            </button>
-          )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono font-semibold tabular-nums text-emerald-300">
+              <Clock className="w-3 h-3 text-emerald-400" />
+              <span>Ends in {countdownParts.verbose}</span>
+            </span>
+            {spotlight.offerCouponCode && (
+              <button
+                type="button"
+                onClick={() => {
+                  const code = spotlight.offerCouponCode!.toUpperCase();
+                  couponTouchedRef.current = false;
+                  setCouponInput(code);
+                  void refreshServerQuote(code);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-400/15 hover:bg-sky-400/25 border border-sky-400/35 text-[11px] font-mono font-bold text-sky-300 cursor-pointer transition-colors"
+              >
+                <Tag className="w-3 h-3" />
+                <span>{spotlight.offerCouponCode}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Top Controls: Currency Toggle & Duration Pills */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-900/70 border border-slate-800 rounded-2xl p-2.5 sm:p-3">
+      {/* Top Controls Bar: Currency Toggle + Duration Pills with Dynamic Savings */}
+      <div className="rounded-2xl bg-slate-900/80 border border-slate-800/90 p-3 sm:p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Pass Duration"
-          className="flex flex-wrap items-center justify-center gap-1.5"
+          className="flex flex-wrap items-center gap-1.5"
         >
-          {DURATION_OPTIONS.map((opt) => {
+          {DURATION_META.map((opt) => {
             const active = durationKey === opt.key;
+            let savingsPct = 0;
+            if (referencePaidPlan && opt.months > 1) {
+              const monthlyBase = getDurationPriceBreakdown(
+                referencePaidPlan,
+                '1m',
+                currency,
+                nowMs,
+              ).basePrice;
+              const periodEffective = getDurationPriceBreakdown(
+                referencePaidPlan,
+                opt.key,
+                currency,
+                nowMs,
+              ).effectivePrice;
+              if (monthlyBase > 0 && periodEffective > 0) {
+                savingsPct = Math.max(
+                  0,
+                  Math.round((1 - periodEffective / (monthlyBase * opt.months)) * 100),
+                );
+              }
+            }
+
             return (
               <button
                 key={opt.key}
@@ -306,20 +407,31 @@ export default function PricingSection({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setDurationKey(opt.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   active
-                    ? 'bg-sky-400 text-slate-950 font-bold shadow-[0_0_20px_rgba(56,189,248,0.25)]'
-                    : 'bg-slate-950/60 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
+                    ? 'bg-sky-400 text-slate-950 font-bold'
+                    : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700'
                 }`}
               >
                 <span>{opt.label}</span>
-                {opt.sub && (
+                {savingsPct > 0 && (
                   <span
-                    className={`text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-md font-bold ${
-                      active ? 'bg-slate-950/15 text-slate-950' : 'bg-emerald-500/15 text-emerald-300'
+                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold tabular-nums ${
+                      active
+                        ? 'bg-slate-950/15 text-slate-950'
+                        : 'bg-emerald-500/15 text-emerald-300'
                     }`}
                   >
-                    {opt.sub}
+                    Save {savingsPct}%
+                  </span>
+                )}
+                {opt.key === 'lifetime' && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold ${
+                      active ? 'bg-slate-950/15 text-slate-950' : 'bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    1x Pay
                   </span>
                 )}
               </button>
@@ -327,118 +439,97 @@ export default function PricingSection({
           })}
         </div>
 
-        <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 shrink-0">
-          {(['INR', 'USD'] as const).map((cur) => {
-            const active = currency === cur;
-            return (
-              <button
-                key={cur}
-                type="button"
-                onClick={() => setCurrency(cur)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {cur === 'INR' ? 'INR ₹' : 'USD $'}
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+          {!compact && (
+            <span className="hidden xl:inline text-[11px] text-slate-400">
+              One-Time Prepaid Pass · No Auto-Renewal
+            </span>
+          )}
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+            {(['INR', 'USD'] as const).map((cur) => {
+              const active = currency === cur;
+              return (
+                <button
+                  key={cur}
+                  type="button"
+                  onClick={() => setCurrency(cur)}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    active ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {cur === 'INR' ? 'INR (₹)' : 'USD ($)'}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* 3 Plan Cards Grid */}
-      <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 ${compact ? '' : 'lg:gap-6'}`}>
+      {/* 3 Clean Tier Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-5">
         {plans.map((plan) => {
           const isFree = plan.planId === 'free';
           const isPro = plan.planId === 'pro';
+          const cardRank = getTierRank(plan.planId);
           const isSelected = !isFree && selectedPlan === plan.planId;
-          const isCurrent = userEntitlement.authenticated && userEntitlement.effectivePlan === plan.planId;
-          const isHighlighted =
-            (spotlight?.offerTargetPlan === plan.planId && spotlight) ||
-            (plan.recommended && !spotlight);
-
-          const priceObj = plan.durations?.[durationKey] || {
-            basePriceInr: 0,
-            offerPriceInr: null,
-            basePriceUsd: 0,
-            offerPriceUsd: null,
-          };
-          const basePrice = currency === 'INR' ? priceObj.basePriceInr : priceObj.basePriceUsd;
-          const offerPrice = currency === 'INR' ? priceObj.offerPriceInr : priceObj.offerPriceUsd;
-          const hasManualOffer =
+          const isCurrent =
+            userEntitlement.authenticated && userEntitlement.effectivePlan === plan.planId;
+          const isOwnedForever =
             !isFree &&
-            plan.offerActive &&
-            offerPrice !== null &&
-            offerPrice !== undefined &&
-            offerPrice < basePrice;
+            userEntitlement.authenticated &&
+            userEntitlement.isLifetime &&
+            currentRank >= cardRank;
 
-          const tierCouponCode =
-            !isFree && plan.offerActive && plan.offerCouponCode
-              ? plan.offerCouponCode
-              : !isFree && activeSpotlightLive && spotlight?.offerCouponCode
-                ? spotlight.offerCouponCode
-                : null;
-          const tierCouponPct =
-            !isFree && plan.offerActive && plan.offerCouponDiscountPercent
-              ? Number(plan.offerCouponDiscountPercent)
-              : !isFree && activeSpotlightLive && spotlight?.offerCouponDiscountPercent
-                ? Number(spotlight.offerCouponDiscountPercent)
-                : 0;
-
-          const offerStagePrice = hasManualOffer ? offerPrice! : basePrice;
-          const isCouponMatchingCard =
-            Boolean(tierCouponCode) &&
-            tierCouponPct > 0 &&
-            (couponInput.trim().toUpperCase() === tierCouponCode!.toUpperCase() ||
-              (plan.offerActive && !couponTouchedRef.current));
-
-          const effectivePrice = isCouponMatchingCard
-            ? currency === 'INR'
-              ? Math.max(0, Math.round(offerStagePrice * (1 - tierCouponPct / 100)))
-              : Math.max(0, Math.round(offerStagePrice * (1 - tierCouponPct / 100) * 100) / 100)
-            : offerStagePrice;
-
-          const hasOffer = !isFree && effectivePrice < basePrice;
-          const offerPctOff =
-            hasOffer && basePrice > 0
-              ? Math.max(1, Math.round(((basePrice - effectivePrice) / basePrice) * 100))
-              : 0;
-          const features = buildPlanFeatures(plan);
-          const oneMonthBase =
-            currency === 'INR'
-              ? plan.durations?.['1m']?.basePriceInr || 0
-              : plan.durations?.['1m']?.basePriceUsd || 0;
-          const monthsCount = durationKey === '6m' ? 6 : durationKey === '12m' ? 12 : 1;
-          const savingsPct =
-            !isFree && monthsCount > 1 && oneMonthBase > 0
-              ? Math.max(0, Math.round((1 - effectivePrice / (oneMonthBase * monthsCount)) * 100))
-              : 0;
+          const tierHasLiveOffer = planHasAnyValidOffer(plan, nowMs);
+          const price = getDurationPriceBreakdown(plan, durationKey, currency, nowMs);
+          const perks = buildConcisePerks(plan);
+          const durMeta = DURATION_META.find((d) => d.key === durationKey);
           const perMonthVal =
-            !isFree && monthsCount > 1
-              ? Math.round((effectivePrice / monthsCount) * (currency === 'USD' ? 10 : 1)) /
+            !isFree && durMeta && durMeta.months > 1
+              ? Math.round((price.effectivePrice / durMeta.months) * (currency === 'USD' ? 10 : 1)) /
                 (currency === 'USD' ? 10 : 1)
               : null;
+
+          const isHighlighted = tierHasLiveOffer || (plan.recommended && !spotlightLive);
+
+          // Context-aware CTA copy
+          let ctaText = isFree ? 'Included Free' : `Choose ${plan.displayName}`;
+          let ctaDisabled = false;
+          if (isFree) {
+            ctaText = isCurrent ? 'Current Plan' : currentRank > 0 ? 'Included' : 'Current Plan';
+            ctaDisabled = true;
+          } else if (isOwnedForever) {
+            ctaText = 'Owned Forever';
+            ctaDisabled = true;
+          } else if (isCurrent && !userEntitlement.isLifetime) {
+            ctaText = 'Extend Pass';
+          } else if (price.hasValidOffer) {
+            ctaText = `Get ${plan.displayName} Offer`;
+          } else if (isPro && currentRank === 1) {
+            ctaText = 'Upgrade to Pro';
+          }
 
           return (
             <div
               key={plan.planId}
-              className={`relative flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+              className={`relative flex flex-col justify-between rounded-2xl border p-5 transition-colors ${
                 isSelected
-                  ? 'bg-slate-900 border-sky-400 ring-1 ring-sky-400/50 shadow-[0_0_40px_rgba(56,189,248,0.14)]'
+                  ? 'bg-slate-900 border-sky-400'
                   : isHighlighted
-                    ? 'bg-slate-900/95 border-sky-500/50 shadow-[0_12px_40px_rgba(0,0,0,0.5)]'
+                    ? 'bg-slate-900/95 border-emerald-400/50'
                     : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2">
+                {/* Header Row: Icon, Name, Single High-Signal Status Tag */}
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center border ${
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${
                         isPro
-                          ? 'bg-sky-500/15 border-sky-400/40 text-sky-400'
+                          ? 'bg-sky-500/15 border-sky-400/35 text-sky-400'
                           : plan.planId === 'plus'
-                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-400'
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-400'
                             : 'bg-slate-800 border-slate-700 text-slate-300'
                       }`}
                     >
@@ -450,24 +541,21 @@ export default function PricingSection({
                         <Sparkles className="w-4 h-4" />
                       )}
                     </span>
-                    <h3 className="text-lg font-bold text-white tracking-tight">
+                    <h3 className="text-lg font-bold text-white tracking-tight truncate">
                       {plan.displayName}
                     </h3>
                   </div>
 
-                  {hasOffer ? (
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider">
-                        -{offerPctOff}% OFF
-                      </span>
-                      {plan.offerActive && (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold uppercase tracking-wider">
-                          {plan.offerLabel || 'Offer'}
-                        </span>
-                      )}
-                    </div>
-                  ) : isPro ? (
-                    <span className="px-2 py-0.5 rounded-full bg-sky-400/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
+                  {price.hasValidOffer ? (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold uppercase tracking-wider shrink-0 tabular-nums">
+                      -{price.discountPct}% Off
+                    </span>
+                  ) : isCurrent ? (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                      Active
+                    </span>
+                  ) : plan.recommended ? (
+                    <span className="px-2 py-0.5 rounded-full bg-sky-400/10 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider shrink-0">
                       Popular
                     </span>
                   ) : null}
@@ -477,69 +565,55 @@ export default function PricingSection({
                   {plan.tagline}
                 </p>
 
-                <div className="mt-4 pb-4 border-b border-slate-800/80 flex flex-col gap-1.5">
-                  <div className="flex items-baseline gap-2">
-                  {isFree ? (
-                    <>
-                      <span className="text-3xl font-extrabold text-white tabular-nums">
-                        {formatCurrency(0, currency)}
-                      </span>
-                      <span className="text-xs text-slate-500">forever free</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-3xl font-extrabold text-white tabular-nums">
-                        {formatCurrency(effectivePrice, currency)}
-                      </span>
-                      {hasOffer && (
-                        <span className="text-sm text-slate-500 line-through tabular-nums">
-                          {formatCurrency(basePrice, currency)}
+                {/* Price Block */}
+                <div className="mt-4 pb-4 border-b border-slate-800/80 space-y-1">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    {isFree ? (
+                      <>
+                        <span className="text-3xl font-extrabold text-white tabular-nums">
+                          {formatCurrencyAmount(0, currency)}
                         </span>
-                      )}
-                      <span className="text-xs text-slate-400">
-                        / {DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}
-                      </span>
-                    </>
-                  )}
+                        <span className="text-xs text-slate-500">forever free</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-3xl font-extrabold text-white tabular-nums">
+                          {formatCurrencyAmount(price.effectivePrice, currency)}
+                        </span>
+                        {price.hasValidOffer && (
+                          <span className="text-sm text-slate-500 line-through tabular-nums">
+                            {formatCurrencyAmount(price.basePrice, currency)}
+                          </span>
+                        )}
+                        <span className="text-xs text-slate-400">/ {durMeta?.label}</span>
+                      </>
+                    )}
                   </div>
-                  {!isFree && tierCouponCode && tierCouponPct > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPlan(plan.planId as 'plus' | 'pro');
-                        couponTouchedRef.current = false;
-                        setCouponInput(tierCouponCode);
-                        void refreshServerQuote(tierCouponCode);
-                      }}
-                      className={`self-start inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
-                        couponInput.trim().toUpperCase() === tierCouponCode.toUpperCase()
-                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                          : 'bg-amber-400/10 hover:bg-amber-400/20 border-amber-400/35 text-amber-300'
-                      }`}
-                    >
-                      <Tag className="w-3 h-3" />
-                      <span>
-                        {tierCouponCode} (-{tierCouponPct}%)
-                        {couponInput.trim().toUpperCase() === tierCouponCode.toUpperCase() ? ' · Applied' : ' · Apply'}
+
+                  <div className="h-4 flex items-center text-[11px]">
+                    {!isFree && perMonthVal !== null ? (
+                      <span className="text-emerald-300 font-semibold tabular-nums">
+                        ~{formatCurrencyAmount(perMonthVal, currency)}/mo · One-time payment
                       </span>
-                    </button>
-                  )}
-                  {!isFree && savingsPct > 0 && perMonthVal !== null && (
-                    <div className="flex items-center gap-2 text-[11px] font-semibold text-emerald-300">
-                      <span>~{formatCurrency(perMonthVal, currency)}/mo</span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px]">
-                        Save {savingsPct}% vs monthly
-                      </span>
-                    </div>
-                  )}
+                    ) : !isFree ? (
+                      <span className="text-slate-500">One-time prepaid · No auto-renewal</span>
+                    ) : (
+                      <span className="text-slate-500">No card required</span>
+                    )}
+                  </div>
                 </div>
 
+                {/* Concise Scannable Perks */}
                 <ul className="mt-4 space-y-2.5 text-xs text-slate-300">
-                  {features.map((feat) => (
+                  {perks.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
                       <Check
                         className={`w-4 h-4 shrink-0 mt-0.5 ${
-                          isPro ? 'text-sky-400' : plan.planId === 'plus' ? 'text-emerald-400' : 'text-slate-500'
+                          isPro
+                            ? 'text-sky-400'
+                            : plan.planId === 'plus'
+                              ? 'text-emerald-400'
+                              : 'text-slate-500'
                         }`}
                       />
                       <span>{feat}</span>
@@ -548,36 +622,30 @@ export default function PricingSection({
                 </ul>
               </div>
 
-              <div className="mt-6 pt-3">
-                {isFree ? (
-                  <div
-                    className={`w-full py-2.5 px-4 rounded-xl text-center text-xs font-semibold border ${
-                      isCurrent
+              <div className="mt-6 pt-2">
+                {ctaDisabled ? (
+                  <button
+                    type="button"
+                    disabled
+                    className={`w-full py-2.5 px-4 rounded-xl text-center text-xs font-semibold border cursor-not-allowed ${
+                      isOwnedForever || isCurrent
                         ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                        : 'bg-slate-950 border-slate-800 text-slate-500'
                     }`}
                   >
-                    {isCurrent ? 'Current Plan' : 'Included Free'}
-                  </div>
+                    {ctaText}
+                  </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setSelectedPlan(plan.planId as 'plus' | 'pro')}
-                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    onClick={() => handleSelectPlan(plan.planId as 'plus' | 'pro')}
+                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-sky-400 hover:bg-sky-300 text-slate-950 shadow-[0_0_24px_rgba(56,189,248,0.28)]'
+                        ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
                         : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
                     }`}
                   >
-                    {isCurrent
-                      ? userEntitlement.isLifetime
-                        ? 'Lifetime Active ✓'
-                        : isSelected
-                          ? `Extend ${plan.displayName} Selected`
-                          : `Extend ${plan.displayName}`
-                      : isSelected
-                        ? `Selected · ${plan.displayName}`
-                        : `Select ${plan.displayName} Pass`}
+                    {isSelected ? `Selected · ${ctaText}` : ctaText}
                   </button>
                 )}
               </div>
@@ -586,159 +654,157 @@ export default function PricingSection({
         })}
       </div>
 
-      {/* Checkout Summary & Server-Verified Coupon Bar */}
+      {/* Streamlined Checkout Summary Panel */}
       {activePaidPlanConfig && activePaidPlanConfig.planId !== 'free' && (
-        <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-2 flex-1 min-w-0">
+        <div
+          ref={summaryRef}
+          className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"
+        >
+          {/* Left: Selected Pass Summary, Expiry Preview & Promo Code */}
+          <div className="lg:col-span-7 space-y-3 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[10px] font-bold uppercase tracking-wider">
-                One-Time Prepaid Pass
+                Test Mode
               </span>
-              <h4 className="text-sm font-bold text-white">
+              <h4 className="text-sm sm:text-base font-bold text-white">
                 GrindBoard {activePaidPlanConfig.displayName} ·{' '}
-                {DURATION_OPTIONS.find((d) => d.key === durationKey)?.label}
+                {DURATION_META.find((d) => d.key === durationKey)?.label}
               </h4>
-              {userEntitlement.isSupporter && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                  Supporter
+            </div>
+
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300">
+              <CalendarCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              {expiryPreview.isLifetime ? (
+                <span>
+                  Access: <strong className="text-emerald-300">Lifetime Access (Never expires)</strong>
+                </span>
+              ) : (
+                <span>
+                  New expiry:{' '}
+                  <strong className="text-white">
+                    {expiryPreview.date?.toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </strong>
+                  {expiryPreview.stacked && (
+                    <span className="ml-1.5 text-emerald-300 font-semibold">(stacked)</span>
+                  )}
                 </span>
               )}
             </div>
 
-            {/* Active Offer Token Shortcut */}
-            {activeSpotlightLive && spotlight?.offerCouponCode && (
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Promo Code Row */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 max-w-md">
+                <div className="relative flex-1 min-w-[160px]">
+                  <Tag className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => {
+                      couponTouchedRef.current = true;
+                      setCouponInput(e.target.value.toUpperCase());
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        couponTouchedRef.current = true;
+                        void refreshServerQuote(couponInput);
+                      }
+                    }}
+                    placeholder="Promo code (optional)"
+                    className="w-full pl-8 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-xs text-white placeholder:text-slate-500 outline-none uppercase"
+                  />
+                  {couponInput && (
+                    <button
+                      type="button"
+                      aria-label="Clear promo code"
+                      onClick={() => {
+                        couponTouchedRef.current = true;
+                        setCouponInput('');
+                        void refreshServerQuote('');
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
-                    const code = spotlight.offerCouponCode!;
-                    couponTouchedRef.current = false;
-                    setCouponInput(code);
-                    void refreshServerQuote(code);
+                    couponTouchedRef.current = true;
+                    void refreshServerQuote(couponInput);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold transition-colors cursor-pointer ${
-                    couponInput.trim().toUpperCase() === spotlight.offerCouponCode.toUpperCase() && quote?.validCoupon
-                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                      : 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/40 text-amber-300'
-                  }`}
+                  disabled={quoteLoading}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
                 >
-                  <Tag className="w-3 h-3" />
-                  <span>
-                    Active Token: {spotlight.offerCouponCode}
-                    {spotlight.offerCouponDiscountPercent ? ` (-${spotlight.offerCouponDiscountPercent}%)` : ''}
-                  </span>
+                  {quoteLoading ? 'Checking...' : 'Apply'}
                 </button>
               </div>
-            )}
 
-            {/* Coupon Input */}
-            <div className="flex flex-wrap items-center gap-2 max-w-md">
-              <div className="relative flex-1 min-w-[160px]">
-                <Tag className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={couponInput}
-                  onChange={(e) => {
-                    couponTouchedRef.current = true;
-                    setCouponInput(e.target.value.toUpperCase());
-                  }}
-                  placeholder="Promo coupon code..."
-                  className="w-full pl-8 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-400 text-xs text-white placeholder:text-slate-500 outline-none uppercase"
-                />
-                {couponInput && (
-                  <button
-                    type="button"
-                    aria-label="Clear coupon"
-                    onClick={() => {
-                      couponTouchedRef.current = true;
-                      setCouponInput('');
-                      void refreshServerQuote('');
-                    }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  couponTouchedRef.current = true;
-                  void refreshServerQuote(couponInput);
-                }}
-                disabled={quoteLoading}
-                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
-              >
-                {quoteLoading ? '...' : 'Apply'}
-              </button>
+              {quote?.message && (
+                <p
+                  className={`text-xs font-medium ${
+                    quote.validCoupon ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {quote.validCoupon && quote.couponDiscount > 0
+                    ? `Applied: -${formatCurrencyAmount(quote.couponDiscount, currency)} (${quote.couponCode})`
+                    : quote.message}
+                </p>
+              )}
+
+              {statusMessage && (
+                <p
+                  className={`text-xs font-semibold ${
+                    statusMessage.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {statusMessage.text}
+                </p>
+              )}
             </div>
-
-            {quote?.message && (
-              <p
-                className={`text-xs font-medium ${
-                  quote.validCoupon ? 'text-emerald-400' : 'text-amber-400'
-                }`}
-              >
-                {quote.message}
-              </p>
-            )}
-
-            {statusMessage && (
-              <p
-                className={`text-xs font-semibold ${
-                  statusMessage.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {statusMessage.text}
-              </p>
-            )}
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-3 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-800">
-            <div className="text-left lg:text-right">
-              <div className="text-[11px] text-slate-400">Total Prepaid Payable</div>
-              <div className="flex items-baseline gap-2 lg:justify-end">
-                <span className="text-2xl font-extrabold text-white tabular-nums">
-                  {formatCurrency(
-                    quote?.finalAmount ??
-                      (currency === 'INR'
-                        ? activePaidPlanConfig.durations[durationKey].offerPriceInr ??
-                          activePaidPlanConfig.durations[durationKey].basePriceInr
-                        : activePaidPlanConfig.durations[durationKey].offerPriceUsd ??
-                          activePaidPlanConfig.durations[durationKey].basePriceUsd),
-                    currency,
-                  )}
-                </span>
-                {quote && quote.originalAmount > quote.finalAmount && (
-                  <span className="text-xs text-slate-500 line-through tabular-nums">
-                    {formatCurrency(quote.originalAmount, currency)}
-                  </span>
-                )}
+          {/* Right: Price Breakdown + Single Decisive CTA */}
+          <div className="lg:col-span-5 flex flex-col gap-3 border-t lg:border-t-0 lg:border-l border-slate-800 pt-4 lg:pt-0 lg:pl-5">
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between text-slate-400">
+                <span>Normal price</span>
+                <span className="tabular-nums">{formatCurrencyAmount(rawOriginal, currency)}</span>
               </div>
-              {quote && (quote.offerApplied || quote.validCoupon) && (
-                <div className="mt-1 flex flex-wrap items-center lg:justify-end gap-1.5 text-[10px] font-semibold">
-                  {quote.offerApplied && quote.originalAmount > quote.offerAmount && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300">
-                      Offer: -{formatCurrency(quote.originalAmount - quote.offerAmount, currency)}
-                    </span>
-                  )}
-                  {quote.validCoupon && quote.couponDiscount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">
-                      {quote.couponCode}: -{formatCurrency(quote.couponDiscount, currency)}
-                    </span>
-                  )}
+              {offerSavingsAmount > 0 && (
+                <div className="flex items-center justify-between text-emerald-300">
+                  <span>Active offer discount</span>
+                  <span className="tabular-nums font-semibold">
+                    -{formatCurrencyAmount(offerSavingsAmount, currency)}
+                  </span>
                 </div>
               )}
-              <div className="text-[10px] text-slate-500 mt-0.5">
-                One-Time Prepaid Pass — No Auto-Renewal · Web &amp; Windows .exe
+              {couponSavingsAmount > 0 && quote?.couponCode && (
+                <div className="flex items-center justify-between text-emerald-300">
+                  <span>Promo ({quote.couponCode})</span>
+                  <span className="tabular-nums font-semibold">
+                    -{formatCurrencyAmount(couponSavingsAmount, currency)}
+                  </span>
+                </div>
+              )}
+              <div className="pt-2 border-t border-slate-800 flex items-baseline justify-between">
+                <span className="text-slate-300 font-semibold">Final Total</span>
+                <span className="text-2xl font-extrabold text-white tabular-nums">
+                  {formatCurrencyAmount(finalPayable, currency)}
+                </span>
               </div>
             </div>
 
             <button
               type="button"
               onClick={handleTestModeUpgrade}
-              disabled={checkoutLoading}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm shadow-[0_0_24px_rgba(56,189,248,0.28)] transition-all cursor-pointer disabled:opacity-60"
+              disabled={checkoutLoading || isSelectedTierOwnedForever}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {checkoutLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -746,10 +812,17 @@ export default function PricingSection({
                 <ShieldCheck className="w-4 h-4" />
               )}
               <span>
-                {inDemo
-                  ? 'Sign Up to Upgrade'
-                  : 'Test Mode Upgrade (Instant Pass)'}
+                {isSelectedTierOwnedForever
+                  ? 'Owned Forever'
+                  : inDemo
+                    ? 'Sign Up to Purchase'
+                    : 'Complete Test-Mode Purchase'}
               </span>
+              {!isSelectedTierOwnedForever && !inDemo && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
+                  Test Mode
+                </span>
+              )}
             </button>
           </div>
         </div>

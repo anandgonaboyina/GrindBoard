@@ -148,23 +148,32 @@ const FALLBACK_PLANS: ClientPlanConfig[] = [
 interface BillingStoreState {
   plans: ClientPlanConfig[];
   spotlight: ActiveOfferSpotlight | null;
+  serverClockOffsetMs: number;
   userEntitlement: UserEntitlementState;
   loaded: boolean;
   loading: boolean;
   lastFetchedAt: number;
   isUpgradeModalOpen: boolean;
   upgradeModalPlan: 'plus' | 'pro';
+  upgradeModalDuration: BillingDurationKey | null;
   fetchBillingPlans: (force?: boolean) => Promise<void>;
   setEntitlement: (partial: Partial<UserEntitlementState>) => void;
-  openUpgradeModal: (plan?: 'plus' | 'pro') => void;
+  expireOfferLocally: () => void;
+  openUpgradeModal: (plan?: 'plus' | 'pro', duration?: BillingDurationKey | null) => void;
   closeUpgradeModal: () => void;
 }
 
 let inFlightBillingPromise: Promise<void> | null = null;
 
+export function getServerNowMs(): number {
+  const offset = useBillingStore.getState().serverClockOffsetMs || 0;
+  return Date.now() + offset;
+}
+
 export const useBillingStore = create<BillingStoreState>((set, get) => ({
   plans: FALLBACK_PLANS,
   spotlight: null,
+  serverClockOffsetMs: 0,
   userEntitlement: {
     authenticated: false,
     isAdmin: false,
@@ -183,6 +192,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
   lastFetchedAt: 0,
   isUpgradeModalOpen: false,
   upgradeModalPlan: 'pro',
+  upgradeModalDuration: null,
 
   fetchBillingPlans: async (force = false) => {
     if (typeof window === 'undefined') return;
@@ -205,6 +215,13 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
         });
         if (res.ok) {
           const data = await res.json();
+          const serverNowMs =
+            typeof data.serverNowMs === 'number'
+              ? data.serverNowMs
+              : data.serverNow
+                ? new Date(data.serverNow).getTime()
+                : NaN;
+          const nextOffset = Number.isFinite(serverNowMs) ? serverNowMs - Date.now() : 0;
           const nextEntitlement = data.userEntitlement || get().userEntitlement;
           try {
             if (nextEntitlement?.customCompanionUrl) {
@@ -216,6 +233,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
           set({
             plans: Array.isArray(data.plans) && data.plans.length > 0 ? data.plans : FALLBACK_PLANS,
             spotlight: data.spotlight || null,
+            serverClockOffsetMs: nextOffset,
             userEntitlement: nextEntitlement,
             loaded: true,
             lastFetchedAt: Date.now(),
@@ -247,15 +265,40 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
       return { userEntitlement: merged };
     }),
 
-  openUpgradeModal: (plan = 'pro') =>
+  expireOfferLocally: () =>
+    set((state) => ({
+      spotlight: null,
+      plans: state.plans.map((p) => ({
+        ...p,
+        offerActive: false,
+        offerLabel: null,
+        offerEndsAt: null,
+        offerCampaignId: null,
+        offerHeadline: null,
+        offerSubtext: null,
+        offerBannerPngUrl: null,
+        offerCouponCode: null,
+        offerCouponDiscountPercent: null,
+        durations: {
+          '1m': { ...p.durations['1m'], offerPriceInr: null, offerPriceUsd: null },
+          '6m': { ...p.durations['6m'], offerPriceInr: null, offerPriceUsd: null },
+          '12m': { ...p.durations['12m'], offerPriceInr: null, offerPriceUsd: null },
+          lifetime: { ...p.durations.lifetime, offerPriceInr: null, offerPriceUsd: null },
+        },
+      })),
+    })),
+
+  openUpgradeModal: (plan = 'pro', duration = null) =>
     set({
       isUpgradeModalOpen: true,
       upgradeModalPlan: plan,
+      upgradeModalDuration: duration,
     }),
 
   closeUpgradeModal: () =>
     set({
       isUpgradeModalOpen: false,
+      upgradeModalDuration: null,
     }),
 }));
 

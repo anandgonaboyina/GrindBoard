@@ -185,14 +185,52 @@ export const DEFAULT_PLAN_CONFIGS: PlanConfigFields[] = [
   },
 ];
 
-export function isOfferCurrentlyActive(planConfig: {
-  offerActive?: boolean;
-  offerEndsAt?: Date | string | null;
-}): boolean {
-  if (!planConfig.offerActive) return false;
-  if (!planConfig.offerEndsAt) return true;
+export function hasValidOfferDuration(
+  planConfig?: {
+    durations?: Record<
+      string,
+      {
+        basePriceInr?: number;
+        offerPriceInr?: number | null;
+        basePriceUsd?: number;
+        offerPriceUsd?: number | null;
+      }
+    >;
+  } | null,
+): boolean {
+  if (!planConfig?.durations) return false;
+  for (const key of ['1m', '6m', '12m', 'lifetime'] as const) {
+    const t = planConfig.durations[key];
+    if (!t) continue;
+    const bInr = Number(t.basePriceInr);
+    const oInr =
+      t.offerPriceInr !== null && t.offerPriceInr !== undefined ? Number(t.offerPriceInr) : NaN;
+    if (Number.isFinite(bInr) && bInr > 0 && Number.isFinite(oInr) && oInr > 0 && oInr < bInr) {
+      return true;
+    }
+    const bUsd = Number(t.basePriceUsd);
+    const oUsd =
+      t.offerPriceUsd !== null && t.offerPriceUsd !== undefined ? Number(t.offerPriceUsd) : NaN;
+    if (Number.isFinite(bUsd) && bUsd > 0 && Number.isFinite(oUsd) && oUsd > 0 && oUsd < bUsd) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isOfferCurrentlyActive(
+  planConfig: {
+    offerActive?: boolean;
+    offerEndsAt?: Date | string | null;
+    durations?: Record<string, any>;
+  },
+  nowMs: number = Date.now(),
+): boolean {
+  if (!planConfig?.offerActive) return false;
+  if (!planConfig.offerEndsAt) return false;
   const endsMs = new Date(planConfig.offerEndsAt).getTime();
-  return Number.isFinite(endsMs) && endsMs > Date.now();
+  if (!Number.isFinite(endsMs) || endsMs <= nowMs) return false;
+  return hasValidOfferDuration(planConfig);
 }
 
 export async function ensurePlanConfigsSeeded() {
@@ -247,11 +285,23 @@ export function sanitizePlanConfigForClient(doc: any) {
       basePriceUsd: 0,
       offerPriceUsd: null,
     };
+    const baseInr = Math.max(0, Number(tier.basePriceInr) || 0);
+    const baseUsd = Math.max(0, Number(tier.basePriceUsd) || 0);
+    const rawInr =
+      tier.offerPriceInr !== null && tier.offerPriceInr !== undefined
+        ? Number(tier.offerPriceInr)
+        : NaN;
+    const rawUsd =
+      tier.offerPriceUsd !== null && tier.offerPriceUsd !== undefined
+        ? Number(tier.offerPriceUsd)
+        : NaN;
     cleanDurations[key] = {
-      basePriceInr: Number(tier.basePriceInr) || 0,
-      offerPriceInr: offerIsLive && tier.offerPriceInr !== null && tier.offerPriceInr !== undefined ? Number(tier.offerPriceInr) : null,
-      basePriceUsd: Number(tier.basePriceUsd) || 0,
-      offerPriceUsd: offerIsLive && tier.offerPriceUsd !== null && tier.offerPriceUsd !== undefined ? Number(tier.offerPriceUsd) : null,
+      basePriceInr: baseInr,
+      offerPriceInr:
+        offerIsLive && Number.isFinite(rawInr) && rawInr > 0 && rawInr < baseInr ? rawInr : null,
+      basePriceUsd: baseUsd,
+      offerPriceUsd:
+        offerIsLive && Number.isFinite(rawUsd) && rawUsd > 0 && rawUsd < baseUsd ? rawUsd : null,
     };
   }
 
@@ -326,7 +376,7 @@ export function computeServerQuote(params: {
     rawOfferPrice !== null &&
     rawOfferPrice !== undefined &&
     Number.isFinite(Number(rawOfferPrice)) &&
-    Number(rawOfferPrice) >= 0 &&
+    Number(rawOfferPrice) > 0 &&
     Number(rawOfferPrice) < originalAmount;
 
   const offerAmount = hasValidOfferPrice ? Number(rawOfferPrice) : originalAmount;

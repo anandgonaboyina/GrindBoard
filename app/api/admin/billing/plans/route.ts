@@ -57,6 +57,35 @@ export async function PATCH(request: Request) {
       }
     }
 
+    // Option 0a-img: Remove Offer Image immediately & destroy Cloudinary asset
+    if (body.removeOfferImage === true) {
+      for (const prev of currentPlans as any[]) {
+        if (prev.offerBannerPublicId || prev.offerBannerPngUrl) {
+          await destroyCloudinaryAsset(prev.offerBannerPublicId, prev.offerBannerPngUrl);
+        }
+      }
+      await PlanConfig.updateMany(
+        { planId: { $in: ['plus', 'pro'] } },
+        { $set: { offerBannerPngUrl: null, offerBannerPublicId: null } },
+      );
+    }
+
+    // Option 0a: 1-Click Turn Off Live Offer (preserves draft details without deleting artwork)
+    if (body.deactivateFlashOffer === true) {
+      for (const p of currentPlans as any[]) {
+        if (p.offerCouponCode) {
+          await Coupon.updateOne(
+            { code: String(p.offerCouponCode).trim().toUpperCase() },
+            { $set: { active: false } },
+          );
+        }
+      }
+      await PlanConfig.updateMany(
+        { planId: { $in: ['plus', 'pro'] } },
+        { $set: { offerActive: false } },
+      );
+    }
+
     // Option 0b: Clear / Delete Active Flash Offer completely across plus & pro
     if (body.clearFlashOffer === true) {
       for (const prev of currentPlans as any[]) {
@@ -106,6 +135,58 @@ export async function PATCH(request: Request) {
         const endOfDay = new Date();
         endOfDay.setHours(23, 59, 59, 999);
         resolvedEndsAt = endOfDay;
+      }
+      if (isLive && resolvedEndsAt && resolvedEndsAt.getTime() <= Date.now()) {
+        return NextResponse.json(
+          { error: 'Offer end date/time must be in the future before publishing.' },
+          { status: 400 },
+        );
+      }
+
+      // Validate offer prices against base prices on the target tier
+      const targetDoc: any = currentPlans.find((p: any) => p.planId === targetPlan);
+      let hasAtLeastOneDiscount = false;
+      for (const key of ['1m', '6m', '12m', 'lifetime'] as const) {
+        const baseInr = Number(targetDoc?.durations?.[key]?.basePriceInr || 0);
+        const baseUsd = Number(targetDoc?.durations?.[key]?.basePriceUsd || 0);
+        const incoming = fo.durations?.[key];
+
+        const rawInr =
+          incoming && incoming.offerPriceInr !== undefined
+            ? incoming.offerPriceInr
+            : targetDoc?.durations?.[key]?.offerPriceInr;
+        const rawUsd =
+          incoming && incoming.offerPriceUsd !== undefined
+            ? incoming.offerPriceUsd
+            : targetDoc?.durations?.[key]?.offerPriceUsd;
+
+        if (rawInr !== '' && rawInr !== null && rawInr !== undefined) {
+          const nInr = Number(rawInr);
+          if (!Number.isFinite(nInr) || nInr <= 0 || nInr >= baseInr) {
+            return NextResponse.json(
+              { error: `${key.toUpperCase()} INR sale price must be > ₹0 and < ₹${baseInr}.` },
+              { status: 400 },
+            );
+          }
+          hasAtLeastOneDiscount = true;
+        }
+        if (rawUsd !== '' && rawUsd !== null && rawUsd !== undefined) {
+          const nUsd = Number(rawUsd);
+          if (!Number.isFinite(nUsd) || nUsd <= 0 || nUsd >= baseUsd) {
+            return NextResponse.json(
+              { error: `${key.toUpperCase()} USD sale price must be > $0 and < $${baseUsd}.` },
+              { status: 400 },
+            );
+          }
+          hasAtLeastOneDiscount = true;
+        }
+      }
+
+      if (isLive && !hasAtLeastOneDiscount) {
+        return NextResponse.json(
+          { error: 'Enter at least one valid sale price (between 0 and normal price) before publishing the offer.' },
+          { status: 400 },
+        );
       }
 
       const cleanCouponCode =
@@ -263,6 +344,7 @@ export async function PATCH(request: Request) {
     }
 
     const updatedPlans = await ensurePlanConfigsSeeded();
+    const coupons = await Coupon.find().sort({ createdAt: -1 }).lean();
     return NextResponse.json({
       success: true,
       plans: updatedPlans.map((p: any) => ({
@@ -270,6 +352,7 @@ export async function PATCH(request: Request) {
         _id: p._id?.toString(),
         offerEndsAt: p.offerEndsAt ? new Date(p.offerEndsAt).toISOString() : null,
       })),
+      coupons: coupons.map((c: any) => ({ ...c, _id: c._id.toString() })),
     });
   } catch (error) {
     console.error('Admin PATCH plans error:', error);

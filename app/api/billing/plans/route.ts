@@ -11,6 +11,9 @@ import RoadmapDoc from '@/models/RoadmapDoc';
 
 export async function GET(request: Request) {
   try {
+    const serverNowDate = new Date();
+    const serverNow = serverNowDate.toISOString();
+    const serverNowMs = serverNowDate.getTime();
     const rawPlans = await ensurePlanConfigsSeeded();
     const plans = rawPlans.map(sanitizePlanConfigForClient);
     const spotlight = extractActiveSpotlight(plans);
@@ -18,6 +21,8 @@ export async function GET(request: Request) {
     const ctx = await getAuthenticatedUserContext(request);
     if (!ctx) {
       return NextResponse.json({
+        serverNow,
+        serverNowMs,
         plans,
         spotlight,
         userEntitlement: {
@@ -40,6 +45,8 @@ export async function GET(request: Request) {
     ]);
 
     return NextResponse.json({
+      serverNow,
+      serverNowMs,
       plans,
       spotlight,
       userEntitlement: {

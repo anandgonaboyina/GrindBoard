@@ -4,40 +4,38 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, Check, Clock, Copy, EyeOff, Sparkles, Tag, X } from 'lucide-react';
 import { isDemoSessionActive } from '@/lib/demoSession';
+import {
+  formatOfferCountdownParts,
+  getPrimaryDiscountedDuration,
+  isSpotlightStrictlyLive,
+  isUserEligibleForOfferWidget,
+} from '@/lib/billingClient';
 import { useBillingStore } from '@/store/billingStore';
 import { useDashboardStore } from '@/store/dashboardStore';
 
 const DISMISS_PREFIX = 'grindboard_dismissed_offer_';
 
-function formatCountdown(endsAtIso: string | null): string {
-  if (!endsAtIso) return 'Limited Time';
-  const diffMs = Math.max(0, new Date(endsAtIso).getTime() - Date.now());
-  if (diffMs === 0) return 'Ending soon';
-  const totalSecs = Math.floor(diffMs / 1000);
-  const days = Math.floor(totalSecs / 86400);
-  const hrs = Math.floor((totalSecs % 86400) / 3600);
-  const mins = Math.floor((totalSecs % 3600) / 60);
-  const secs = totalSecs % 60;
-  if (days > 0) return `${String(days).padStart(2, '0')}d ${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`;
-  return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
-}
-
 export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardReady: boolean }) {
+  const plans = useBillingStore((s) => s.plans);
   const spotlight = useBillingStore((s) => s.spotlight);
+  const serverClockOffsetMs = useBillingStore((s) => s.serverClockOffsetMs);
   const userEntitlement = useBillingStore((s) => s.userEntitlement);
   const openUpgradeModal = useBillingStore((s) => s.openUpgradeModal);
+  const expireOfferLocally = useBillingStore((s) => s.expireOfferLocally);
   const isDemoMode = useDashboardStore((s) => s.isDemoMode);
   const isTourOpen = useDashboardStore((s) => s.isTourOpen);
 
   const [dismissedLocally, setDismissedLocally] = useState(false);
-  const [countdownText, setCountdownText] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now() + serverClockOffsetMs);
   const [forcePreview, setForcePreview] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
 
   const campaignId = spotlight?.offerCampaignId || null;
 
   useEffect(() => {
     const onPreview = () => {
+      setImgFailed(false);
       setDismissedLocally(false);
       setForcePreview(true);
     };
@@ -46,6 +44,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
   }, []);
 
   useEffect(() => {
+    setImgFailed(false);
     if (!campaignId || typeof window === 'undefined') {
       setDismissedLocally(false);
       return;
@@ -58,19 +57,24 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
   }, [campaignId]);
 
   useEffect(() => {
-    if (!spotlight?.offerEndsAt) {
-      setCountdownText('Limited Time');
-      return;
-    }
-    const update = () => setCountdownText(formatCountdown(spotlight.offerEndsAt));
-    update();
-    const id = setInterval(update, 1000);
+    setNowMs(Date.now() + serverClockOffsetMs);
+    if (!spotlight?.offerEndsAt) return;
+    const id = setInterval(() => {
+      const adjusted = Date.now() + serverClockOffsetMs;
+      setNowMs(adjusted);
+      const endsMs = new Date(spotlight.offerEndsAt!).getTime();
+      if (Number.isFinite(endsMs) && endsMs <= adjusted) {
+        expireOfferLocally();
+      }
+    }, 1000);
     return () => clearInterval(id);
-  }, [spotlight?.offerEndsAt]);
+  }, [serverClockOffsetMs, spotlight?.offerEndsAt, expireOfferLocally]);
 
-  const isExpired =
-    Boolean(spotlight?.offerEndsAt) &&
-    new Date(spotlight!.offerEndsAt!).getTime() <= Date.now();
+  const offerStrictlyLive = isSpotlightStrictlyLive(spotlight, plans, nowMs);
+  const countdown = formatOfferCountdownParts(spotlight?.offerEndsAt, nowMs);
+  const targetPlan = spotlight?.offerTargetPlan || 'pro';
+  const targetPlanConfig = plans.find((p) => p.planId === targetPlan);
+  const primaryDuration = getPrimaryDiscountedDuration(targetPlanConfig, 'INR', nowMs);
 
   const shouldRender =
     isDashboardReady &&
@@ -79,11 +83,10 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
     !isDemoSessionActive() &&
     userEntitlement.authenticated &&
     Boolean(spotlight && campaignId) &&
-    !isExpired &&
-    (forcePreview ||
-      (!dismissedLocally &&
-        userEntitlement.effectivePlan !== 'pro' &&
-        !userEntitlement.isLifetime));
+    forcePreview &&
+    offerStrictlyLive &&
+    !countdown.expired &&
+    isUserEligibleForOfferWidget(userEntitlement, targetPlan);
 
   if (!shouldRender || typeof document === 'undefined' || !spotlight || !campaignId) {
     return null;
@@ -101,7 +104,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
 
   const handleOpenOfferCheckout = () => {
     markDismissedOnce();
-    openUpgradeModal(spotlight.offerTargetPlan);
+    openUpgradeModal(targetPlan, primaryDuration || '1m');
   };
 
   return createPortal(
@@ -133,7 +136,7 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
         </button>
 
         {/* Transparent PNG Showcase (or crisp fallback emblem so offer always shows visibly) */}
-        {spotlight.offerBannerPngUrl ? (
+        {spotlight.offerBannerPngUrl && !imgFailed ? (
           <button
             type="button"
             onClick={handleOpenOfferCheckout}
@@ -143,11 +146,12 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
             <img
               src={spotlight.offerBannerPngUrl}
               alt={spotlight.offerHeadline}
-              className="max-h-44 w-auto max-w-full bg-transparent object-contain drop-shadow-[0_14px_34px_rgba(56,189,248,0.28)] transition-transform duration-300 group-hover:scale-[1.03]"
+              onError={() => setImgFailed(true)}
+              className="max-h-44 w-auto max-w-full bg-transparent object-contain transition-transform duration-300 group-hover:scale-[1.03]"
             />
           </button>
         ) : (
-          <div className="relative z-10 mb-3 w-14 h-14 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.25)]">
+          <div className="relative z-10 mb-3 w-14 h-14 rounded-2xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300">
             <Sparkles className="w-7 h-7" />
           </div>
         )}
@@ -165,9 +169,9 @@ export default function OfferSpotlightModal({ isDashboardReady }: { isDashboardR
           {spotlight.offerSubtext}
         </p>
 
-        <div className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono font-semibold tabular-nums text-rose-300">
-          <Clock className="w-3.5 h-3.5 text-rose-400" />
-          <span>Expires Today · {countdownText} left</span>
+        <div className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 text-xs font-mono font-semibold tabular-nums text-emerald-300">
+          <Clock className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Ends in {countdown.verbose}</span>
         </div>
 
         {spotlight.offerCouponCode && (
