@@ -119,7 +119,8 @@ export type OverlayCommand =
   | { type: 'IDLE_SQUEEZE_ANIM'; ts: number }
   | { type: 'IDLE_START_FOCUS'; mins?: number }
   | { type: 'SHARED_MODALS_SYNC'; state: SharedOverlayModalsState; sender: 'main' | 'overlay' }
-  | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' };
+  | { type: 'STORE_REHYDRATE'; target: 'dashboard' | 'notes' | 'tasks' | 'timetable' }
+  | { type: 'SIGN_OUT_REDIRECT'; redirectPath: string };
 
 export const SHARED_MODALS_STATE_KEY = 'grindboard_shared_overlay_modals_v1';
 

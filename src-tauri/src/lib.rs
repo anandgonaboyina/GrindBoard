@@ -4121,6 +4121,28 @@ async fn reload_grindboard(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn sign_out_grindboard(app: AppHandle, redirect_path: Option<String>) -> Result<(), String> {
+    win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
+    win_wallpaper::DASHBOARD_READY_EXPLICIT.store(false, Ordering::SeqCst);
+    win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
+    win_wallpaper::set_desktop_companion_rect_win32(0, 0, 0, 0);
+    native_alarm_audio::stop_alarm(&app);
+    close_all_overlay_windows(&app);
+    let target = redirect_path
+        .filter(|s| s.starts_with('/'))
+        .unwrap_or_else(|| "/".to_string());
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Main window not found".to_string())?;
+    let target_json = serde_json::to_string(&target).unwrap_or_else(|_| "\"/\"".into());
+    let script = format!(
+        "try{{var t={target_json};if((window.location.pathname+window.location.search)===t){{window.location.reload();}}else{{window.location.replace(t);}}}}catch(e){{window.location.href='/';}}"
+    );
+    window.eval(&script).map_err(|e| format!("Sign-out redirect failed: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
 fn play_alarm_sound(
     app: AppHandle,
     sound_url: String,
@@ -4193,6 +4215,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             toggle_wallpaper_mode,
             reload_grindboard,
+            sign_out_grindboard,
             set_overlay_widgets,
             get_overlay_widgets,
             update_overlay_layout,

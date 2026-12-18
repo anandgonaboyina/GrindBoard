@@ -2,6 +2,12 @@
 
 import { setAuthTransition, setBypassCloudSync } from '@/store/dashboardStore/sync';
 import { clearDemoSessionStorage, isDemoSessionActive } from '@/lib/demoSession';
+import {
+  OVERLAY_DASHBOARD_READY_KEY,
+  broadcastOverlayMessage,
+  isTauriDesktop,
+  tauriInvoke,
+} from '@/lib/desktopOverlay';
 
 const EXACT_AUTH_STORAGE_KEYS = [
   'token',
@@ -45,6 +51,29 @@ const AUTH_STORAGE_PREFIXES = [
 
 const PRESERVED_LATEX_STORAGE_KEYS = new Set(['grindboard_latex_wasm_r2_url']);
 
+async function finishSignOutNavigation(redirectPath: string): Promise<void> {
+  try {
+    localStorage.removeItem(OVERLAY_DASHBOARD_READY_KEY);
+  } catch {
+    /* ignore */
+  }
+  broadcastOverlayMessage({ type: 'DASHBOARD_READY_CHANGED', ready: false });
+  broadcastOverlayMessage({ type: 'SIGN_OUT_REDIRECT', redirectPath });
+
+  if (isTauriDesktop()) {
+    const res = await tauriInvoke<void>('sign_out_grindboard', { redirectPath });
+    if (res !== null) {
+      return;
+    }
+    await tauriInvoke('set_overlay_dashboard_ready', { ready: false });
+    if (window.location.pathname.startsWith('/overlay')) {
+      return;
+    }
+  }
+
+  window.location.replace(redirectPath);
+}
+
 /**
  * Cleanly signs the user out by halting cloud persistence, clearing all session/user storage,
  * and redirecting to the root login route.
@@ -66,7 +95,7 @@ export async function performSignOut(redirectPath = '/'): Promise<void> {
     } catch {
       /* ignore */
     }
-    window.location.replace(redirectPath);
+    await finishSignOutNavigation(redirectPath);
     return;
   }
 
@@ -93,7 +122,10 @@ export async function performSignOut(redirectPath = '/'): Promise<void> {
 
   try {
     const { clearCompiledPdfCache } = await import('@/lib/latexCache');
-    await clearCompiledPdfCache();
+    await Promise.race([
+      clearCompiledPdfCache(),
+      new Promise<void>((resolve) => setTimeout(resolve, 400)),
+    ]);
   } catch {
     /* ignore IndexedDB errors */
   }
@@ -106,5 +138,5 @@ export async function performSignOut(redirectPath = '/'): Promise<void> {
     /* ignore */
   }
 
-  window.location.replace(redirectPath);
+  await finishSignOutNavigation(redirectPath);
 }

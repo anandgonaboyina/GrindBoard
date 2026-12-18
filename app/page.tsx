@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 
-import AuthForm from '@/components/auth/AuthForm';
 import AuthModal from '@/components/auth/AuthModal';
 import DemoEntryModal from '@/components/landing/DemoEntryModal';
 import HeroProductPreview from '@/components/landing/HeroProductPreview';
@@ -194,7 +193,6 @@ export default function CloudLogin() {
   const router = useRouter();
 
   const [isMounted, setIsMounted] = useState(false);
-  const [isDesktopExe, setIsDesktopExe] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -220,12 +218,12 @@ export default function CloudLogin() {
 
   // Ensure promo video plays muted smoothly on mount
   useEffect(() => {
-    if (promoVideoRef.current && !isDesktopExe) {
+    if (promoVideoRef.current) {
       promoVideoRef.current.defaultMuted = true;
       promoVideoRef.current.muted = true;
       promoVideoRef.current.play().catch(() => {});
     }
-  }, [isMounted, isDesktopExe]);
+  }, [isMounted]);
 
   // Lock body scroll & close expanded video with Escape
   useEffect(() => {
@@ -244,7 +242,7 @@ export default function CloudLogin() {
 
   // Scroll-spy tracking across sections (monotonic top-to-bottom order + click lock)
   useEffect(() => {
-    if (typeof window === 'undefined' || isDesktopExe) return;
+    if (typeof window === 'undefined') return;
 
     const updateActiveSection = () => {
       const lock = scrollLockRef.current;
@@ -303,14 +301,13 @@ export default function CloudLogin() {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('scrollend', onScrollEnd);
     };
-  }, [isDesktopExe]);
+  }, []);
 
   useEffect(() => {
     setIsMounted(true);
     const inTauri =
       (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) ||
       isTauriDesktop();
-    setIsDesktopExe(inTauri);
 
     const token = localStorage.getItem('dashboard_token');
     const syncToken = localStorage.getItem('dashboard_sync_token');
@@ -337,8 +334,10 @@ export default function CloudLogin() {
 
     router.prefetch('/dashboard');
 
-    if (!inTauri && typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
-      setAuthModalMode('register');
+    const isRegisterQuery =
+      typeof window !== 'undefined' && window.location.search.includes('mode=register');
+    if (isRegisterQuery || inTauri) {
+      setAuthModalMode(isRegisterQuery ? 'register' : 'login');
       setAuthModalOpen(true);
     }
 
@@ -385,52 +384,6 @@ export default function CloudLogin() {
       }}
     />
   );
-
-  // Inside installed Tauri Windows .exe: render centered Auth card only (no marketing page or Download CTAs)
-  if (isMounted && isDesktopExe) {
-    return (
-      <main className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0"
-          style={{
-            background:
-              'radial-gradient(680px circle at 25% 20%, rgba(56, 189, 248, 0.14), transparent 60%), radial-gradient(640px circle at 80% 80%, rgba(16, 185, 129, 0.10), transparent 60%)',
-          }}
-        />
-        <div className="relative z-10 w-full max-w-[430px] flex flex-col gap-4">
-          <div className="flex items-center justify-center gap-2.5 mb-1">
-            <img
-              src="/icon.png"
-              alt="GrindBoard Wallpaper"
-              className="w-9 h-9 rounded-xl border border-slate-700 object-cover shadow-lg"
-            />
-            <div className="text-left">
-              <div className="text-base font-bold tracking-tight text-white leading-none">
-                GrindBoard Wallpaper
-              </div>
-              <div className="text-[11px] text-sky-400 font-mono mt-1">
-                Windows Desktop Command Center
-              </div>
-            </div>
-          </div>
-
-          <AuthForm initialMode="login" variant="card" />
-
-          <button
-            type="button"
-            onClick={handleOpenDemoModal}
-            className="w-full py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Explore 25m Live Demo Mode</span>
-          </button>
-        </div>
-
-        {renderDemoModal()}
-      </main>
-    );
-  }
 
   const activeHeadline = HERO_HEADLINES[headlineIndex];
 

@@ -383,6 +383,11 @@ export default function OverlaySyncBridge({
             void rehydrateDashboardFromLocalOnly();
           }
           break;
+        case 'SIGN_OUT_REDIRECT': {
+          const target = msg.redirectPath && msg.redirectPath.startsWith('/') ? msg.redirectPath : '/';
+          window.location.replace(target);
+          break;
+        }
         default:
           break;
       }
