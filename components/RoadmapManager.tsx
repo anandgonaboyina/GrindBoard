@@ -637,7 +637,7 @@ const MindMapBranch = ({
 
 // --- Main Layout Export ---
 export default function RoadmapManager() {
-  const { roadmaps, setRoadmaps, toggleRoadmapPinSync, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans, _hasHydrated } = useDashboardStore();
+  const { roadmaps, setRoadmaps, fetchRoadmaps, toggleRoadmapPinSync, syntheticDeadlines, setSyntheticDeadline, isPlansOpen, togglePlans, _hasHydrated, isDemoMode } = useDashboardStore();
   const katexReady = useKatex();
 
   // Theme state persisted in localStorage (default: 'dark')
@@ -743,12 +743,19 @@ export default function RoadmapManager() {
     }
   };
 
+  useEffect(() => {
+    if (!_hasHydrated || isDemoMode) return;
+    if (isPlansOpen) {
+      void fetchRoadmaps();
+    }
+  }, [_hasHydrated, isPlansOpen, isDemoMode, fetchRoadmaps]);
+
   // Sync activeRoadmapId & saved view state with store only after Zustand hydration
   useEffect(() => {
     if (!_hasHydrated) return;
     if (!roadmaps || roadmaps.length === 0) {
       const defaultRoadmap: Roadmap = { id: 'default', name: 'Master Plan', nodes: [] };
-      setRoadmaps([defaultRoadmap]);
+      useDashboardStore.setState({ roadmaps: [defaultRoadmap] });
       setActiveRoadmapId(defaultRoadmap.id);
       restoredForIdRef.current = defaultRoadmap.id;
       if (typeof window !== 'undefined') localStorage.setItem(LAST_ROADMAP_ID_KEY, defaultRoadmap.id);

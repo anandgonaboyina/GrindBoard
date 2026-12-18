@@ -161,14 +161,20 @@ export async function GET(request: Request) {
       try { returnedData = JSON.parse(existing.data); } catch (e) { returnedData = { state: {} }; }
       returnedData.state = returnedData.state || {};
       
-      if (notesRecord?.notes) returnedData.state.notes = notesRecord.notes;
+      const [perDocNotes, perDocRoadmaps] = await Promise.all([
+        getAllUserNotesForHydration(user.userId),
+        getAllUserRoadmapsForHydration(user.userId),
+      ]);
+      if (perDocNotes.length > 0) returnedData.state.notes = perDocNotes;
+      else if (notesRecord?.notes) returnedData.state.notes = notesRecord.notes;
       
       if (settingsRecord) {
         returnedData.state = { ...returnedData.state, ...(settingsRecord.displaySettings || {}), ...(settingsRecord.generalSettings || {}) };
         SETTING_ARRAY_KEYS.forEach(key => { if (settingsRecord[key] !== undefined) returnedData.state[key] = settingsRecord[key]; });
       }
       if (tasksRecord) { TASK_KEYS.forEach(key => { if (tasksRecord[key] !== undefined) returnedData.state[key] = tasksRecord[key]; }); }
-      if (roadmapsRecord?.roadmaps) returnedData.state.roadmaps = roadmapsRecord.roadmaps;
+      if (perDocRoadmaps.length > 0) returnedData.state.roadmaps = perDocRoadmaps;
+      else if (roadmapsRecord?.roadmaps) returnedData.state.roadmaps = roadmapsRecord.roadmaps;
       if (statsRecord) { STATS_KEYS.forEach(key => { if (statsRecord[key] !== undefined) returnedData.state[key] = statsRecord[key]; }); }
       if (dailyRoutineRecord) { DAILY_ROUTINE_KEYS.forEach(key => { if (dailyRoutineRecord[key] !== undefined) returnedData.state[key] = dailyRoutineRecord[key]; }); }
       if (statsRecord?.dailyTimes !== undefined && returnedData.state.dailyTimes === undefined) returnedData.state.dailyTimes = statsRecord.dailyTimes;

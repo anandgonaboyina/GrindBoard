@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import {
   broadcastOverlayMessage,
+  isTauriDesktop,
+  tauriInvoke,
   useDesktopOverlayVisibility,
   useIdleNudgeActive,
   useTopPillLayout,
@@ -193,18 +195,45 @@ export function TopFloatingPill({
   // Drag-to-move when unlocked
   const dragSessionRef = useRef<{
     pointerId: number;
+    pointerType: string;
+    startClientX: number;
+    startClientY: number;
     startScreenX: number;
     startScreenY: number;
     origDx: number;
     origY: number;
   } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const wasDraggedRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
   const swipeStartX = useRef<number | null>(null);
   const wasSwiped = useRef<boolean>(false);
 
+  const pillLayoutRef = useRef(pillLayout);
+  const workAreaRef = useRef({ w: workAreaWidthCss, h: workAreaHeightCss });
+  const onDragStateChangeRef = useRef(onDragStateChange);
+  const onDragPreviewChangeRef = useRef(onDragPreviewChange);
+  const setPillLayoutRef = useRef(setPillLayout);
+
+  useEffect(() => {
+    pillLayoutRef.current = pillLayout;
+    workAreaRef.current = { w: workAreaWidthCss, h: workAreaHeightCss };
+    onDragStateChangeRef.current = onDragStateChange;
+    onDragPreviewChangeRef.current = onDragPreviewChange;
+    setPillLayoutRef.current = setPillLayout;
+  });
+
   const clampPillPos = (dx: number, y: number) => {
-    const vw = workAreaWidthCss || (typeof window !== 'undefined' ? window.innerWidth : 1280);
-    const vh = workAreaHeightCss || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const rawW =
+      workAreaRef.current.w || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const rawH =
+      workAreaRef.current.h || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const fallbackW =
+      typeof window !== 'undefined' ? Math.max(320, window.screen?.availWidth || 1280) : 1280;
+    const fallbackH =
+      typeof window !== 'undefined' ? Math.max(240, window.screen?.availHeight || 720) : 720;
+    const vw = rawW > 200 ? rawW : fallbackW;
+    const vh = rawH > 200 ? rawH : fallbackH;
     const maxDx = Math.max(120, Math.floor(vw / 2) - 120);
     const maxY = Math.max(40, vh - 64);
     return {
@@ -213,72 +242,153 @@ export function TopFloatingPill({
     };
   };
 
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      if (isOverlayMode && isTauriDesktop()) {
+        void tauriInvoke('set_overlay_drag_lock', { locked: false });
+      }
+    };
+  }, [isOverlayMode]);
+
   const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button[data-no-pill-drag="true"]')) return;
+
+    const currentLayout = pillLayoutRef.current;
+    if (currentLayout.locked || (isMobile && !isOverlayMode)) return;
+
+    dragCleanupRef.current?.();
     wasDraggedRef.current = false;
-
-    if (pillLayout.locked || (isMobile && !isOverlayMode)) return;
-
+    suppressNextClickRef.current = false;
+    e.preventDefault();
     e.stopPropagation();
-    dragSessionRef.current = {
+
+    const sess = {
       pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      origDx: pillLayout.dx,
-      origY: pillLayout.y,
+      origDx: currentLayout.dx,
+      origY: currentLayout.y,
     };
-    setIsDraggingPill(true);
-    onDragStateChange?.(true);
-  };
+    dragSessionRef.current = sess;
 
-  useEffect(() => {
-    if (!isDraggingPill) return;
-    const onMove = (e: PointerEvent) => {
-      const sess = dragSessionRef.current;
-      if (!sess) return;
-      const moveX = e.screenX - sess.startScreenX;
-      const moveY = e.screenY - sess.startScreenY;
-      if (Math.hypot(moveX, moveY) > 4) {
+    const targetEl = e.currentTarget;
+    try {
+      targetEl.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore if synthetic event */
+    }
+
+    if (isOverlayMode && isTauriDesktop()) {
+      void tauriInvoke('set_overlay_drag_lock', { locked: true });
+    }
+
+    const computeDelta = (ev: { clientX: number; clientY: number; screenX: number; screenY: number }) => ({
+      dx: isOverlayMode ? ev.screenX - sess.startScreenX : ev.clientX - sess.startClientX,
+      dy: isOverlayMode ? ev.screenY - sess.startScreenY : ev.clientY - sess.startClientY,
+    });
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWindowMove, true);
+      window.removeEventListener('pointerup', onWindowUp, true);
+      window.removeEventListener('pointercancel', onWindowUp, true);
+      window.removeEventListener('mouseup', onWindowMouseUp, true);
+      window.removeEventListener('blur', onWindowBlur);
+      dragCleanupRef.current = null;
+    };
+
+    const finishDrag = (ev: { clientX: number; clientY: number; screenX: number; screenY: number }, commit: boolean) => {
+      cleanup();
+      dragSessionRef.current = null;
+
+      try {
+        if (targetEl.hasPointerCapture(sess.pointerId)) {
+          targetEl.releasePointerCapture(sess.pointerId);
+        }
+      } catch {
+        /* ignore */
+      }
+
+      const moved = wasDraggedRef.current;
+      if (commit && moved) {
+        const { dx, dy } = computeDelta(ev);
+        const finalPos = clampPillPos(sess.origDx + dx, sess.origY + dy);
+        setPillLayoutRef.current({ ...pillLayoutRef.current, dx: finalPos.dx, y: finalPos.y });
+      }
+
+      setDragPreview(null);
+      onDragPreviewChangeRef.current?.(null);
+      setIsDraggingPill(false);
+      onDragStateChangeRef.current?.(false);
+
+      if (isOverlayMode && isTauriDesktop()) {
+        void tauriInvoke('set_overlay_drag_lock', { locked: false });
+      }
+
+      if (moved) {
+        suppressNextClickRef.current = true;
+        setTimeout(() => {
+          wasDraggedRef.current = false;
+          suppressNextClickRef.current = false;
+        }, 300);
+      } else {
+        wasDraggedRef.current = false;
+        suppressNextClickRef.current = false;
+      }
+    };
+
+    const onWindowMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== sess.pointerId) return;
+      if (ev.pointerType === 'mouse' && (ev.buttons & 1) === 0) {
+        finishDrag(ev, true);
+        return;
+      }
+      const { dx, dy } = computeDelta(ev);
+      if (!wasDraggedRef.current) {
+        if (Math.hypot(dx, dy) < 5) return;
         wasDraggedRef.current = true;
+        suppressNextClickRef.current = true;
+        setIsDraggingPill(true);
+        onDragStateChangeRef.current?.(true);
       }
-      const clamped = clampPillPos(sess.origDx + moveX, sess.origY + moveY);
+      const clamped = clampPillPos(sess.origDx + dx, sess.origY + dy);
       setDragPreview(clamped);
-      onDragPreviewChange?.(clamped);
+      onDragPreviewChangeRef.current?.(clamped);
     };
-    const onUp = (e: PointerEvent) => {
-      const sess = dragSessionRef.current;
-      dragSessionRef.current = null;
-      setIsDraggingPill(false);
-      onDragStateChange?.(false);
-      if (sess && wasDraggedRef.current) {
-        const finalPos = clampPillPos(
-          sess.origDx + (e.screenX - sess.startScreenX),
-          sess.origY + (e.screenY - sess.startScreenY),
-        );
-        setPillLayout({ ...pillLayout, dx: finalPos.dx, y: finalPos.y });
-      }
-      setDragPreview(null);
-      onDragPreviewChange?.(null);
+
+    const onWindowUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== sess.pointerId) return;
+      finishDrag(ev, ev.type !== 'pointercancel');
     };
-    const onBlur = () => {
-      dragSessionRef.current = null;
-      setIsDraggingPill(false);
-      onDragStateChange?.(false);
-      setDragPreview(null);
-      onDragPreviewChange?.(null);
+
+    const onWindowMouseUp = (ev: MouseEvent) => {
+      if (sess.pointerType !== 'mouse' || ev.button !== 0) return;
+      finishDrag(ev, true);
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('blur', onBlur);
+
+    const onWindowBlur = () => {
+      finishDrag(
+        {
+          clientX: sess.startClientX,
+          clientY: sess.startClientY,
+          screenX: sess.startScreenX,
+          screenY: sess.startScreenY,
+        },
+        false,
+      );
     };
-  }, [isDraggingPill, pillLayout, setPillLayout, onDragStateChange, onDragPreviewChange, workAreaWidthCss, workAreaHeightCss]);
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onWindowMove, true);
+    window.addEventListener('pointerup', onWindowUp, true);
+    window.addEventListener('pointercancel', onWindowUp, true);
+    window.addEventListener('mouseup', onWindowMouseUp, true);
+    window.addEventListener('blur', onWindowBlur);
+  };
 
   const handlePillTouchStart = (e: React.TouchEvent | React.MouseEvent) => {
     if (isOverlayMode || !pillLayout.locked) return;
@@ -363,9 +473,12 @@ export function TopFloatingPill({
       : activeY;
   const hasMoved = !isCompactMobile && (activeDx !== 0 || activeY !== 10);
 
-  const handleTogglePillDrawer = () => {
-    if (wasDraggedRef.current) {
+  const handleTogglePillDrawer = (e?: React.MouseEvent) => {
+    if (wasDraggedRef.current || suppressNextClickRef.current) {
+      e?.preventDefault();
+      e?.stopPropagation();
       wasDraggedRef.current = false;
+      suppressNextClickRef.current = false;
       return;
     }
     if (wasSwiped.current) {
@@ -397,43 +510,10 @@ export function TopFloatingPill({
       data-overlay-interactive={isOverlayMode ? 'true' : undefined}
       className="flex flex-col items-center w-max max-w-[calc(100vw-12px)] pointer-events-auto select-none"
     >
-      {/* Unlocked Move Bar Indicator (desktop/overlay only) */}
-      {!isCompactMobile && !pillLayout.locked && (
-        <div className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black">
-          <span>Drag Pill</span>
-          {hasMoved && (
-            <button
-              type="button"
-              data-no-pill-drag="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPillLayout({ dx: 0, y: 10, locked: false });
-              }}
-              className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
-              title="Reset to Top Center"
-            >
-              <RotateCcw className="w-2.5 h-2.5" />
-              <span>Center</span>
-            </button>
-          )}
-          <button
-            type="button"
-            data-no-pill-drag="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              setPillLayout({ ...pillLayout, locked: true });
-            }}
-            className="px-1.5 py-0.5 rounded bg-black text-amber-300 hover:bg-neutral-900 cursor-pointer flex items-center gap-0.5"
-          >
-            <Lock className="w-2.5 h-2.5" />
-            <span>Lock</span>
-          </button>
-        </div>
-      )}
-
-      {/* Always-Visible Solid Opaque Black Top Floating Pill Bar */}
+      {/* Draggable Handle Wrapper (includes Drag Pill bar + Top Pill Bar, excludes expanded drawer) */}
       <div
-        className="flex flex-row items-center justify-center gap-1.5 md:gap-2 px-1 max-w-full"
+        className="flex flex-col items-center max-w-full"
+        style={{ touchAction: 'none', WebkitUserDrag: 'none' } as React.CSSProperties}
         onDragStart={(e) => e.preventDefault()}
         onPointerDown={handlePillPointerDown}
         onTouchStart={handlePillTouchStart}
@@ -449,6 +529,42 @@ export function TopFloatingPill({
           setPillLayout({ ...pillLayout, locked: !pillLayout.locked });
         }}
       >
+        {/* Unlocked Move Bar Indicator (desktop/overlay only) */}
+        {!isCompactMobile && !pillLayout.locked && (
+          <div className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black cursor-grab active:cursor-grabbing">
+            <span>Drag Pill</span>
+            {hasMoved && (
+              <button
+                type="button"
+                data-no-pill-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPillLayout({ dx: 0, y: 10, locked: false });
+                }}
+                className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
+                title="Reset to Top Center"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Center</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-no-pill-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPillLayout({ ...pillLayout, locked: true });
+              }}
+              className="px-1.5 py-0.5 rounded bg-black text-amber-300 hover:bg-neutral-900 cursor-pointer flex items-center gap-0.5"
+            >
+              <Lock className="w-2.5 h-2.5" />
+              <span>Lock</span>
+            </button>
+          </div>
+        )}
+
+        {/* Always-Visible Solid Opaque Black Top Floating Pill Bar */}
+        <div className="flex flex-row items-center justify-center gap-1.5 md:gap-2 px-1 max-w-full">
         <div className={`${!isOverlayMode && isPanicHidden ? 'hidden' : 'flex'} items-center justify-center gap-1.5 relative max-w-full`}>
           {focusPillVisible && (
             <div
@@ -521,6 +637,7 @@ export function TopFloatingPill({
               </span>
             </div>
           )}
+        </div>
         </div>
       </div>
 

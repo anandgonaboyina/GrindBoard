@@ -81,17 +81,23 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
       if (!pKey.includes('+') && pKey.length === 1) pKey = 'ctrl+' + pKey;
 
       const checkShortcut = (ev: KeyboardEvent, shortcut: string) => {
-        const parts = shortcut.split('+');
+        if (!shortcut) return false;
+        const parts = shortcut.toLowerCase().split('+');
         const key = parts.pop();
-        return ev.ctrlKey === parts.includes('ctrl') && 
-               ev.shiftKey === parts.includes('shift') && 
-               ev.altKey === false && 
-               ev.key?.toLowerCase() === key;
+        if (!key) return false;
+        const evKey = ev.key === ' ' ? 'space' : ev.key?.toLowerCase();
+        return (
+          ev.ctrlKey === parts.includes('ctrl') &&
+          ev.altKey === parts.includes('alt') &&
+          ev.shiftKey === parts.includes('shift') &&
+          evKey === key
+        );
       };
 
       // PEEK MODE (Focus)
       if (checkShortcut(e, fKey)) {
         e.preventDefault();
+        e.stopPropagation();
         state.setIsGrindBotOpen(false);
         // MUTUALLY EXCLUSIVE RULE: If turning ON Peek while Panic is ON -> Turn OFF Panic first
         if (!state.isHidden && state.isPanicHidden) {
@@ -103,6 +109,7 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
       // PANIC MODE
       if (checkShortcut(e, pKey)) {
         e.preventDefault();
+        e.stopPropagation();
         state.setIsGrindBotOpen(false);
         // MUTUALLY EXCLUSIVE RULE: If turning ON Panic while Peek is ON -> Turn OFF Peek first
         if (!state.isPanicHidden && state.isHidden) {

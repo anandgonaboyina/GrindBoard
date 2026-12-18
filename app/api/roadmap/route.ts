@@ -43,14 +43,19 @@ export async function GET(request: Request) {
     }
 
     await ensureRoadmapsMigrated(user.userId);
-    const [roadmaps, quotaRes] = await Promise.all([
+    const client = await clientPromise;
+    const [roadmaps, quotaRes, metaDoc] = await Promise.all([
       getAllUserRoadmapsForHydration(user.userId),
       getUserEffectiveQuota(user.userId),
+      client.db().collection('Roadmaps').findOne({ userId: user.userId }, { projection: { lastModified: 1 } }),
     ]);
+
+    const maxItemUpdated = roadmaps.reduce((acc, r) => Math.max(acc, Number(r.updatedAt || 0)), 0);
+    const lastModified = Math.max(Number(metaDoc?.lastModified || 0), maxItemUpdated);
 
     return NextResponse.json({
       success: true,
-      data: { roadmaps },
+      data: { roadmaps, lastModified },
       quota: {
         plan: quotaRes.effectivePlan,
         maxSyncedRoadmaps: quotaRes.planConfig.maxSyncedRoadmaps,
@@ -78,11 +83,18 @@ export async function PATCH(request: Request) {
         // Compute deleted roadmaps only when comparing to previously synced set if explicitly passed,
         // otherwise honor deletions explicitly requested or clean sync
         const existingSynced = await listUserRoadmapDocsMetadata(user.userId);
-        const incomingIds = new Set(replaceAction.roadmaps.map((r: any) => String(r.id)));
+        const incomingList = replaceAction.roadmaps;
+        const incomingIds = new Set(incomingList.map((r: any) => String(r.id)));
+        const isOnlySeedPlaceholder =
+          incomingList.length === 0 ||
+          (incomingList.length === 1 &&
+            (incomingList[0]?.id === 'default-roadmap-id' ||
+              (incomingList[0]?.id === 'default' && (!Array.isArray(incomingList[0]?.nodes) || incomingList[0].nodes.length === 0))));
         const { planConfig } = await getUserEffectiveQuota(user.userId);
-        // Only treat missing IDs as deleted if the user is within quota or explicitly requested deletion
+        // Only treat missing IDs as deleted if the user is within quota and not pushing an empty boot placeholder
         const deletedIds =
-          planConfig.maxSyncedRoadmaps === -1 || existingSynced.length <= planConfig.maxSyncedRoadmaps
+          !isOnlySeedPlaceholder &&
+          (planConfig.maxSyncedRoadmaps === -1 || existingSynced.length <= planConfig.maxSyncedRoadmaps)
             ? existingSynced.map((d: any) => d.id).filter((id: string) => !incomingIds.has(id))
             : [];
 

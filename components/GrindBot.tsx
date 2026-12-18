@@ -747,6 +747,40 @@ export default function GrindBot({
     return () => window.removeEventListener('blur', cancelDragOnBlur);
   }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
 
+useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
+      }
+    };
+  }, []);
+
+useEffect(() => {
+    if (!isDraggingCompanion) return;
+    const cancelDragOnBlur = () => {
+      dragCleanupRef.current?.();
+      dragSessionRef.current = null;
+      setDragPreviewPos(null);
+      setIsDraggingCompanion(false);
+      didDragRef.current = false;
+      suppressNextClickRef.current = false;
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
+      }
+      if (isOverlayMode) {
+        if (isTauriDesktop()) {
+          void tauriInvoke('set_overlay_drag_lock', { locked: false });
+        }
+        onDragActiveChange?.(false);
+      }
+    };
+    window.addEventListener('blur', cancelDragOnBlur);
+    return () => window.removeEventListener('blur', cancelDragOnBlur);
+  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
+
+
+
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
   const effectiveLocked = false;
@@ -965,38 +999,9 @@ export default function GrindBot({
     window.addEventListener('pointercancel', onWindowUp);
   };
 
-  useEffect(() => {
-    return () => {
-      dragCleanupRef.current?.();
-      if (typeof window !== 'undefined') {
-        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
-      }
-    };
-  }, []);
+  
 
-  useEffect(() => {
-    if (!isDraggingCompanion) return;
-    const cancelDragOnBlur = () => {
-      dragCleanupRef.current?.();
-      dragSessionRef.current = null;
-      setDragPreviewPos(null);
-      setIsDraggingCompanion(false);
-      didDragRef.current = false;
-      suppressNextClickRef.current = false;
-      if (typeof window !== 'undefined') {
-        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
-      }
-      if (isOverlayMode) {
-        if (isTauriDesktop()) {
-          void tauriInvoke('set_overlay_drag_lock', { locked: false });
-        }
-        onDragActiveChange?.(false);
-      }
-    };
-    window.addEventListener('blur', cancelDragOnBlur);
-    return () => window.removeEventListener('blur', cancelDragOnBlur);
-  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
-
+  
   const triggerEffectiveTimer = (mins: number, targetId?: string, targetTitle?: string) => {
     if (isOverlayMode) {
       broadcastOverlayMessage({ type: 'START_QUICK_TIMER', mins });
