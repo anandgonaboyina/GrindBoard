@@ -6,7 +6,7 @@ import {
   Trophy, Sigma, Smartphone, Lock, Sparkles, Compass, Flame, Users
 } from 'lucide-react';
 import { useDashboardStore } from "@/store/dashboardStore";
-import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB, setSyncingFromCloud } from "@/store/dashboardStore/sync";
+import { setBypassCloudSync, setAbortInstantLoad, failedToLoadDB, hasCloudStoreSynced, setSyncingFromCloud } from "@/store/dashboardStore/sync";
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { useNoteStore } from '@/store/noteStore';
@@ -311,8 +311,8 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
   // Listen for the moment the cloud data gets injected into the local state
   useEffect(() => {
     if (isAwaitingCloudInjection && _hasHydratedDashboard) {
-      // If history exists, or if failedToLoadDB was flagged (meaning network failed), we are done waiting!
-      if (Object.keys(history || {}).length > 0 || failedToLoadDB) {
+      // If history exists, cloud sync finished cleanly, or failedToLoadDB was flagged, we are done waiting
+      if (hasCloudStoreSynced || Object.keys(history || {}).length > 0 || failedToLoadDB) {
         setIsAwaitingCloudInjection(false);
       }
     }

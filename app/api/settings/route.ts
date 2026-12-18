@@ -101,6 +101,26 @@ export async function PATCH(request: Request) {
       { upsert: true }
     );
 
+    // Guard against unhydrated or stale default payloads overwriting an existing Settings document
+    const existingSettingsDoc = await collection.findOne({ userId: user.userId });
+    if (
+      existingSettingsDoc &&
+      Number(existingSettingsDoc.lastModified || 0) > 0 &&
+      body.forceReset !== true &&
+      (body.clientBootSynced === false ||
+        (typeof body.baseLastModified === 'number' &&
+          body.baseLastModified < Number(existingSettingsDoc.lastModified)))
+    ) {
+      return NextResponse.json(
+        {
+          error: 'Settings sync conflict: client must hydrate latest cloud settings first',
+          cloudLastModified: existingSettingsDoc.lastModified,
+          data: existingSettingsDoc,
+        },
+        { status: 409 },
+      );
+    }
+
     // 2. ATOMIC OFFLINE QUEUE PROCESSOR
     if (body.actions && Array.isArray(body.actions) && body.actions.length > 0) {
       const bulkOps: any[] = [];

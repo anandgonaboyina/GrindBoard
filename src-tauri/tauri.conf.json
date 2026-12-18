@@ -28,7 +28,6 @@
       "icons/icon.png"
     ],
     "resources": [
-      "resources/GrindBoard-ScrollHelper.exe",
       "../public/ringtones/*.mp3"
     ],
     "windows": {

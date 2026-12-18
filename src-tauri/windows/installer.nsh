@@ -161,11 +161,11 @@ Function GrindBoardWelcomeLeave
 FunctionEnd
 
 !macro NSIS_HOOK_POSTINSTALL
-  ; 1. Configure HKCU Run registry key based on user's AutoStart choice
+  ; 1. Remove any legacy duplicate Run key and configure canonical autostart entry
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GrindBoardWallpaper"
   ${If} $GbOptAutoStart == "1"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GrindBoardWallpaper" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   ${Else}
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GrindBoardWallpaper"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
@@ -200,4 +200,5 @@ FunctionEnd
 
 !macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GrindBoardWallpaper"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
 !macroend

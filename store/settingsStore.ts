@@ -29,9 +29,13 @@ interface SettingsState {
 // ----------------------------------------------------------------------
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
+let hasFetchedSettingsFromCloud = false;
+let hasUserMutatedSettings = false;
+
 export const syncSettingsQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     if (window.location.pathname.startsWith('/overlay') || window.location.pathname.startsWith('/idle-overlay') || window.location.pathname.startsWith('/notes')) return;
+    if (!hasFetchedSettingsFromCloud) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
 
@@ -56,7 +60,11 @@ export const syncSettingsQueue = async () => {
         const res = await fetch('/api/settings', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ actions })
+            body: JSON.stringify({
+              actions,
+              clientBootSynced: hasFetchedSettingsFromCloud,
+              baseLastModified: useSettingsStore.getState().lastModified || 0,
+            })
         });
         
         if (res.ok) {
@@ -103,15 +111,22 @@ const queueSettingsAction = (action: SettingsAction) => {
 
     localStorage.setItem('settings_offline_queue', JSON.stringify(queue));
 
-    if (navigator.onLine) {
+    if (navigator.onLine && hasFetchedSettingsFromCloud) {
         if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
         syncSettingsTimeout = setTimeout(syncSettingsQueue, 2000);
     }
 };
 
 if (typeof window !== 'undefined') {
-    window.addEventListener('online', syncSettingsQueue);
-    window.addEventListener('app_sync_now', syncSettingsQueue);
+    const onSettingsSyncReady = () => {
+        if (!hasFetchedSettingsFromCloud) {
+            void useSettingsStore.getState().fetchSettings();
+        } else {
+            void syncSettingsQueue();
+        }
+    };
+    window.addEventListener('online', onSettingsSyncReady);
+    window.addEventListener('app_sync_now', onSettingsSyncReady);
 }
 
 // ----------------------------------------------------------------------
@@ -130,16 +145,19 @@ export const useSettingsStore = create<SettingsState>()(
             customDesktopWallpapers: [],
 
             setWallpaper: (url) => set((state) => {
+                hasUserMutatedSettings = true;
                 queueSettingsAction({ type: 'UPDATE_SETTINGS', updates: { 'generalSettings.wallpaper': url } });
                 return { wallpaper: url, lastModified: Date.now() };
             }),
 
             setTheme: (theme) => set((state) => {
+                hasUserMutatedSettings = true;
                 queueSettingsAction({ type: 'UPDATE_SETTINGS', updates: { 'generalSettings.theme': theme } });
                 return { theme, lastModified: Date.now() };
             }),
 
             toggleWidget: (key, value) => set((state) => {
+                hasUserMutatedSettings = true;
                 const newHideConfig = { ...state.hideConfig, [key]: value };
                 queueSettingsAction({ type: 'UPDATE_SETTINGS', updates: { [`hideConfig.${key}`]: value } });
                 return { hideConfig: newHideConfig, lastModified: Date.now() };
@@ -147,12 +165,6 @@ export const useSettingsStore = create<SettingsState>()(
 
             fetchSettings: async () => {
                 if (isDemoSessionActive()) return;
-                const queueStr = localStorage.getItem('settings_offline_queue');
-                if (queueStr && JSON.parse(queueStr).length > 0) {
-                    await syncSettingsQueue();
-                    if (localStorage.getItem('settings_offline_queue')) return; // Queue didn't clear, skip fetch
-                }
-
                 if (typeof window !== 'undefined' && !navigator.onLine) return;
                 const token = localStorage.getItem('dashboard_sync_token');
                 if (!token) return;
@@ -165,12 +177,13 @@ export const useSettingsStore = create<SettingsState>()(
 
                     if (res.ok) {
                         const json = await res.json();
+                        hasFetchedSettingsFromCloud = true;
                         if (json.success && json.data) {
                             const cloudModified = json.data.lastModified || 0;
                             const localModified = get().lastModified || 0;
 
                             // Protect local un-synced data, only accept cloud if strictly newer
-                            if (cloudModified >= localModified) {
+                            if (cloudModified >= localModified || !hasUserMutatedSettings) {
                                 set({
                                     wallpaper: json.data.wallpaper ?? get().wallpaper,
                                     theme: json.data.theme ?? get().theme,
@@ -178,15 +191,8 @@ export const useSettingsStore = create<SettingsState>()(
                                     lastModified: cloudModified
                                 });
                             } else {
-                                // Local is newer, push entire state up to align cloud
-                                queueSettingsAction({
-                                    type: 'UPDATE_SETTINGS',
-                                    updates: {
-                                        wallpaper: get().wallpaper,
-                                        theme: get().theme,
-                                        hideConfig: get().hideConfig
-                                    }
-                                });
+                                // Local is genuinely newer from user edits: flush offline queue/state up
+                                await syncSettingsQueue();
                             }
                         }
                     }

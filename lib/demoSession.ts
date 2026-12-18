@@ -77,7 +77,8 @@ export function clearDemoSessionStorage(): void {
 
 /**
  * Zustand StateStorage wrapper that transparently isolates all Demo Mode reads/writes
- * into sessionStorage so a real user's localStorage is never overwritten.
+ * into sessionStorage so a real user's localStorage is never overwritten,
+ * and keeps a `.bak` recovery snapshot in localStorage to protect against reboot truncation.
  */
 export function createDemoAwareStorage(realKey: string, demoKey: string) {
   const storage: StateStorage = {
@@ -90,11 +91,31 @@ export function createDemoAwareStorage(realKey: string, demoKey: string) {
           return null;
         }
       }
+      const targetKey = name || realKey;
       try {
-        return window.localStorage.getItem(name || realKey);
+        const raw = window.localStorage.getItem(targetKey);
+        if (raw && raw.trim()) {
+          JSON.parse(raw);
+          return raw;
+        }
       } catch {
-        return null;
+        // Fall through to backup snapshot if primary JSON is truncated/corrupt
       }
+      try {
+        const bak = window.localStorage.getItem(`${targetKey}.bak`);
+        if (bak && bak.trim()) {
+          JSON.parse(bak);
+          try {
+            window.localStorage.setItem(targetKey, bak);
+          } catch {
+            /* ignore */
+          }
+          return bak;
+        }
+      } catch {
+        /* ignore */
+      }
+      return null;
     },
     setItem: (name: string, value: string): void => {
       if (typeof window === 'undefined') return;
@@ -106,8 +127,17 @@ export function createDemoAwareStorage(realKey: string, demoKey: string) {
         }
         return;
       }
+      const targetKey = name || realKey;
       try {
-        window.localStorage.setItem(name || realKey, value);
+        window.localStorage.setItem(targetKey, value);
+        try {
+          const parsed = JSON.parse(value);
+          if (parsed && typeof parsed === 'object' && parsed.state) {
+            window.localStorage.setItem(`${targetKey}.bak`, value);
+          }
+        } catch {
+          /* skip invalid backup */
+        }
       } catch {
         /* ignore */
       }
@@ -122,8 +152,10 @@ export function createDemoAwareStorage(realKey: string, demoKey: string) {
         }
         return;
       }
+      const targetKey = name || realKey;
       try {
-        window.localStorage.removeItem(name || realKey);
+        window.localStorage.removeItem(targetKey);
+        window.localStorage.removeItem(`${targetKey}.bak`);
       } catch {
         /* ignore */
       }

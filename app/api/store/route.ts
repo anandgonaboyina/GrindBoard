@@ -218,7 +218,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const payload = await request.json();
-    const { data: body, lastModified: incomingLastModified, modifiedCollections = [], modifiedKeys = [], isFullSync = false, incrementHistory } = payload;
+    const {
+      data: body,
+      lastModified: incomingLastModified,
+      modifiedCollections = [],
+      modifiedKeys = [],
+      isFullSync = false,
+      incrementHistory,
+      clientBootSynced,
+      forceReset,
+    } = payload;
 
     const client = await clientPromise;
     const db = client.db();
@@ -314,13 +323,32 @@ export async function POST(request: Request) {
       existingDeadlines?.lastModified ? Number(existingDeadlines.lastModified) : 0
     );
 
+    const isForceReset = Boolean(forceReset || body?.forceReset);
+    const hasExistingCloudDocs = Boolean(
+      existing || existingNotes || existingSettings || existingTasks ||
+      existingRoadmaps || existingStats || existingDailyRoutine ||
+      existingTimetable || existingDeadlines || existingCountdowns
+    );
+
+    if (!isForceReset && hasExistingCloudDocs && cloudLastModified > 0) {
+      if (clientBootSynced === false || !incomingLastModified || Number(incomingLastModified) <= 0) {
+        return NextResponse.json({
+          conflict: true,
+          reason: clientBootSynced === false ? 'UNHYDRATED_CLIENT' : 'MISSING_BASE_TIMESTAMP',
+          cloudData: { state: existingCloudData?.state || {}, version: existingCloudData?.version || 2 },
+          cloudLastModified,
+        }, { status: 409 });
+      }
+    }
+
     let hasConflict = false;
-    if (!body.forceSync) {
+    if (!body.forceSync && !isForceReset) {
       if (isFullSync) {
-        if (cloudLastModified > incomingLastModified && (existing || existingNotes || existingSettings || existingTasks || existingRoadmaps || existingStats || existingDailyRoutine || existingTimetable || existingDeadlines)) {
+        if (cloudLastModified > incomingLastModified && hasExistingCloudDocs) {
           hasConflict = true;
         }
       } else {
+        if (modifiedCollections.includes('DashboardStorage') && Number(existing?.lastModified || 0) > incomingLastModified) hasConflict = true;
         if (modifiedCollections.includes('Tasks') && existingTasks?.lastModified > incomingLastModified) hasConflict = true;
         if (modifiedCollections.includes('Notes') && existingNotes?.lastModified > incomingLastModified) hasConflict = true;
         if (modifiedCollections.includes('Roadmaps') && existingRoadmaps?.lastModified > incomingLastModified) hasConflict = true;

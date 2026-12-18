@@ -546,11 +546,21 @@ export const performSave = async () => {
       modifiedCollections.push('Settings');
     }
 
+    // Also guard against sending empty/unhydrated payloads to /api/store when boot cloud hydration hasn't completed
+    if (!hasHydratedFromCloud && lastSavedValue === null) {
+      console.warn('[Sync] Blocked automatic POST /api/store before initial cloud hydration succeeded.');
+      isSaving = false;
+      isSyncing = false;
+      scheduleCloudReconcileRetry();
+      return;
+    }
+
     const payload = JSON.stringify({ 
       data: parsedData, 
       lastModified, 
       modifiedCollections, 
       modifiedKeys,
+      clientBootSynced: hasHydratedFromCloud,
       isFullSync: false // HARDCODED FALSE: Kills the "First Load Nuke"
     });
 
@@ -601,7 +611,7 @@ export const performSave = async () => {
       if (json.cloudLastModified) setSyncLastModified(json.cloudLastModified);
 
       if (localEditRevision === saveRevision) {
-        try { localStorage.setItem('dashboard-storage', mergedStr); } catch (e) { }
+        writeDashboardLocalWithBackup(mergedStr);
         useDashboardStore.setState(mergedState);
       }
 
@@ -753,6 +763,177 @@ export const forcePushTimerState = () => {
   }
 };
 
+export let hasHydratedFromCloud = false;
+export let hasUserMutated = false;
+let systemBootMutationDepth = 0;
+let cloudReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudReconcileAttempt = 0;
+
+export const runSystemBootMutation = (fn: () => void) => {
+  systemBootMutationDepth += 1;
+  try {
+    fn();
+  } finally {
+    systemBootMutationDepth = Math.max(0, systemBootMutationDepth - 1);
+  }
+};
+
+export const markUserMutated = () => {
+  if (!isSyncingFromCloud && !isRemoteHydration && systemBootMutationDepth === 0) {
+    hasUserMutated = true;
+  }
+};
+
+const DASHBOARD_BACKUP_KEY = 'dashboard-storage.bak';
+
+const readDashboardLocalWithBackup = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('dashboard-storage');
+    if (raw && raw.trim()) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.state) {
+        return raw;
+      }
+    }
+  } catch {
+    /* corrupted primary storage; try backup */
+  }
+  try {
+    const bak = localStorage.getItem(DASHBOARD_BACKUP_KEY);
+    if (bak && bak.trim()) {
+      const parsed = JSON.parse(bak);
+      if (parsed && typeof parsed === 'object' && parsed.state) {
+        console.warn('[Persistence] Restored dashboard-storage from .bak snapshot after corrupted boot read.');
+        try { localStorage.setItem('dashboard-storage', bak); } catch {}
+        return bak;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+};
+
+const writeDashboardLocalWithBackup = (value: string) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('dashboard-storage', value);
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object' && parsed.state) {
+        localStorage.setItem(DASHBOARD_BACKUP_KEY, value);
+      }
+    } catch {
+      /* ignore invalid JSON backup */
+    }
+  } catch {
+    /* ignore quota errors */
+  }
+};
+
+export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (isOverlaySyncDisabled() || isDemoSessionActive()) return false;
+  if (hasHydratedFromCloud) return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  const token = getSyncToken();
+  if (!token) return false;
+
+  try {
+    const json = await fetchStoreFromCloudShared({ minIntervalMs: 1500, timeoutMs: 8000 });
+    if (!json) {
+      scheduleCloudReconcileRetry();
+      return false;
+    }
+
+    failedToLoadDB = false;
+    cloudReconcileAttempt = 0;
+    if (cloudReconcileTimer) {
+      clearTimeout(cloudReconcileTimer);
+      cloudReconcileTimer = null;
+    }
+
+    if (json.lastModified) setSyncLastModified(json.lastModified);
+
+    if (json.upToDate || !json.data || !json.data.state) {
+      hasHydratedFromCloud = true;
+      hasCloudStoreSynced = true;
+      if (hasUserMutated && pendingValue) {
+        if (saveTimeout) clearTimeout(saveTimeout);
+        saveTimeout = setTimeout(performSave, 400);
+      }
+      return true;
+    }
+
+    const cloudState = json.data.state;
+    const localStr = readDashboardLocalWithBackup();
+    let localState: any = {};
+    if (localStr) {
+      try { localState = JSON.parse(localStr).state || {}; } catch {}
+    }
+
+    setSyncingFromCloud(true);
+    try {
+      const currentState = useDashboardStore.getState();
+      const baseMerged: any = {
+        ...cloudState,
+        isHidden: false,
+        isPanicHidden: false,
+        isAlarmPlaying: false,
+        enableAlarmSound: cloudState.enableAlarmSound ?? true,
+        isSettingsOpen: false,
+        settingsActiveTab: 'preferences' as const,
+        connectInitialTab: undefined,
+        history: { ...(cloudState.history || {}) },
+        dailyTimes: mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {}),
+      };
+      // If the user explicitly mutated while offline/unhydrated, preserve local cache over defaults only if local had real baseline
+      const finalState: any = hasUserMutated && lastSavedValue !== null
+        ? { ...baseMerged, ...localState, history: baseMerged.history, dailyTimes: baseMerged.dailyTimes }
+        : { ...currentState, ...baseMerged };
+
+      const transientKeys = ['isQuotePopupOpen', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil', 'isTaskManagerOpen', 'isStatsOpen', 'isTasksModalOpen', 'isTimetableModalOpen', 'isLeaderboardModalOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab', 'isHidden', 'isPanicHidden'];
+      const cleanState: any = { ...finalState };
+      transientKeys.forEach((k) => delete cleanState[k]);
+
+      const mergedStr = JSON.stringify({ version: 2, state: cleanState });
+      writeDashboardLocalWithBackup(mergedStr);
+      useDashboardStore.setState(finalState);
+      lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
+      lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);
+      hasHydratedFromCloud = true;
+      hasCloudStoreSynced = true;
+
+      if (!hasUserMutated) {
+        pendingValue = null;
+        hasUnsavedChanges = false;
+      }
+      return true;
+    } finally {
+      setTimeout(() => setSyncingFromCloud(false), 300);
+    }
+  } catch {
+    scheduleCloudReconcileRetry();
+    return false;
+  }
+}
+
+export function scheduleCloudReconcileRetry() {
+  if (typeof window === 'undefined') return;
+  if (isOverlaySyncDisabled() || isDemoSessionActive() || hasHydratedFromCloud) return;
+  if (!getSyncToken()) return;
+  if (cloudReconcileTimer) return;
+
+  const delays = [3000, 6000, 12000, 24000, 45000];
+  const delayMs = delays[Math.min(cloudReconcileAttempt, delays.length - 1)];
+  cloudReconcileAttempt += 1;
+  cloudReconcileTimer = setTimeout(() => {
+    cloudReconcileTimer = null;
+    void reconcileCloudAfterBootFailure();
+  }, delayMs);
+}
+
 const buildFilteredStatePayload = (): string | null => {
   try {
     const stateObj = useDashboardStore.getState();
@@ -777,6 +958,7 @@ const buildFilteredStatePayload = (): string | null => {
 
 export const triggerInstantSave = (delayMs: number = 400) => {
   if (typeof window !== 'undefined' && !isOverlaySyncDisabled() && !isDemoSessionActive()) {
+    markUserMutated();
     const serialized = buildFilteredStatePayload();
     if (serialized) {
       const nextHash = computeStablePayloadHash(serialized);
@@ -785,6 +967,10 @@ export const triggerInstantSave = (delayMs: number = 400) => {
         pendingValue = serialized;
         hasUnsavedChanges = true;
       }
+    }
+    if (!hasHydratedFromCloud) {
+      scheduleCloudReconcileRetry();
+      return;
     }
     if (!pendingValue) return;
     if (saveTimeout) { clearTimeout(saveTimeout); saveTimeout = null; }
@@ -795,6 +981,14 @@ export const triggerInstantSave = (delayMs: number = 400) => {
 if (typeof window !== 'undefined') {
   const triggerAutoSyncOnOnline = () => {
     if (isOverlaySyncDisabled() || isDemoSessionActive()) return;
+    if (!hasHydratedFromCloud) {
+      // Boot cloud fetch failed or was offline: hydrate from cloud first (read-only), NEVER push defaults!
+      void reconcileCloudAfterBootFailure();
+      return;
+    }
+    if (!hasUserMutated && !hasUnsavedChanges) {
+      return;
+    }
     try {
       syncFocusQueue();
       const serialized = buildFilteredStatePayload();
@@ -810,6 +1004,7 @@ if (typeof window !== 'undefined') {
   };
   const flushPendingSaveNow = () => {
     if (isOverlaySyncDisabled() || isDemoSessionActive()) return;
+    if (!hasHydratedFromCloud || !hasUserMutated) return;
     if (!pendingValue && hasUnsavedChanges) {
       pendingValue = buildFilteredStatePayload();
     }
@@ -883,7 +1078,7 @@ export const fileStorage = createJSONStorage(() => ({
       return demoDataStr;
     }
 
-    const localDataStr = localStorage.getItem('dashboard-storage');
+    const localDataStr = readDashboardLocalWithBackup();
 
     // /overlay and local-only rehydrations must NEVER hit /api/store or write back to localStorage.
     if (
@@ -894,6 +1089,7 @@ export const fileStorage = createJSONStorage(() => ({
       abortInstantLoad
     ) {
       const wasLocalRehydrate = skipNextCloudGetItem;
+      const wasOverlayDisabled = isOverlaySyncDisabled();
       abortInstantLoad = false;
       bypassCloudSync = false;
       // Preserve existing cloud baseline during local-only rehydration so unsaved /overlay edits are still diffed & pushed
@@ -901,7 +1097,15 @@ export const fileStorage = createJSONStorage(() => ({
         lastSavedValue = localDataStr;
         lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
       }
-      hasCloudStoreSynced = true;
+      if (wasOverlayDisabled || wasLocalRehydrate) {
+        hasCloudStoreSynced = true;
+      } else {
+        // Offline or boot bypass: keep cloud hydration locked read-only until cloud GET succeeds
+        hasHydratedFromCloud = false;
+        hasCloudStoreSynced = false;
+        failedToLoadDB = true;
+        scheduleCloudReconcileRetry();
+      }
       return localDataStr;
     }
 
@@ -914,9 +1118,11 @@ export const fileStorage = createJSONStorage(() => ({
           void syncFocusQueue();
           if (json.lastModified) setSyncLastModified(json.lastModified);
           if (json.upToDate) {
+            if (localDataStr) writeDashboardLocalWithBackup(localDataStr);
             lastSavedValue = localDataStr;
             lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
             hasCloudStoreSynced = true;
+            hasHydratedFromCloud = true;
             return localDataStr;
           }
 
@@ -993,7 +1199,7 @@ export const fileStorage = createJSONStorage(() => ({
               };
 
               const cloudStr = JSON.stringify({ version: 2, state: mergedState });
-              localStorage.setItem('dashboard-storage', cloudStr);
+              writeDashboardLocalWithBackup(cloudStr);
               if (cloudState.grindBotDesktopPos !== undefined || cloudState.grindBotLocked !== undefined) {
                 try {
                   localStorage.setItem(
@@ -1019,18 +1225,36 @@ export const fileStorage = createJSONStorage(() => ({
                 lastSyncedPayloadHash = computeStablePayloadHash(cloudStr);
               }
               hasCloudStoreSynced = true;
+              hasHydratedFromCloud = true;
               return cloudStr;
             } finally {
               setTimeout(() => setSyncingFromCloud(false), 300);
             }
           }
+          // Server confirmed empty initial store for new account (json.data === null)
+          if (json.data === null) {
+            hasCloudStoreSynced = true;
+            hasHydratedFromCloud = true;
+            lastSavedValue = localDataStr;
+            lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
+            return localDataStr;
+          }
         }
       } catch (e) { console.warn("Cloud fetch failed (network error), falling back to local cache."); }
+      // Cloud fetch failed or timed out: stay read-only for auto-sync and schedule backoff reconcile
+      failedToLoadDB = true;
+      hasHydratedFromCloud = false;
+      hasCloudStoreSynced = false;
+      lastSavedValue = localDataStr;
+      lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
+      scheduleCloudReconcileRetry();
+      return localDataStr;
     }
     if (!localDataStr) failedToLoadDB = true;
     lastSavedValue = localDataStr;
     lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
-    hasCloudStoreSynced = true;
+    hasHydratedFromCloud = !token;
+    hasCloudStoreSynced = !token;
     return localDataStr;
   },
   setItem: async (_name: string, value: string): Promise<void> => {
@@ -1044,11 +1268,11 @@ export const fileStorage = createJSONStorage(() => ({
 
     const nextHash = computeStablePayloadHash(value);
     if (value === lastSavedValue || (nextHash && nextHash === lastSyncedPayloadHash)) {
-      try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
+      writeDashboardLocalWithBackup(value);
       return;
     }
 
-    try { localStorage.setItem('dashboard-storage', value); } catch (e) { }
+    writeDashboardLocalWithBackup(value);
     if (isOverlaySyncDisabled()) {
       if (typeof BroadcastChannel !== 'undefined') {
         try {
@@ -1057,6 +1281,16 @@ export const fileStorage = createJSONStorage(() => ({
           ch.close();
         } catch {}
       }
+      return;
+    }
+
+    if (systemBootMutationDepth > 0) {
+      return;
+    }
+    hasUserMutated = true;
+
+    if (!hasHydratedFromCloud) {
+      scheduleCloudReconcileRetry();
       return;
     }
 
@@ -1075,5 +1309,6 @@ export const fileStorage = createJSONStorage(() => ({
       return;
     }
     localStorage.removeItem('dashboard-storage');
+    localStorage.removeItem(DASHBOARD_BACKUP_KEY);
   },
 }));

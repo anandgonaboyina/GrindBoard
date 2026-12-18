@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::io::Cursor;
 use std::path::PathBuf;
-use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,12 +15,6 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const WEBVIEW_BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
 const NO_CONTEXTMENU_SCRIPT: &str =
@@ -66,7 +59,231 @@ struct OverlayManagerState {
     companion_tray_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
-struct ScrollHelperState(Mutex<Option<Child>>);
+static TRAY_CREATED: AtomicBool = AtomicBool::new(false);
+
+fn local_app_data_base_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_CREATE};
+        unsafe {
+            if let Ok(pwstr) = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_CREATE, None) {
+                if !pwstr.is_null() {
+                    let mut len = 0usize;
+                    while *pwstr.0.add(len) != 0 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(pwstr.0, len);
+                    let path_str = String::from_utf16_lossy(slice);
+                    CoTaskMemFree(Some(pwstr.0 as *const std::ffi::c_void));
+                    let pb = PathBuf::from(path_str);
+                    if pb.is_absolute() {
+                        return Some(pb);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let pb = PathBuf::from(local_app_data);
+        if pb.is_absolute() {
+            return Some(pb);
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let pb = PathBuf::from(profile).join("AppData").join("Local");
+        if pb.is_absolute() {
+            return Some(pb);
+        }
+    }
+    None
+}
+
+fn atomic_write_bytes(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if path.is_file() {
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.len() > 0 {
+                let bak_name = format!(
+                    "{}.bak",
+                    path.file_name().and_then(|n| n.to_str()).unwrap_or("config")
+                );
+                let bak_path = path.with_file_name(bak_name);
+                let _ = std::fs::copy(path, &bak_path);
+            }
+        }
+    }
+    let tmp_name = format!(
+        "{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("config")
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp_path, path)
+}
+
+fn read_string_with_backup(path: &std::path::Path) -> Option<String> {
+    if let Ok(s) = std::fs::read_to_string(path) {
+        if !s.trim().is_empty() {
+            return Some(s);
+        }
+    }
+    let bak_name = format!(
+        "{}.bak",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("config")
+    );
+    let bak_path = path.with_file_name(bak_name);
+    if let Ok(s) = std::fs::read_to_string(&bak_path) {
+        if !s.trim().is_empty() {
+            eprintln!("[Persistence] Recovered {:?} from backup {:?}", path, bak_path);
+            let _ = atomic_write_bytes(path, s.as_bytes());
+            return Some(s);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn deduplicate_windows_autostart(exe_path: Option<&std::path::Path>, keep_enabled: bool) {
+    use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+    };
+
+    const CANONICAL_NAME: &str = "GrindBoard Wallpaper";
+    let mut removed_count = 0usize;
+
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_READ | KEY_WRITE,
+            &mut hkey,
+        )
+        .is_ok()
+        {
+            let mut matching: Vec<(String, String)> = Vec::new();
+            let mut idx = 0u32;
+            loop {
+                let mut name_buf = [0u16; 260];
+                let mut name_len = name_buf.len() as u32;
+                let mut data_buf = [0u8; 2048];
+                let mut data_len = data_buf.len() as u32;
+                let mut val_type = 0u32;
+                let err = RegEnumValueW(
+                    hkey,
+                    idx,
+                    Some(PWSTR(name_buf.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    Some(&mut val_type),
+                    Some(data_buf.as_mut_ptr()),
+                    Some(&mut data_len),
+                );
+                if err.0 != 0 {
+                    break;
+                }
+                let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                let data = if (val_type == 1 || val_type == 2) && data_len >= 2 {
+                    let u16_slice = std::slice::from_raw_parts(
+                        data_buf.as_ptr() as *const u16,
+                        (data_len as usize) / 2,
+                    );
+                    String::from_utf16_lossy(u16_slice)
+                        .trim_end_matches('\0')
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                if name.to_ascii_lowercase().contains("grindboard")
+                    || data.to_ascii_lowercase().contains("grindboard")
+                {
+                    matching.push((name, data));
+                }
+                idx += 1;
+            }
+
+            let canonical_cmd = exe_path.map(|p| format!("\"{}\"", p.to_string_lossy()));
+            let mut canonical_already_valid = false;
+
+            for (name, data) in matching {
+                let is_canonical_match = keep_enabled
+                    && name == CANONICAL_NAME
+                    && canonical_cmd
+                        .as_ref()
+                        .map(|cmd| data.eq_ignore_ascii_case(cmd))
+                        .unwrap_or(true);
+                if is_canonical_match && !canonical_already_valid {
+                    canonical_already_valid = true;
+                    continue;
+                }
+                let name_h = HSTRING::from(name.as_str());
+                if RegDeleteValueW(hkey, PCWSTR(name_h.as_ptr())).is_ok() {
+                    removed_count += 1;
+                    eprintln!("[Autostart] Removed duplicate/stale Run entry: {}", name);
+                }
+            }
+
+            if keep_enabled && !canonical_already_valid {
+                if let Some(cmd) = canonical_cmd {
+                    let name_h = HSTRING::from(CANONICAL_NAME);
+                    let mut wide: Vec<u16> = cmd.encode_utf16().collect();
+                    wide.push(0);
+                    let byte_slice = std::slice::from_raw_parts(
+                        wide.as_ptr() as *const u8,
+                        wide.len() * std::mem::size_of::<u16>(),
+                    );
+                    let _ = RegSetValueExW(
+                        hkey,
+                        PCWSTR(name_h.as_ptr()),
+                        Some(0),
+                        REG_SZ,
+                        Some(byte_slice),
+                    );
+                }
+            }
+
+            let _ = RegCloseKey(hkey);
+        }
+    }
+
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let startup_dir = PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("Startup");
+        if let Ok(entries) = std::fs::read_dir(&startup_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fname.contains("grindboard") {
+                    if std::fs::remove_file(entry.path()).is_ok() {
+                        removed_count += 1;
+                        eprintln!("[Autostart] Removed duplicate Startup folder shortcut: {:?}", entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    if removed_count > 0 {
+        eprintln!("[Autostart] Deduplication cleaned {} stale startup item(s).", removed_count);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn deduplicate_windows_autostart(_exe_path: Option<&std::path::Path>, _keep_enabled: bool) {}
 
 mod native_alarm_audio {
     use super::*;
@@ -452,18 +669,22 @@ struct WallpaperModeState {
 }
 
 fn resolve_webview_data_dir_handle(app: &AppHandle) -> PathBuf {
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        let path = PathBuf::from(local_app_data).join("GrindBoardWallpaper");
+    if let Some(base) = local_app_data_base_dir() {
+        let path = base.join("GrindBoardWallpaper");
         let _ = std::fs::create_dir_all(&path);
         return path;
     }
 
-    let fallback = app
-        .path()
-        .app_local_data_dir()
-        .unwrap_or_else(|_| PathBuf::from("GrindBoardWallpaper"));
-    let _ = std::fs::create_dir_all(&fallback);
-    fallback
+    if let Ok(app_dir) = app.path().app_local_data_dir() {
+        if app_dir.is_absolute() {
+            let _ = std::fs::create_dir_all(&app_dir);
+            return app_dir;
+        }
+    }
+
+    let temp_fallback = std::env::temp_dir().join("GrindBoardWallpaper");
+    let _ = std::fs::create_dir_all(&temp_fallback);
+    temp_fallback
 }
 
 fn resolve_webview_data_dir(app: &tauri::App) -> PathBuf {
@@ -543,94 +764,6 @@ fn get_primary_work_area(app: &AppHandle) -> (i32, i32, i32, i32) {
     (0, 0, 1920, 1040)
 }
 
-fn resolve_scroll_helper_path(app: &AppHandle) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("resources").join("GrindBoard-ScrollHelper.exe"));
-        candidates.push(res_dir.join("GrindBoard-ScrollHelper.exe"));
-    }
-
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            candidates.push(exe_dir.join("resources").join("GrindBoard-ScrollHelper.exe"));
-            candidates.push(exe_dir.join("GrindBoard-ScrollHelper.exe"));
-        }
-    }
-
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join("GrindBoard-ScrollHelper.exe"),
-    );
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("GrindBoard-ScrollHelper.exe"),
-    );
-
-    candidates.into_iter().find(|p| p.exists())
-}
-
-fn start_scroll_helper(app: &AppHandle) -> Result<(), String> {
-    let state = app.state::<ScrollHelperState>();
-    let mut guard = state
-        .0
-        .lock()
-        .map_err(|_| "ScrollHelper mutex poisoned".to_string())?;
-
-    if let Some(child) = guard.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return Ok(()),
-            _ => {
-                *guard = None;
-            }
-        }
-    }
-
-    let helper_path = resolve_scroll_helper_path(app)
-        .ok_or_else(|| "GrindBoard-ScrollHelper.exe resource was not found".to_string())?;
-
-    let mut cmd = Command::new(&helper_path);
-    cmd.arg("--embedded");
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn GrindBoard-ScrollHelper.exe: {e}"))?;
-    *guard = Some(child);
-    Ok(())
-}
-
-fn stop_scroll_helper(app: &AppHandle) {
-    if let Some(state) = app.try_state::<ScrollHelperState>() {
-        if let Ok(mut guard) = state.0.lock() {
-            if let Some(mut child) = guard.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-}
-
-fn is_scroll_helper_active(app: &AppHandle) -> bool {
-    if let Some(state) = app.try_state::<ScrollHelperState>() {
-        if let Ok(mut guard) = state.0.lock() {
-            if let Some(child) = guard.as_mut() {
-                match child.try_wait() {
-                    Ok(None) => return true,
-                    _ => {
-                        *guard = None;
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
 #[cfg(target_os = "windows")]
 mod win_wallpaper {
     use super::*;
@@ -663,21 +796,22 @@ mod win_wallpaper {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, EnumChildWindows, EnumWindows, FindWindowExW,
-        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow,
-        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsIconic, IsWindow,
-        IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW, SetForegroundWindow,
-        SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-        TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
-        HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_UP, MSG,
-        MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA,
-        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-        WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
-        WM_NCPAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_STYLECHANGING, WS_BORDER,
-        WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_EX_APPWINDOW,
-        WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-        WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+        FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetParent,
+        GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsIconic,
+        IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW,
+        SetForegroundWindow, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+        ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE,
+        GW_HWNDPREV, GW_OWNER, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
+        LLKHF_EXTENDED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
+        WM_STYLECHANGING, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE,
+        WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        WS_VISIBLE,
     };
 
     static HOOK_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
@@ -1151,6 +1285,22 @@ mod win_wallpaper {
         }
         unsafe {
             if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+                return false;
+            }
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                fg,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                return false;
+            }
+            let ex = GetWindowLongPtrW(fg, GWL_EXSTYLE);
+            if (ex & (WS_EX_TOOLWINDOW.0 as isize)) != 0 {
                 return false;
             }
             if IsZoomed(fg).as_bool() {
@@ -2241,6 +2391,86 @@ mod win_wallpaper {
         notify_main_plain_desktop(app, plain);
     }
 
+    unsafe fn overlay_needs_topmost_reassert(hwnd: HWND) -> bool {
+        if hwnd.is_invalid() || !IsWindow(Some(hwnd)).as_bool() {
+            return false;
+        }
+        if !IsWindowVisible(hwnd).as_bool() {
+            return true;
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex & (WS_EX_TOPMOST.0 as isize)) == 0 {
+            return true;
+        }
+        // If any visible non-topmost window sits directly in front in Z-order, we were demoted
+        let mut prev = GetWindow(hwnd, GW_HWNDPREV);
+        let mut steps = 0u8;
+        while let Ok(p) = prev {
+            if p.is_invalid() || steps >= 12 {
+                break;
+            }
+            steps += 1;
+            if IsWindowVisible(p).as_bool() && !is_desktop_shell_window(p) {
+                let p_ex = GetWindowLongPtrW(p, GWL_EXSTYLE);
+                if (p_ex & (WS_EX_TOPMOST.0 as isize)) == 0 {
+                    return true;
+                }
+            }
+            prev = GetWindow(p, GW_HWNDPREV);
+        }
+        false
+    }
+
+    unsafe fn ensure_hwnd_topmost(hwnd: HWND, reason: &str) {
+        if hwnd.is_invalid() || !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        if let Ok(parent) = GetParent(hwnd) {
+            if !parent.is_invalid() && is_desktop_shell_window(parent) {
+                let _ = SetParent(hwnd, None);
+                eprintln!("[OverlayZ] Detached overlay from desktop shell parent ({reason})");
+            }
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex & (WS_EX_TOPMOST.0 as isize)) == 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_TOPMOST.0 as isize));
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNA);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        eprintln!("[OverlayZ] Re-asserted HWND_TOPMOST ({reason})");
+    }
+
+    pub fn reassert_overlay_topmost(app: &AppHandle, reason: &str) {
+        if !OVERLAY_VISIBLE.load(Ordering::Relaxed) || !OVERLAY_HAS_VALID_RECTS.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            if let Ok(raw_hwnd) = ov_win.hwnd() {
+                let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+                unsafe {
+                    ensure_hwnd_topmost(hwnd, reason);
+                }
+            }
+        }
+        let idle_raw = IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+        if idle_raw != 0 {
+            let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
+            unsafe {
+                if IsWindow(Some(idle_hwnd)).as_bool() && IsWindowVisible(idle_hwnd).as_bool() {
+                    ensure_hwnd_topmost(idle_hwnd, reason);
+                }
+            }
+        }
+    }
+
     pub fn install_foreground_watcher(app: &AppHandle) {
         if WATCHER_STARTED.swap(true, Ordering::SeqCst) {
             return;
@@ -2249,7 +2479,12 @@ mod win_wallpaper {
         std::thread::spawn(move || {
             let mut last_plain: Option<bool> = Some(PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed));
             let mut last_occluded: Option<bool> = None;
+            let mut last_fg_raw: isize = unsafe { GetForegroundWindow().0 as isize };
+            let mut last_progman_raw: isize = PROGMAN_HWND_RAW.load(Ordering::Relaxed);
+            let mut last_display_sig = get_primary_monitor_rect(&app_handle);
+            let mut last_loop_at = Instant::now();
             let mut tick_count: u32 = 0;
+            let mut zorder_checks: u32 = 0;
             let mut unready_ticks: u32 = 0;
 
             loop {
@@ -2262,8 +2497,12 @@ mod win_wallpaper {
                     std::thread::sleep(Duration::from_millis(350));
                 }
 
+                let wake_elapsed = last_loop_at.elapsed();
+                last_loop_at = Instant::now();
+                let woke_from_sleep = wake_elapsed > Duration::from_secs(3);
+
                 tick_count = tick_count.wrapping_add(1);
-                if ov_active && (tick_count % 20 != 0) {
+                if ov_active && !woke_from_sleep && (tick_count % 20 != 0) {
                     continue;
                 }
 
@@ -2291,6 +2530,32 @@ mod win_wallpaper {
                 }
 
                 let fg = unsafe { GetForegroundWindow() };
+                let fg_raw = fg.0 as isize;
+                let fg_changed = fg_raw != last_fg_raw;
+                if fg_changed {
+                    last_fg_raw = fg_raw;
+                }
+
+                let current_progman_raw = unsafe {
+                    FindWindowW(w!("Progman"), PCWSTR::null())
+                        .ok()
+                        .filter(|h| !h.is_invalid())
+                        .map(|h| h.0 as isize)
+                        .unwrap_or(0)
+                };
+                let explorer_restarted = last_progman_raw != 0
+                    && current_progman_raw != 0
+                    && current_progman_raw != last_progman_raw;
+                if current_progman_raw != 0 {
+                    last_progman_raw = current_progman_raw;
+                }
+
+                let current_display_sig = get_primary_monitor_rect(&app_handle);
+                let display_changed = current_display_sig != last_display_sig;
+                if display_changed {
+                    last_display_sig = current_display_sig;
+                }
+
                 let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
                 let main_hwnd = HWND(main_raw as *mut std::ffi::c_void);
                 let attached = WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed);
@@ -2320,6 +2585,12 @@ mod win_wallpaper {
                     last_occluded = Some(occluded);
                     PLAIN_DESKTOP_ACTIVE.store(plain_desktop, Ordering::SeqCst);
                     WALLPAPER_OCCLUDED_FLAG.store(occluded, Ordering::SeqCst);
+                    eprintln!(
+                        "[Watcher] State change: plain_desktop={}, occluded={}, fg_class={}",
+                        plain_desktop,
+                        occluded,
+                        get_window_class(fg)
+                    );
 
                     let app_clone = app_handle.clone();
                     let _ = app_handle.run_on_main_thread(move || {
@@ -2330,6 +2601,43 @@ mod win_wallpaper {
                             notify_main_wallpaper_occluded(&app_clone, occluded);
                         }
                     });
+                }
+
+                if explorer_restarted || display_changed || woke_from_sleep {
+                    let reason = if explorer_restarted {
+                        "explorer-restart"
+                    } else if display_changed {
+                        "display-change"
+                    } else {
+                        "wake-resume"
+                    };
+                    eprintln!("[Watcher] System event ({reason}) — recovering wallpaper & overlays");
+                    let app_clone = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        if WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed) {
+                            if let Some(main_win) = app_clone.get_webview_window("main") {
+                                let _ = attach_window_to_workerw(&app_clone, &main_win);
+                            }
+                        }
+                        let _ = reconcile_overlay_window(&app_clone, true);
+                        reassert_overlay_topmost(&app_clone, reason);
+                    });
+                } else if ov_active && !plain_changed {
+                    zorder_checks = zorder_checks.wrapping_add(1);
+                    let periodic_due = zorder_checks % 5 == 0; // ~1.6s when ov_active (320ms * 5)
+                    let ov_raw = OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+                    let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
+                    let has_rects = OVERLAY_HAS_VALID_RECTS.load(Ordering::Relaxed);
+                    let need_topmost = has_rects
+                        && (fg_changed
+                            || (periodic_due && unsafe { overlay_needs_topmost_reassert(ov_hwnd) }));
+                    if need_topmost {
+                        let reason = if fg_changed { "foreground-change" } else { "periodic-z-watchdog" };
+                        let app_clone = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            reassert_overlay_topmost(&app_clone, reason);
+                        });
+                    }
                 }
             }
         });
@@ -2658,6 +2966,11 @@ mod win_wallpaper {
     }
 
     unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
+        if let Ok(parent) = GetParent(hwnd) {
+            if !parent.is_invalid() && is_desktop_shell_window(parent) {
+                let _ = SetParent(hwnd, None);
+            }
+        }
         let _ = SetWindowSubclass(hwnd, Some(overlay_nc_subclass_proc), 0x4742_4F56, 0);
 
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
@@ -3063,6 +3376,8 @@ mod win_wallpaper {
 
     pub fn install_foreground_watcher(_app: &AppHandle) {}
 
+    pub fn reassert_overlay_topmost(_app: &AppHandle, _reason: &str) {}
+
     pub fn configure_webview_defaults(_window: &WebviewWindow, _transparent_bg: bool) {}
 
     pub fn set_overlay_interactive_rects(_rects: Vec<OverlayInteractiveRect>) {}
@@ -3214,11 +3529,6 @@ fn toggle_wallpaper_mode(app: AppHandle) -> Result<bool, String> {
     apply_wallpaper_mode(&app, !currently_attached)
 }
 
-#[tauri::command]
-fn enable_scroll_helper(app: AppHandle) -> Result<(), String> {
-    start_scroll_helper(&app)
-}
-
 fn default_true() -> bool {
     true
 }
@@ -3242,12 +3552,9 @@ struct InstallerPrefsState(Mutex<Option<InstallerPrefs>>);
 
 fn installer_prefs_candidates(app: &AppHandle) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        paths.push(
-            PathBuf::from(local_app_data)
-                .join("GrindBoard Wallpaper")
-                .join("installer-prefs.json"),
-        );
+    if let Some(base) = local_app_data_base_dir() {
+        paths.push(base.join("GrindBoard Wallpaper").join("installer-prefs.json"));
+        paths.push(base.join("GrindBoardWallpaper").join("installer-prefs.json"));
     }
     let data_dir_path = resolve_webview_data_dir_handle(app).join("installer-prefs.json");
     if !paths.contains(&data_dir_path) {
@@ -3258,7 +3565,7 @@ fn installer_prefs_candidates(app: &AppHandle) -> Vec<PathBuf> {
 
 fn load_and_mark_unapplied_installer_prefs(app: &AppHandle) -> Option<InstallerPrefs> {
     for path in installer_prefs_candidates(app) {
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        let Some(raw) = read_string_with_backup(&path) else {
             continue;
         };
         let Ok(prefs) = serde_json::from_str::<InstallerPrefs>(&raw) else {
@@ -3270,7 +3577,7 @@ fn load_and_mark_unapplied_installer_prefs(app: &AppHandle) -> Option<InstallerP
         let mut marked = prefs;
         marked.applied = true;
         if let Ok(json) = serde_json::to_string(&marked) {
-            let _ = std::fs::write(&path, json);
+            let _ = atomic_write_bytes(&path, json.as_bytes());
         }
         return Some(prefs);
     }
@@ -3293,7 +3600,7 @@ fn consume_installer_prefs(app: AppHandle) -> Option<InstallerPrefs> {
 
 fn load_saved_overlay_config(app: &AppHandle) -> OverlayWidgetsConfig {
     let path = resolve_webview_data_dir_handle(app).join("overlay_widgets.json");
-    if let Ok(raw) = std::fs::read_to_string(path) {
+    if let Some(raw) = read_string_with_backup(&path) {
         if let Ok(cfg) = serde_json::from_str::<OverlayWidgetsConfig>(&raw) {
             return cfg;
         }
@@ -3309,7 +3616,7 @@ fn load_saved_overlay_config(app: &AppHandle) -> OverlayWidgetsConfig {
 fn persist_overlay_config(app: &AppHandle, cfg: &OverlayWidgetsConfig) {
     let path = resolve_webview_data_dir_handle(app).join("overlay_widgets.json");
     if let Ok(json) = serde_json::to_string(cfg) {
-        let _ = std::fs::write(path, json);
+        let _ = atomic_write_bytes(&path, json.as_bytes());
     }
 }
 
@@ -3767,16 +4074,6 @@ fn get_overlay_widgets(app: AppHandle) -> OverlayWidgetsConfig {
 }
 
 #[tauri::command]
-fn disable_scroll_helper(app: AppHandle) {
-    stop_scroll_helper(&app);
-}
-
-#[tauri::command]
-fn is_scroll_helper_running(app: AppHandle) -> bool {
-    is_scroll_helper_active(&app)
-}
-
-#[tauri::command]
 async fn reload_grindboard(app: AppHandle) -> Result<(), String> {
     win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
     win_wallpaper::DASHBOARD_READY_EXPLICIT.store(false, Ordering::SeqCst);
@@ -3814,11 +4111,32 @@ fn stop_alarm_sound(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            eprintln!("[SingleInstance] Secondary launch blocked; focusing existing instance.");
+            let attached = app
+                .state::<WallpaperModeState>()
+                .attached
+                .load(Ordering::Relaxed);
+            let running = app
+                .state::<WallpaperModeState>()
+                .running
+                .load(Ordering::Relaxed);
+            if !attached {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.unminimize();
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            } else if !running {
+                let _ = set_wallpaper_running(app, true);
+            }
+            let _ = reconcile_overlay_window(app, true);
+            win_wallpaper::reassert_overlay_topmost(app, "single-instance");
+        }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .manage(ScrollHelperState(Mutex::new(None)))
         .manage(InstallerPrefsState(Mutex::new(None)))
         .manage(native_alarm_audio::NativeAlarmState::default())
         .manage(WallpaperModeState {
@@ -3842,9 +4160,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             toggle_wallpaper_mode,
-            enable_scroll_helper,
-            disable_scroll_helper,
-            is_scroll_helper_running,
             reload_grindboard,
             set_overlay_widgets,
             get_overlay_widgets,
@@ -3884,6 +4199,7 @@ pub fn run() {
             };
             let autostart_marker = data_dir.join(autostart_marker_name);
 
+            let current_exe = std::env::current_exe().ok();
             if let Some(prefs) = pending_installer_prefs {
                 let init_overlay = OverlayWidgetsConfig {
                     top_pill: prefs.overlay_widgets,
@@ -3896,7 +4212,8 @@ pub fn run() {
                 } else {
                     let _ = app.autolaunch().disable();
                 }
-                let _ = std::fs::write(&autostart_marker, b"1");
+                deduplicate_windows_autostart(current_exe.as_deref(), prefs.auto_start);
+                let _ = atomic_write_bytes(&autostart_marker, b"1");
                 if let Ok(mut guard) = app.state::<InstallerPrefsState>().0.lock() {
                     *guard = Some(prefs);
                 }
@@ -3960,19 +4277,17 @@ pub fn run() {
                 }
             }
 
-            // Keep Legacy Scroll Helper OFF by default since native desktop wheel scrolling works directly
-            let scroll_helper_enabled = false;
-
             win_wallpaper::install_desktop_input_hook(app_handle);
             win_wallpaper::install_foreground_watcher(app_handle);
 
             // Enable Start with Windows by default on first run (unless installer-prefs already initialized it)
             if !autostart_marker.exists() {
                 if app.autolaunch().enable().is_ok() {
-                    let _ = std::fs::write(&autostart_marker, b"1");
+                    let _ = atomic_write_bytes(&autostart_marker, b"1");
                 }
             }
             let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+            deduplicate_windows_autostart(current_exe.as_deref(), autostart_enabled);
 
             let wallpaper_run_item = MenuItemBuilder::with_id(
                 "toggle_wallpaper_run",
@@ -4031,14 +4346,6 @@ pub fn run() {
             .checked(true)
             .build(app)?;
 
-            let has_scroll_helper = resolve_scroll_helper_path(app_handle).is_some();
-            let scroll_helper_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
-                "toggle_scroll_helper",
-                "Enable Legacy Scroll Helper",
-            )
-            .checked(scroll_helper_enabled)
-            .build(app)?;
-
             let autostart_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
                 "toggle_autostart",
                 "Launch on Startup",
@@ -4049,7 +4356,7 @@ pub fn run() {
             let reload_item = MenuItemBuilder::with_id("reload", "Reload Wallpaper").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
-            let mut menu_builder = MenuBuilder::new(app)
+            let tray_menu = MenuBuilder::new(app)
                 .item(&wallpaper_run_item)
                 .separator()
                 .item(&open_settings_item)
@@ -4058,11 +4365,7 @@ pub fn run() {
                 .item(&floating_widgets_item)
                 .item(&interactive_item)
                 .item(&reload_item)
-                .item(&autostart_item);
-            if has_scroll_helper {
-                menu_builder = menu_builder.item(&scroll_helper_item);
-            }
-            let tray_menu = menu_builder
+                .item(&autostart_item)
                 .separator()
                 .item(&quit_item)
                 .build()?;
@@ -4077,9 +4380,9 @@ pub fn run() {
             let lock_item_handle = companion_lock_item.clone();
             let floating_item_handle = floating_widgets_item.clone();
             let interactive_item_handle = interactive_item.clone();
-            let helper_item_handle = scroll_helper_item.clone();
             let autostart_item_handle = autostart_item.clone();
 
+            if !TRAY_CREATED.swap(true, Ordering::SeqCst) {
             let _tray = TrayIconBuilder::with_id("grindboard-tray")
                 .icon(tray_icon)
                 .tooltip("GrindBoard Wallpaper")
@@ -4191,16 +4494,6 @@ pub fn run() {
                         win_wallpaper::WALLPAPER_INTERACTIVE_FLAG.store(next, Ordering::SeqCst);
                         let _ = interactive_item_handle.set_checked(next);
                     }
-                    "toggle_scroll_helper" => {
-                        if is_scroll_helper_active(app) {
-                            stop_scroll_helper(app);
-                            let _ = helper_item_handle.set_checked(false);
-                        } else if start_scroll_helper(app).is_ok() {
-                            let _ = helper_item_handle.set_checked(true);
-                        } else {
-                            let _ = helper_item_handle.set_checked(false);
-                        }
-                    }
                     "toggle_autostart" => {
                         let autolaunch = app.autolaunch();
                         let is_enabled = autolaunch.is_enabled().unwrap_or(false);
@@ -4209,9 +4502,12 @@ pub fn run() {
                         } else {
                             autolaunch.enable()
                         };
+                        let exe_now = std::env::current_exe().ok();
                         if res.is_ok() {
+                            deduplicate_windows_autostart(exe_now.as_deref(), !is_enabled);
                             let _ = autostart_item_handle.set_checked(!is_enabled);
                         } else {
+                            deduplicate_windows_autostart(exe_now.as_deref(), is_enabled);
                             let _ = autostart_item_handle.set_checked(is_enabled);
                         }
                     }
@@ -4224,7 +4520,6 @@ pub fn run() {
                     }
                     "quit" => {
                         native_alarm_audio::stop_alarm(app);
-                        stop_scroll_helper(app);
                         close_all_overlay_windows(app);
                         if let Some(main_win) = app.get_webview_window("main") {
                             let _ = main_win.close();
@@ -4234,6 +4529,7 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+            }
 
             Ok(())
         })
@@ -4243,7 +4539,6 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             native_alarm_audio::stop_alarm(app_handle);
-            stop_scroll_helper(app_handle);
             close_all_overlay_windows(app_handle);
         }
     });

@@ -1,6 +1,6 @@
 # GrindBoard Desktop Wallpaper App (Tauri v2)
 
-GrindBoard Wallpaper wraps the live Next.js deployment (`https://wallpaper-dashboard-cloud.vercel.app`, configured in `src-tauri/tauri.conf.json`) into a native Windows desktop wallpaper shell backed by WebView2, persistent offline caching (`%LocalAppData%\GrindBoardWallpaper`), and an embedded fallback for `GrindBoard-ScrollHelper.exe`.
+GrindBoard Wallpaper wraps the live Next.js deployment (`https://wallpaper-dashboard-cloud.vercel.app`, configured in `src-tauri/tauri.conf.json`) into a native Windows desktop wallpaper shell backed by WebView2 and persistent offline caching (`%LocalAppData%\GrindBoardWallpaper`).
 
 ## Prerequisites (Windows)
 

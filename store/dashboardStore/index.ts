@@ -19,6 +19,7 @@ import {
   fileStorage, triggerInstantSave, pushStreakToDB,
   clearOldDataAPI, clearAllDataAPI, forcePushTimerState, checkTimerStillActiveInDB,
   fetchStoreFromCloudShared, isOverlaySyncDisabled, setSyncingFromCloud,
+  hasHydratedFromCloud, markUserMutated, reconcileCloudAfterBootFailure, runSystemBootMutation,
 } from './sync';
 
 // ----------------------------------------------------------------------
@@ -28,6 +29,11 @@ const processQueue = async (queueName: string, url: string) => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
     if (!token) return;
+
+    if (queueName === 'settings_offline_queue' && !hasHydratedFromCloud) {
+        const synced = await reconcileCloudAfterBootFailure();
+        if (!synced) return;
+    }
 
     const queueStr = localStorage.getItem(queueName);
     if (!queueStr) return;
@@ -40,7 +46,11 @@ const processQueue = async (queueName: string, url: string) => {
         const res = await fetch(url, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ actions })
+            body: JSON.stringify({
+              actions,
+              clientBootSynced: hasHydratedFromCloud,
+              baseLastModified: getSyncLastModified(),
+            })
         });
         if (res.ok) {
             const json = await res.json().catch(() => ({}));
@@ -63,13 +73,15 @@ if (typeof window !== 'undefined') {
 }
 export const queueSettingsAction = (updates: Record<string, any>) => {
     if (typeof window === 'undefined' || isDemoSessionActive() || isOverlaySyncDisabled()) return;
+    if (!useDashboardStore.getState()._hasHydrated) return;
+    markUserMutated();
     let queue: any[] = [];
     try { const qs = localStorage.getItem('settings_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
     if (queue.length > 0 && queue[queue.length - 1].type === 'UPDATE_SETTINGS') {
         queue[queue.length - 1].updates = { ...queue[queue.length - 1].updates, ...updates };
     } else queue.push({ type: 'UPDATE_SETTINGS', updates });
     localStorage.setItem('settings_offline_queue', JSON.stringify(queue));
-    if (navigator.onLine) {
+    if (navigator.onLine && hasHydratedFromCloud) {
         if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
         syncSettingsTimeout = setTimeout(syncSettingsQueue, 3000);
     }
@@ -1018,8 +1030,13 @@ export const useDashboardStore = create<DashboardState>()(
             } | null>('consume_installer_prefs').then((prefs) => {
               if (!prefs || typeof prefs !== 'object') return;
               const store = useDashboardStore.getState();
-              if (typeof prefs.idleQuoteOverlay === 'boolean') {
-                store.setIdleOverlayEnabled(prefs.idleQuoteOverlay);
+              if (typeof prefs.idleQuoteOverlay === 'boolean' && !getSyncToken()) {
+                runSystemBootMutation(() => {
+                  useDashboardStore.setState({
+                    idleOverlayEnabled: Boolean(prefs.idleQuoteOverlay),
+                    grindBotIdleNudgeEnabled: Boolean(prefs.idleQuoteOverlay),
+                  });
+                });
               }
               if (typeof prefs.overlayWidgets === 'boolean') {
                 void saveOverlayWidgetsConfig(
