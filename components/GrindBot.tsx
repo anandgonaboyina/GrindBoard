@@ -952,7 +952,7 @@ export default function GrindBot({
           didDragRef.current = false;
           suppressNextClickRef.current = false;
           longPressTriggeredRef.current = false;
-        }, 120);
+        }, 300);
       } else {
         didDragRef.current = false;
         suppressNextClickRef.current = false;

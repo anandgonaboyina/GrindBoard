@@ -1625,26 +1625,33 @@ mod win_wallpaper {
             return CallNextHookEx(None, code, wparam, lparam);
         }
 
-        // Auto-recover if a physical button release was missed (e.g. UAC, focus loss, gesture cancel)
-        if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN) {
-            if LBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x01) {
-                LBUTTON_DOWN.store(false, Ordering::SeqCst);
-                OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
-                OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
-                if PRESSED_ON_DESKTOP.swap(false, Ordering::SeqCst) && !MBUTTON_DOWN.load(Ordering::Relaxed) {
-                    if let Some(app) = HOOK_APP_HANDLE.get() {
-                        let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
-                        if main_raw != 0 {
-                            dispatch_mouse_button(app, main_raw, false, "left", 1, ms.pt.x, ms.pt.y);
-                        }
+        // Auto-recover if a physical button release was missed (e.g. UAC, focus loss, gesture cancel).
+        // NOTE: When PRESSED_ON_DESKTOP is true, WH_MOUSE_LL swallowed WM_LBUTTONDOWN/WM_MBUTTONDOWN
+        // with LRESULT(1), so GetAsyncKeyState(VK_LBUTTON/VK_MBUTTON) stays 0 for the entire drag!
+        // Never use !is_key_down(0x01/0x04) on WM_MOUSEMOVE while PRESSED_ON_DESKTOP is active; only
+        // recover desktop presses if a fresh button-down arrives while the prior press is still marked down.
+        let pressed_on_desktop_now = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
+        if (msg == WM_LBUTTONDOWN && LBUTTON_DOWN.load(Ordering::Relaxed))
+            || (msg == WM_MOUSEMOVE && !pressed_on_desktop_now && LBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x01))
+        {
+            LBUTTON_DOWN.store(false, Ordering::SeqCst);
+            OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+            OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
+            if PRESSED_ON_DESKTOP.swap(false, Ordering::SeqCst) && !MBUTTON_DOWN.load(Ordering::Relaxed) {
+                if let Some(app) = HOOK_APP_HANDLE.get() {
+                    let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
+                    if main_raw != 0 {
+                        dispatch_mouse_button(app, main_raw, false, "left", 1, ms.pt.x, ms.pt.y);
                     }
                 }
             }
-            if MBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x04) {
-                MBUTTON_DOWN.store(false, Ordering::SeqCst);
-                if !LBUTTON_DOWN.load(Ordering::Relaxed) {
-                    PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
-                }
+        }
+        if (msg == WM_MBUTTONDOWN && MBUTTON_DOWN.load(Ordering::Relaxed))
+            || (msg == WM_MOUSEMOVE && !pressed_on_desktop_now && MBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x04))
+        {
+            MBUTTON_DOWN.store(false, Ordering::SeqCst);
+            if !LBUTTON_DOWN.load(Ordering::Relaxed) {
+                PRESSED_ON_DESKTOP.store(false, Ordering::SeqCst);
             }
         }
 
