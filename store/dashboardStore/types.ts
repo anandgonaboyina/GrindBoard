@@ -308,6 +308,7 @@ export interface DashboardState {
 
   roadmaps: Roadmap[];
   setRoadmaps: (roadmaps: Roadmap[]) => void;
+  fetchRoadmaps: (force?: boolean) => Promise<void>;
   toggleRoadmapPinSync: (roadmapId: string) => void;
   syntheticDeadlines: Record<string, string>;
   setSyntheticDeadline: (status: string, date: string) => void;

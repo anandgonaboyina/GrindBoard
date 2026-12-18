@@ -771,7 +771,7 @@ mod win_wallpaper {
     use std::time::{SystemTime, UNIX_EPOCH};
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
+        ICoreWebView2Controller2, ICoreWebView2Settings3, COREWEBVIEW2_COLOR,
     };
     use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -2320,11 +2320,11 @@ mod win_wallpaper {
             return CallNextHookEx(None, code, wparam, lparam);
         }
         if is_key_down(VK_CONTROL.0) {
-            let is_editor_ctrl = matches!(
+            let is_editor_or_focus_ctrl = matches!(
                 vk,
-                0x41 | 0x42 | 0x43 | 0x49 | 0x4B | 0x53 | 0x56 | 0x58 | 0x59 | 0x5A
-            );
-            if !is_editor_ctrl {
+                0x41 | 0x42 | 0x43 | 0x48 | 0x49 | 0x4B | 0x53 | 0x56 | 0x58 | 0x59 | 0x5A
+            ) || is_key_down(VK_SHIFT.0);
+            if !is_editor_or_focus_ctrl {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
         }
@@ -2348,6 +2348,9 @@ mod win_wallpaper {
             if let Ok(core) = webview.controller().CoreWebView2() {
                 if let Ok(settings) = core.Settings() {
                     let _ = settings.SetAreDefaultContextMenusEnabled(false);
+                    if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                        let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                    }
                 }
             }
             if transparent_bg {

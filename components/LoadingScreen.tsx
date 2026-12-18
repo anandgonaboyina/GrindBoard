@@ -247,6 +247,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
       bootSyncPromise = Promise.allSettled([
         useTaskStore.getState().fetchTasks(),
         useNoteStore.getState().fetchNotes(),
+        useDashboardStore.getState().fetchRoadmaps(true),
       ]).then(() => {
         const token = localStorage.getItem('dashboard_sync_token');
         if (token && navigator.onLine) {

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
 import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
-import { broadcastOverlayMessage, isTauriDesktop } from '@/lib/desktopOverlay';
+import { broadcastOverlayMessage, isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { triggerInstantSave } from '@/store/dashboardStore/sync';
 
 // Global Modals
@@ -123,28 +123,39 @@ export default function SettingsModal() {
     if (isRefreshing) return;
     setIsRefreshing(true);
 
+    if (isTauriDesktop()) {
+      const reloaded = await tauriInvoke<void>('reload_grindboard');
+      if (reloaded !== null) {
+        return;
+      }
+    }
+
     try {
       if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        for (const reg of registrations) {
-          await reg.update().catch(() => {});
-        }
+        await Promise.race([
+          navigator.serviceWorker.getRegistrations().then((regs) =>
+            Promise.all(regs.map((reg) => reg.update().catch(() => {}))),
+          ),
+          new Promise<void>((resolve) => setTimeout(resolve, 400)),
+        ]);
       }
     } catch (err) {
       console.warn('ServiceWorker refresh error:', err);
     }
 
-    setTimeout(() => {
-      try {
-        window.location.reload();
-      } catch {
-        window.location.href = window.location.origin + window.location.pathname + '?r=' + Date.now();
-      }
-    }, 100);
+    try {
+      window.location.reload();
+    } catch {
+      window.location.replace(
+        window.location.origin + window.location.pathname + '?r=' + Date.now(),
+      );
+    }
 
     setTimeout(() => {
-      window.location.href = window.location.origin + window.location.pathname + '?refresh=' + Date.now();
-    }, 1000);
+      window.location.replace(
+        window.location.origin + window.location.pathname + '?refresh=' + Date.now(),
+      );
+    }, 600);
   };
 
   useEffect(() => {
@@ -620,6 +631,7 @@ export default function SettingsModal() {
               )}
 
               <button
+                type="button"
                 onClick={handleRefreshApp}
                 disabled={isRefreshing}
                 className="group flex flex-row items-center justify-center gap-1.5 px-2.5 py-1.5 hover:bg-blue-500/20 hover:border-blue-500/50 active:scale-95 rounded-lg transition-all border border-slate-700 bg-slate-800/60 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"

@@ -859,6 +859,16 @@ export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
     if (json.upToDate || !json.data || !json.data.state) {
       hasHydratedFromCloud = true;
       hasCloudStoreSynced = true;
+      const curRoadmaps = useDashboardStore.getState().roadmaps;
+      const looksLikeSeed =
+        !Array.isArray(curRoadmaps) ||
+        curRoadmaps.length === 0 ||
+        (curRoadmaps.length === 1 &&
+          (curRoadmaps[0]?.id === 'default-roadmap-id' ||
+            (curRoadmaps[0]?.id === 'default' && (!Array.isArray(curRoadmaps[0]?.nodes) || curRoadmaps[0].nodes.length === 0))));
+      if (looksLikeSeed) {
+        void useDashboardStore.getState().fetchRoadmaps(true);
+      }
       if (hasUserMutated && pendingValue) {
         if (saveTimeout) clearTimeout(saveTimeout);
         saveTimeout = setTimeout(performSave, 400);

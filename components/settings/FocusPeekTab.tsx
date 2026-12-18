@@ -40,13 +40,23 @@ export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModa
     const key = e.key.toLowerCase();
     if (e.altKey && (key === 'f4' || e.code === 'F4' || e.keyCode === 115)) return; // NEVER capture Alt+F4
     e.preventDefault();
+    e.stopPropagation();
     if (key === 'control' || key === 'shift' || key === 'alt' || key === 'meta') return;
+    if (
+      key === 'browserback' ||
+      key === 'browserforward' ||
+      key === 'browserrefresh' ||
+      key === 'tab'
+    ) {
+      return;
+    }
     if (key === 'escape') {
       e.currentTarget.blur();
       return;
     }
     const parts = [];
     if (e.ctrlKey) parts.push('ctrl');
+    if (e.altKey) parts.push('alt');
     if (e.shiftKey) parts.push('shift');
     parts.push(key === ' ' ? 'space' : key);
     setter(parts.join('+'));

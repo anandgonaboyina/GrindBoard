@@ -360,6 +360,7 @@ export default function OverlayPage() {
     const useFullSpan =
       isAnyFullModalOpen ||
       isAnyDragging ||
+      !topPillLayout.locked ||
       isIdleSlidingRef.current ||
       isPillExpanded ||
       isCompanionRadialMenuOpen ||
@@ -463,7 +464,7 @@ export default function OverlayPage() {
     const nextWinPhysH = Math.max(1, Math.min(workAreaPhys.h, Math.round((maxY - nextOriginY) * dpr)));
 
     emitLayoutIfChanged(nextWinPhysX, nextWinPhysY, nextWinPhysW, nextWinPhysH, interactiveRects, visualRects);
-  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, isPillExpanded, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
+  }, [config.companion, config.topPill, isAnyDragging, isAnyFullModalOpen, isCompanionRadialMenuOpen, isDashboardReady, isFloatingNotesOnly, isPillExpanded, topPillLayout.locked, windowOriginCss.x, windowOriginCss.y, workAreaPhys]);
 
   const syncOverlayFocusable = useCallback((focusable: boolean) => {
     if (!isTauriDesktop()) return;
@@ -629,7 +630,7 @@ export default function OverlayPage() {
   const workCssW = Math.max(320, Math.round(workAreaPhys.w / dpr));
   const workCssH = Math.max(240, Math.round(workAreaPhys.h / dpr));
   const activeOrigin =
-    isAnyFullModalOpen || isAnyDragging || isPillExpanded || isCompanionRadialMenuOpen || isFloatingNotesOnly
+    isAnyFullModalOpen || isAnyDragging || !topPillLayout.locked || isPillExpanded || isCompanionRadialMenuOpen || isFloatingNotesOnly
       ? { x: 0, y: 0 }
       : windowOriginCss;
 

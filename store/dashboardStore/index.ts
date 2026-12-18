@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { DashboardState, CustomAlarmSound } from './types';
+import { DashboardState, CustomAlarmSound, Roadmap } from './types';
 import { getLocalDateString } from '@/utils/date';
 import { filterActiveDeadlines, mergeDailyTimes } from './helpers';
 import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/lib/grindBotEngine';
@@ -139,6 +139,19 @@ const queueDailyRoutineAction = (action: any) => {
 };
 
 // Roadmaps 
+let inFlightRoadmapsFetch: Promise<void> | null = null;
+let lastRoadmapsFetchAt = 0;
+
+export const isDefaultSeedRoadmapList = (list: Roadmap[] | undefined | null): boolean => {
+    if (!Array.isArray(list) || list.length === 0) return true;
+    if (list.length !== 1) return false;
+    const only = list[0];
+    if (!only) return true;
+    if (only.id === 'default-roadmap-id') return true;
+    if (only.id === 'default' && (!Array.isArray(only.nodes) || only.nodes.length === 0)) return true;
+    return false;
+};
+
 export const syncRoadmapsQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
@@ -784,6 +797,70 @@ export const useDashboardStore = create<DashboardState>()(
 
       roadmaps: [{ id: 'default-roadmap-id', name: 'My Personal Goals', targetDate: '2026-12-31', nodes: [{ id: 'node-seed-1', title: 'Core Objective 1', description: 'Primary milestone focus area', status: 'in-progress', subItems: [{ id: 'node-seed-1-1', title: 'Action Item A', status: 'completed' }, { id: 'node-seed-1-2', title: 'Action Item B', status: 'pending' }] }, { id: 'node-seed-2', title: 'Core Objective 2', description: 'Secondary milestone focus area', status: 'pending', subItems: [{ id: 'node-seed-2-1', title: 'Sub-task Alpha', status: 'pending' }] }] }],
       setRoadmaps: (roadmaps) => set((state) => { queueRoadmapAction({ type: 'REPLACE_ALL', roadmaps }); return { roadmaps }; }),
+      fetchRoadmaps: async (force = false) => {
+        if (typeof window === 'undefined' || isDemoSessionActive()) return;
+        if (!navigator.onLine) return;
+        const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
+        if (!token) return;
+        if (inFlightRoadmapsFetch) return inFlightRoadmapsFetch;
+
+        const queueStr = localStorage.getItem('roadmaps_offline_queue');
+        if (queueStr) {
+          try {
+            const parsedQueue = JSON.parse(queueStr);
+            if (Array.isArray(parsedQueue) && parsedQueue.length > 0) {
+              await syncRoadmapsQueue();
+              if (localStorage.getItem('roadmaps_offline_queue')) return;
+            }
+          } catch {
+            /* ignore malformed queue */
+          }
+        }
+
+        if (!force && Date.now() - lastRoadmapsFetchAt < 10_000) return;
+
+        inFlightRoadmapsFetch = (async () => {
+          try {
+            const res = await fetch(`/api/roadmap?t=${Date.now()}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+            });
+            if (!res.ok) return;
+            lastRoadmapsFetchAt = Date.now();
+            const json = await res.json().catch(() => null);
+            const cloudRoadmaps = json?.data?.roadmaps;
+            if (!json?.success || !Array.isArray(cloudRoadmaps)) return;
+            if (json?.data?.lastModified) {
+              setSyncLastModified(Number(json.data.lastModified));
+            }
+            if (cloudRoadmaps.length === 0) return;
+
+            setSyncingFromCloud(true);
+            try {
+              set((state) => {
+                const cloudIds = new Set(cloudRoadmaps.map((r: Roadmap) => r.id));
+                const unsyncedLocals = (state.roadmaps || []).filter(
+                  (r) =>
+                    !cloudIds.has(r.id) &&
+                    r.syncStatus &&
+                    r.syncStatus !== 'synced' &&
+                    r.id !== 'default-roadmap-id' &&
+                    !(r.id === 'default' && (!Array.isArray(r.nodes) || r.nodes.length === 0)),
+                );
+                return { roadmaps: [...cloudRoadmaps, ...unsyncedLocals] };
+              });
+            } finally {
+              setSyncingFromCloud(false);
+            }
+          } catch (e) {
+            console.warn('Failed to fetch roadmaps from DB', e);
+          } finally {
+            inFlightRoadmapsFetch = null;
+          }
+        })();
+
+        return inFlightRoadmapsFetch;
+      },
       toggleRoadmapPinSync: (roadmapId) => set((state) => {
         const updated = (state.roadmaps || []).map((r) =>
           r.id === roadmapId ? { ...r, isPinnedSync: !(r.isPinnedSync !== false), updatedAt: Date.now() } : r
