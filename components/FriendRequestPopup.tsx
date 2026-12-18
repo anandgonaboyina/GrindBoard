@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { UserPlus, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 
 export default function FriendRequestPopup() {
   const [pendingCount, setPendingCount] = useState(0);
@@ -16,20 +17,27 @@ export default function FriendRequestPopup() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
       try {
-        const res = await fetch('/api/friends', {
-          headers: { 'Authorization': `Bearer ${token}` },
-          cache: 'no-store'
-        });
-        
-        if (res.status === 401) {
+        const result = await dedupJsonFetch(
+          `api:friends:${token.slice(-12)}`,
+          async () => {
+            const res = await fetch('/api/friends', {
+              headers: { 'Authorization': `Bearer ${token}` },
+              cache: 'no-store',
+            });
+            const data = await res.json().catch(() => null);
+            return { status: res.status, ok: res.ok, data };
+          },
+          15_000,
+        );
+
+        if (result.status === 401) {
           localStorage.removeItem('dashboard_sync_token');
-          window.location.reload();
+          window.location.replace('/');
           return;
         }
-        
-        const data = await res.json();
 
-        if (res.ok && data.pendingRequests && data.pendingRequests.length > 0) {
+        const data = result.data;
+        if (result.ok && data?.pendingRequests && data.pendingRequests.length > 0) {
           setPendingCount(data.pendingRequests.length);
           setIsVisible(true);
         }

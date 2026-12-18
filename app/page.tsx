@@ -312,7 +312,6 @@ export default function CloudLogin() {
       isTauriDesktop();
     setIsDesktopExe(inTauri);
 
-    router.prefetch('/dashboard');
     const token = localStorage.getItem('dashboard_token');
     const syncToken = localStorage.getItem('dashboard_sync_token');
     const role = localStorage.getItem('dashboard_role');
@@ -321,13 +320,13 @@ export default function CloudLogin() {
       if (role === 'admin') {
         if (inTauri) {
           void tauriInvoke('open_admin_window');
-          router.push('/dashboard');
+          router.replace('/dashboard');
         } else {
-          router.push('/admin');
+          router.replace('/admin');
         }
         return;
       } else if (syncToken && syncToken !== 'null') {
-        router.push('/dashboard');
+        router.replace('/dashboard');
         return;
       } else {
         localStorage.removeItem('dashboard_token');
@@ -335,6 +334,8 @@ export default function CloudLogin() {
         localStorage.removeItem('dashboard_username');
       }
     }
+
+    router.prefetch('/dashboard');
 
     if (!inTauri && typeof window !== 'undefined' && window.location.search.includes('mode=register')) {
       setAuthModalMode('register');

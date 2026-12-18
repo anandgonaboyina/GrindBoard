@@ -7,6 +7,7 @@ import { X, Trophy, CalendarDays, Sliders, Target, Calendar, Hourglass, Palette 
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import type { GrindTarget } from '@/store/dashboardStore/types';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 import {
   broadcastOverlayMessage,
   isTauriDesktop,
@@ -216,7 +217,9 @@ export default function GrindBot({
   } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef(false);
-  const wasDraggedRef = useRef(false);
+  const didDragRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const dragSessionRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -401,12 +404,19 @@ export default function GrindBot({
         const token = !inDemo ? (localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token')) : null;
         if (!token && !inDemo) return;
         const offset = new Date().getTimezoneOffset();
-        const res = await fetch(`/api/leaderboard?offset=${offset}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          cache: 'no-store',
-        });
-        if (!res.ok) return;
-        const json = await res.json();
+        const json = await dedupJsonFetch(
+          `api:leaderboard:${offset}:${inDemo ? 'demo' : 'auth'}`,
+          async () => {
+            const res = await fetch(`/api/leaderboard?offset=${offset}`, {
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+              cache: 'no-store',
+            });
+            if (!res.ok) return null;
+            return res.json();
+          },
+          15_000,
+        );
+        if (!json) return;
         if (Array.isArray(json.leaderboard)) {
           const rows = inDemo
             ? [...json.leaderboard.filter((u: any) => !u.isMe), { id: 'demo-visitor-me', isMe: true, todayFocused: todayMins }]
@@ -717,12 +727,20 @@ export default function GrindBot({
   useEffect(() => {
     if (!isDraggingCompanion) return;
     const cancelDragOnBlur = () => {
+      dragCleanupRef.current?.();
       dragSessionRef.current = null;
       setDragPreviewPos(null);
       setIsDraggingCompanion(false);
-      wasDraggedRef.current = false;
+      didDragRef.current = false;
+      suppressNextClickRef.current = false;
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
+      }
       if (isOverlayMode) {
         onDragActiveChange?.(false);
+        if (isTauriDesktop()) {
+          void tauriInvoke('set_overlay_drag_lock', { locked: false });
+        }
       }
     };
     window.addEventListener('blur', cancelDragOnBlur);
@@ -744,16 +762,18 @@ export default function GrindBot({
   const clampDesktopPos = (x: number, y: number) => {
     const padX = Math.max(116, activeDesktopPx + 24);
     const padY = Math.max(140, activeDesktopPx + 48);
+    const rawOverlayW = overlayWorkAreaCss?.width || 0;
+    const rawOverlayH = overlayWorkAreaCss?.height || 0;
+    const rawWinW = typeof window !== 'undefined' ? window.innerWidth : 0;
+    const rawWinH = typeof window !== 'undefined' ? window.innerHeight : 0;
+    const fallbackW = typeof window !== 'undefined' ? Math.max(320, window.screen?.availWidth || 1920) : 1920;
+    const fallbackH = typeof window !== 'undefined' ? Math.max(240, window.screen?.availHeight || 1040) : 1040;
     const viewW = isOverlayMode
-      ? (overlayWorkAreaCss?.width || 1920)
-      : typeof window !== 'undefined'
-        ? window.innerWidth
-        : 1020;
+      ? Math.max(320, rawOverlayW > 200 ? rawOverlayW : fallbackW)
+      : Math.max(320, rawWinW > 200 ? rawWinW : fallbackW);
     const viewH = isOverlayMode
-      ? (overlayWorkAreaCss?.height || 1040)
-      : typeof window !== 'undefined'
-        ? window.innerHeight
-        : 840;
+      ? Math.max(240, rawOverlayH > 200 ? rawOverlayH : fallbackH)
+      : Math.max(240, rawWinH > 200 ? rawWinH : fallbackH);
     const maxW = Math.max(120, viewW - padX);
     const maxH = Math.max(140, viewH - padY);
     return {
@@ -805,104 +825,177 @@ export default function GrindBot({
   const handleCompanionPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     clearLongPressTimer();
+    dragCleanupRef.current?.();
     longPressTriggeredRef.current = false;
-    wasDraggedRef.current = false;
+    didDragRef.current = false;
 
     const nudgeX = pointDelta?.x ?? 0;
     const nudgeY = pointDelta?.y ?? 0;
     const rect = companionRef.current?.getBoundingClientRect();
-    dragSessionRef.current = {
+    const anchorX = isOverlayMode
+      ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
+      : (demoDefaultDesktopPos ?? resolvedDesktopPos).x;
+    const anchorY = isOverlayMode
+      ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
+      : (demoDefaultDesktopPos ?? resolvedDesktopPos).y;
+
+    const sess = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      startElemX:
-        (isOverlayMode
-          ? (overlayAnchorPos?.x ?? (companionOverlayLayout.x ?? (rect ? rect.left : 0)))
-          : (demoDefaultDesktopPos ?? resolvedDesktopPos).x) + nudgeX,
-      startElemY:
-        (isOverlayMode
-          ? (overlayAnchorPos?.y ?? (companionOverlayLayout.y ?? (rect ? rect.top : 0)))
-          : (demoDefaultDesktopPos ?? resolvedDesktopPos).y) + nudgeY,
+      startElemX: anchorX + nudgeX,
+      startElemY: anchorY + nudgeY,
     };
+    dragSessionRef.current = sess;
 
+    const targetEl = e.currentTarget;
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      targetEl.setPointerCapture(e.pointerId);
     } catch {
       /* ignore if synthetic event */
+    }
+
+    if (!isMobile) {
+      e.preventDefault();
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = true;
+      }
+      if (isOverlayMode && isTauriDesktop()) {
+        void tauriInvoke('set_overlay_drag_lock', { locked: true });
+      }
     }
 
     // Support touch long-press only when touch-tapped; desktop mouse uses right-click for menu so direct drag is instant
     if (e.pointerType === 'touch') {
       longPressTimerRef.current = setTimeout(() => {
-        if (!wasDraggedRef.current) {
+        if (!didDragRef.current) {
           longPressTriggeredRef.current = true;
           openRadialMenuNow();
         }
       }, 420);
     }
-  };
 
-  const handleCompanionPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const sess = dragSessionRef.current;
-    if (!sess || sess.pointerId !== e.pointerId) return;
-    const dx = isOverlayMode ? e.screenX - sess.startScreenX : e.clientX - sess.startClientX;
-    const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
-    const dist = Math.hypot(dx, dy);
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowUp);
+      dragCleanupRef.current = null;
+    };
 
-    if (!isMobile && !effectiveLocked && !longPressTriggeredRef.current) {
-      if (dist > 4) {
-        clearLongPressTimer();
-        if (!wasDraggedRef.current) {
-          setIsDraggingCompanion(true);
-          if (isOverlayMode) {
-            onDragActiveChange?.(true);
+    const onWindowMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== sess.pointerId) return;
+      const dx = isOverlayMode ? ev.screenX - sess.startScreenX : ev.clientX - sess.startClientX;
+      const dy = isOverlayMode ? ev.screenY - sess.startScreenY : ev.clientY - sess.startClientY;
+      const dist = Math.hypot(dx, dy);
+
+      if (!isMobile && !effectiveLocked && !longPressTriggeredRef.current) {
+        if (dist >= 6) {
+          clearLongPressTimer();
+          if (!didDragRef.current) {
+            didDragRef.current = true;
+            suppressNextClickRef.current = true;
+            setIsDraggingCompanion(true);
+            if (isOverlayMode) {
+              onDragActiveChange?.(true);
+            }
           }
+          // Dragging the companion aside during idle_alert squeezes & snoozes the idle overlay
+          if (idlePointingRef.current || pointDelta || (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert')) {
+            triggerCompanionSqueeze();
+          }
+          const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
+          setDragPreviewPos(clamped);
         }
-        // Dragging the companion aside during idle_alert squeezes & snoozes the idle overlay
-        if (idlePointingRef.current || pointDelta || (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert')) {
-          triggerCompanionSqueeze();
-        }
-        wasDraggedRef.current = true;
-        const clamped = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
-        setDragPreviewPos(clamped);
+      } else if (dist > 10) {
+        clearLongPressTimer();
       }
-    } else if (dist > 10) {
+    };
+
+    const onWindowUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== sess.pointerId) return;
       clearLongPressTimer();
-    }
+      cleanup();
+
+      const wasDragged = didDragRef.current;
+      if (wasDragged && !isMobile && !effectiveLocked) {
+        const dx = isOverlayMode ? ev.screenX - sess.startScreenX : ev.clientX - sess.startClientX;
+        const dy = isOverlayMode ? ev.screenY - sess.startScreenY : ev.clientY - sess.startClientY;
+        const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
+        updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y, locked: false });
+        setGrindBotDesktopPos({ x: finalPos.x, y: finalPos.y });
+        setDragPreviewPos(null);
+      }
+
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
+      }
+      if (isOverlayMode && isTauriDesktop()) {
+        void tauriInvoke('set_overlay_drag_lock', { locked: false });
+        onDragActiveChange?.(false);
+      }
+      setIsDraggingCompanion(false);
+      dragSessionRef.current = null;
+
+      try {
+        if (targetEl.hasPointerCapture(ev.pointerId)) {
+          targetEl.releasePointerCapture(ev.pointerId);
+        }
+      } catch {
+        /* ignore */
+      }
+
+      if (wasDragged) {
+        suppressNextClickRef.current = true;
+        setTimeout(() => {
+          didDragRef.current = false;
+          suppressNextClickRef.current = false;
+          longPressTriggeredRef.current = false;
+        }, 120);
+      } else {
+        didDragRef.current = false;
+        suppressNextClickRef.current = false;
+      }
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowUp);
   };
 
-  const handleCompanionPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    clearLongPressTimer();
-    if (wasDraggedRef.current && !isMobile && !effectiveLocked) {
-      const sess = dragSessionRef.current;
-      if (sess) {
-        const dx = isOverlayMode ? e.screenX - sess.startScreenX : e.clientX - sess.startClientX;
-        const dy = isOverlayMode ? e.screenY - sess.startScreenY : e.clientY - sess.startClientY;
-        const finalPos = clampDesktopPos(sess.startElemX + dx, sess.startElemY + dy);
-        updateCompanionOverlayLayout({ ...companionOverlayLayout, x: finalPos.x, y: finalPos.y });
-        setGrindBotDesktopPos({ x: finalPos.x, y: finalPos.y });
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
       }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isDraggingCompanion) return;
+    const cancelDragOnBlur = () => {
+      dragCleanupRef.current?.();
+      dragSessionRef.current = null;
       setDragPreviewPos(null);
-    }
-    setIsDraggingCompanion(false);
-    if (isOverlayMode) {
-      onDragActiveChange?.(false);
-    }
-    dragSessionRef.current = null;
-    setTimeout(() => {
-      wasDraggedRef.current = false;
-      longPressTriggeredRef.current = false;
-    }, 0);
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+      setIsDraggingCompanion(false);
+      didDragRef.current = false;
+      suppressNextClickRef.current = false;
+      if (typeof window !== 'undefined') {
+        (window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING = false;
       }
-    } catch {
-      /* ignore */
-    }
-  };
+      if (isOverlayMode) {
+        if (isTauriDesktop()) {
+          void tauriInvoke('set_overlay_drag_lock', { locked: false });
+        }
+        onDragActiveChange?.(false);
+      }
+    };
+    window.addEventListener('blur', cancelDragOnBlur);
+    return () => window.removeEventListener('blur', cancelDragOnBlur);
+  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
 
   const triggerEffectiveTimer = (mins: number, targetId?: string, targetTitle?: string) => {
     if (isOverlayMode) {
@@ -971,7 +1064,10 @@ export default function GrindBot({
           style={{
             ...(Object.keys(wrapperStyle).length > 0 ? wrapperStyle : {}),
             background: 'transparent',
-          }}
+            touchAction: 'none',
+            WebkitUserDrag: 'none',
+          } as React.CSSProperties}
+          draggable={false}
           className={`${isOverlayMode ? 'relative pointer-events-auto select-none w-fit h-fit bg-transparent' : 'fixed bg-transparent'} flex flex-col items-center gap-1.5 ${
             isDraggingCompanion ? 'z-[9850]' : radialMenuState ? 'z-[9985]' : 'z-[9700]'
           } ${
@@ -1010,18 +1106,19 @@ export default function GrindBot({
           {/* Companion Clickable Body (Click: System or Squeeze | Right-click: Menu | Unlocked: Direct Drag) */}
           <button
             type="button"
+            draggable={false}
             onPointerDown={handleCompanionPointerDown}
-            onPointerMove={handleCompanionPointerMove}
-            onPointerUp={handleCompanionPointerUp}
-            onPointerCancel={handleCompanionPointerUp}
             onContextMenu={(e) => {
               e.preventDefault();
               openRadialMenuNow();
             }}
-            onClick={() => {
-              if (longPressTriggeredRef.current || wasDraggedRef.current) {
+            onClick={(e) => {
+              if (longPressTriggeredRef.current || didDragRef.current || suppressNextClickRef.current) {
+                e.preventDefault();
+                e.stopPropagation();
                 longPressTriggeredRef.current = false;
-                wasDraggedRef.current = false;
+                didDragRef.current = false;
+                suppressNextClickRef.current = false;
                 return;
               }
               if (effectiveIdleConfig.enabled && idleState.phase === 'idle_alert') {
@@ -1030,7 +1127,13 @@ export default function GrindBot({
               }
               setEffectiveGrindBotOpen(true);
             }}
-            style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', background: 'transparent' }}
+            style={{
+              WebkitTouchCallout: 'none',
+              WebkitUserSelect: 'none',
+              WebkitUserDrag: 'none',
+              touchAction: 'none',
+              background: 'transparent',
+            } as React.CSSProperties}
             className={`relative group active:scale-95 transition-transform focus:outline-none touch-none select-none bg-transparent border-0 p-0 appearance-none ${
               !isMobile && !effectiveLocked
                 ? 'cursor-grab active:cursor-grabbing'

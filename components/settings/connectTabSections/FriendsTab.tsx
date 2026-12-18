@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, memo } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 import { Search, RefreshCw, BarChart2, Check, X, Calendar, Settings, Sparkles, Users, UserPlus, UserX } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Timetable from '@/components/Timetable'; // Adjust import paths
@@ -154,9 +155,17 @@ const FriendsTab = memo(function FriendsTab({ setPendingRequestsCount, setConfir
     }
     setIsFriendsLoading(true);
     try {
-      const res = await fetch('/api/friends', { headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store' });
-      const data = await res.json();
-      if (res.ok) {
+      const result = await dedupJsonFetch(
+        `api:friends:${token.slice(-12)}`,
+        async () => {
+          const res = await fetch('/api/friends', { headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store' });
+          const data = await res.json().catch(() => null);
+          return { status: res.status, ok: res.ok, data };
+        },
+        15_000,
+      );
+      const data = result.data;
+      if (result.ok && data) {
         setFriends((data.acceptedFriends || []).filter((f: any) => f && f.user));
         const pRequests = (data.pendingRequests || []).filter((r: any) => r && r.user);
         setPendingRequests(pRequests);

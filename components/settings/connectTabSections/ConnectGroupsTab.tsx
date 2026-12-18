@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 import { Users, Search, Plus, Trash, Trash2, Check, X, ShieldAlert, ArrowLeft, ArrowRight, Edit2, Settings, Info, Clock, Sparkles, Flame, WifiOff, Calendar, Lock, Copy, CopyCheck, ChevronUp, ChevronDown, CheckCircle2 } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from '@/components/ConfirmationModal';
@@ -262,15 +263,29 @@ export default React.memo(function ConnectGroupsTab() {
     }
 
     try {
-      const [groupsRes, requestsRes] = await Promise.all([
-        fetch('/api/groups', { headers: { 'Authorization': `Bearer ${token}` } }),
-        fetch('/api/groups/requests', { headers: { 'Authorization': `Bearer ${token}` } })
+      const [groupsData, reqResult] = await Promise.all([
+        dedupJsonFetch(
+          `api:groups:${token.slice(-12)}`,
+          async () => {
+            const res = await fetch('/api/groups', { headers: { 'Authorization': `Bearer ${token}` } });
+            return res.ok ? res.json() : null;
+          },
+          15_000,
+        ),
+        dedupJsonFetch(
+          `api:groups:requests:${token.slice(-12)}`,
+          async () => {
+            const res = await fetch('/api/groups/requests', { headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store' });
+            const data = await res.json().catch(() => null);
+            return { status: res.status, ok: res.ok, data };
+          },
+          15_000,
+        ),
       ]);
 
-      const groupsData = await groupsRes.json();
-      const requestsData = await requestsRes.json();
+      const requestsData = reqResult?.data;
 
-      if (groupsData.groups) {
+      if (groupsData?.groups) {
         setGroups(groupsData.groups);
         setUserGroups(groupsData.groups);
       }

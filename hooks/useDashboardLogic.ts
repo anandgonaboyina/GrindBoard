@@ -146,8 +146,11 @@ export function useDashboardLogic(isMobile: boolean, _hasHydrated: boolean) {
   useEffect(() => {
     if (!_hasHydrated) return;
 
-    const autoOpen = useDashboardStore.getState().autoOpenCountdowns;
-    if (autoOpen !== false) useDashboardStore.getState().setIsMobileCountdownsVisible(true);
+    const st = useDashboardStore.getState();
+    const autoOpen = st.autoOpenCountdowns;
+    if (autoOpen !== false && !st.isMobileCountdownsVisible) {
+      useDashboardStore.setState({ isMobileCountdownsVisible: true });
+    }
   }, [_hasHydrated]);
 
   // --- Auto Wallpaper Rollover Timer ---

@@ -889,9 +889,16 @@ export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
         dailyTimes: mergeDailyTimes(localState.dailyTimes || {}, cloudState.dailyTimes || {}),
       };
       // If the user explicitly mutated while offline/unhydrated, preserve local cache over defaults only if local had real baseline
+      const isCompanionDraggingNow =
+        typeof window !== 'undefined' &&
+        Boolean((window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING);
       const finalState: any = hasUserMutated && lastSavedValue !== null
         ? { ...baseMerged, ...localState, history: baseMerged.history, dailyTimes: baseMerged.dailyTimes }
-        : { ...currentState, ...baseMerged };
+        : {
+            ...currentState,
+            ...baseMerged,
+            ...(isCompanionDraggingNow ? { grindBotDesktopPos: currentState.grindBotDesktopPos } : {}),
+          };
 
       const transientKeys = ['isQuotePopupOpen', 'currentQuote', 'awayFromFocusStartedAt', 'snoozedUntil', 'isTaskManagerOpen', 'isStatsOpen', 'isTasksModalOpen', 'isTimetableModalOpen', 'isLeaderboardModalOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'settingsActiveTab', 'connectInitialTab', 'isHidden', 'isPanicHidden'];
       const cleanState: any = { ...finalState };
@@ -1200,7 +1207,13 @@ export const fileStorage = createJSONStorage(() => ({
 
               const cloudStr = JSON.stringify({ version: 2, state: mergedState });
               writeDashboardLocalWithBackup(cloudStr);
-              if (cloudState.grindBotDesktopPos !== undefined || cloudState.grindBotLocked !== undefined) {
+              const isCompanionDraggingNow =
+                Boolean((window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING);
+              if (
+                !isCompanionDraggingNow &&
+                !hasUserMutated &&
+                (cloudState.grindBotDesktopPos !== undefined || cloudState.grindBotLocked !== undefined)
+              ) {
                 try {
                   localStorage.setItem(
                     'grindboard_companion_overlay_layout_v2',

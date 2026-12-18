@@ -240,6 +240,20 @@ export async function POST(request: Request) {
 
     if (!body) return NextResponse.json({ error: 'No data provided' }, { status: 400 });
 
+    const isEmptyReadOnlyHistoryPing =
+      Boolean(incrementHistory) &&
+      !isFullSync &&
+      modifiedCollections.length === 0 &&
+      Object.keys(body || {}).length === 0;
+
+    if (isEmptyReadOnlyHistoryPing) {
+      const latestStats = await db.collection('Stats').findOne({ userId: user.userId });
+      return NextResponse.json({
+        success: true,
+        updatedHistory: latestStats?.history || {},
+      });
+    }
+
     const fetchAll = isFullSync || body?.forceSync || modifiedCollections.length === 0;
 
     // We still fetch collections to resolve 409 Conflicts cleanly, 

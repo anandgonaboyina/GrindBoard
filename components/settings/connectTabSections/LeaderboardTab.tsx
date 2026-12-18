@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Trophy, Info, RefreshCw, WifiOff, Clock, ShieldAlert, Flame, Search, Sparkles, X } from 'lucide-react';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 import { useIsMobile } from '@/hooks';
 import { getLocalDateString } from '@/utils/date';
 import { LeaderboardInfo } from '@/components/modals/info/LeaderboardInfo';
@@ -274,11 +275,17 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
       const inDemo = isDemoMode || isDemoSessionActive();
       const token = !inDemo ? localStorage.getItem('dashboard_sync_token') : null;
       const offset = new Date().getTimezoneOffset();
-      const res = await fetch(`/api/leaderboard?offset=${offset}`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
-      });
-      const data = await res.json();
-      if (res.ok && data.leaderboard) {
+      const data = await dedupJsonFetch(
+        `api:leaderboard:${offset}:${inDemo ? 'demo' : 'auth'}`,
+        async () => {
+          const res = await fetch(`/api/leaderboard?offset=${offset}`, {
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+          });
+          return res.ok ? res.json() : null;
+        },
+        15_000,
+      );
+      if (data?.leaderboard) {
         setLeaderboardData(data.leaderboard);
       }
     } catch (e) {} finally {

@@ -53,6 +53,7 @@ import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
 import { isTauriDesktop, useWallpaperOccluded } from "@/lib/desktopOverlay";
+import { dedupJsonFetch } from "@/lib/dedupFetch";
 import { setSyncingFromCloud } from "@/store/dashboardStore/sync";
 
 export default function Dashboard() {
@@ -208,11 +209,17 @@ export default function Dashboard() {
         const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
         if (!token) return;
         try {
-          const res = await fetch('/api/countdowns', {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
-          const json = await res.json();
-          if (json.success && json.data?.countdowns) {
+          const json = await dedupJsonFetch(
+            `api:countdowns:${token.slice(-12)}`,
+            async () => {
+              const res = await fetch('/api/countdowns', {
+                headers: { 'Authorization': `Bearer ${token}` },
+              });
+              return res.ok ? res.json() : null;
+            },
+            15_000,
+          );
+          if (json?.success && json.data?.countdowns) {
             setSyncingFromCloud(true);
             try {
               useDashboardStore.setState({ countdowns: json.data.countdowns });

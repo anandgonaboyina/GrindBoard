@@ -31,6 +31,8 @@ interface SettingsState {
 // ----------------------------------------------------------------------
 let hasFetchedSettingsFromCloud = false;
 let hasUserMutatedSettings = false;
+let inFlightSettingsFetch: Promise<void> | null = null;
+let lastSettingsFetchAt = 0;
 
 export const syncSettingsQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
@@ -165,40 +167,49 @@ export const useSettingsStore = create<SettingsState>()(
 
             fetchSettings: async () => {
                 if (isDemoSessionActive()) return;
+                if (inFlightSettingsFetch) return inFlightSettingsFetch;
+                if (Date.now() - lastSettingsFetchAt < 15_000 && hasFetchedSettingsFromCloud) return;
                 if (typeof window !== 'undefined' && !navigator.onLine) return;
                 const token = localStorage.getItem('dashboard_sync_token');
                 if (!token) return;
 
-                try {
-                    const res = await fetch(`/api/settings?t=${Date.now()}`, {
-                        headers: { 'Authorization': `Bearer ${token}` },
-                        cache: 'no-store'
-                    });
+                inFlightSettingsFetch = (async () => {
+                    try {
+                        const res = await fetch(`/api/settings?t=${Date.now()}`, {
+                            headers: { 'Authorization': `Bearer ${token}` },
+                            cache: 'no-store'
+                        });
 
-                    if (res.ok) {
-                        const json = await res.json();
-                        hasFetchedSettingsFromCloud = true;
-                        if (json.success && json.data) {
-                            const cloudModified = json.data.lastModified || 0;
-                            const localModified = get().lastModified || 0;
+                        if (res.ok) {
+                            const json = await res.json();
+                            hasFetchedSettingsFromCloud = true;
+                            lastSettingsFetchAt = Date.now();
+                            if (json.success && json.data) {
+                                const cloudModified = json.data.lastModified || 0;
+                                const localModified = get().lastModified || 0;
 
-                            // Protect local un-synced data, only accept cloud if strictly newer
-                            if (cloudModified >= localModified || !hasUserMutatedSettings) {
-                                set({
-                                    wallpaper: json.data.wallpaper ?? get().wallpaper,
-                                    theme: json.data.theme ?? get().theme,
-                                    hideConfig: json.data.hideConfig ?? get().hideConfig,
-                                    lastModified: cloudModified
-                                });
-                            } else {
-                                // Local is genuinely newer from user edits: flush offline queue/state up
-                                await syncSettingsQueue();
+                                // Protect local un-synced data, only accept cloud if strictly newer
+                                if (cloudModified >= localModified || !hasUserMutatedSettings) {
+                                    set({
+                                        wallpaper: json.data.wallpaper ?? get().wallpaper,
+                                        theme: json.data.theme ?? get().theme,
+                                        hideConfig: json.data.hideConfig ?? get().hideConfig,
+                                        lastModified: cloudModified
+                                    });
+                                } else {
+                                    // Local is genuinely newer from user edits: flush offline queue/state up
+                                    await syncSettingsQueue();
+                                }
                             }
                         }
+                    } catch (e) {
+                        console.error("Failed to fetch settings from DB:", e);
+                    } finally {
+                        inFlightSettingsFetch = null;
                     }
-                } catch (e) {
-                    console.error("Failed to fetch settings from DB:", e);
-                }
+                })();
+
+                return inFlightSettingsFetch;
             }
         }),
         {

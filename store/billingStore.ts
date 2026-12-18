@@ -223,7 +223,7 @@ export const useBillingStore = create<BillingStoreState>((set, get) => ({
     if (inFlightBillingPromise) return inFlightBillingPromise;
 
     const now = Date.now();
-    if (!force && get().loaded && now - get().lastFetchedAt < 10_000) {
+    if (!force && get().loaded && now - get().lastFetchedAt < 60_000) {
       return;
     }
 

@@ -9,6 +9,12 @@ try {
   console.warn('Could not set custom DNS servers:', e);
 }
 
+declare global {
+  var _mongoResolvedUriPromise: Promise<string> | undefined;
+  var _mongoClientPromise: Promise<MongoClient> | undefined;
+  var mongoose: { conn: typeof import('mongoose') | null; promise: Promise<typeof import('mongoose')> | null } | undefined;
+}
+
 // Helper to resolve mongodb+srv URIs using DNS-over-HTTPS (DoH)
 async function resolveMongoSrv(uri: string): Promise<string> {
   if (!uri.startsWith('mongodb+srv://')) return uri;
@@ -30,7 +36,7 @@ async function resolveMongoSrv(uri: string): Promise<string> {
       const res = await fetch(srvUrlCf, { headers: { 'accept': 'application/dns-json' } });
       const data = await res.json();
       if (data.Answer && data.Answer.length > 0) srvAnswer = data.Answer;
-    } catch (err) {
+    } catch {
       console.warn('Cloudflare DoH SRV resolution failed, trying Google...');
     }
 
@@ -39,7 +45,7 @@ async function resolveMongoSrv(uri: string): Promise<string> {
         const res = await fetch(srvUrlGg);
         const data = await res.json();
         if (data.Answer && data.Answer.length > 0) srvAnswer = data.Answer;
-      } catch (err) { }
+      } catch { }
     }
 
     if (!srvAnswer || srvAnswer.length === 0) throw new Error('Failed to resolve SRV records');
@@ -60,14 +66,14 @@ async function resolveMongoSrv(uri: string): Promise<string> {
       const res = await fetch(txtUrlCf, { headers: { 'accept': 'application/dns-json' } });
       const data = await res.json();
       if (data.Answer && data.Answer.length > 0) txtAnswer = data.Answer;
-    } catch (err) { }
+    } catch { }
 
     if (!txtAnswer) {
       try {
         const res = await fetch(txtUrlGg);
         const data = await res.json();
         if (data.Answer && data.Answer.length > 0) txtAnswer = data.Answer;
-      } catch (err) { }
+      } catch { }
     }
 
     let txtOptions = '';
@@ -90,31 +96,35 @@ async function resolveMongoSrv(uri: string): Promise<string> {
 
 const uri = process.env.DATABASE_URL || 'mongodb://127.0.0.1:27017/productivedashboard';
 
+function getResolvedMongoUri(): Promise<string> {
+  if (!uri.startsWith('mongodb+srv://')) {
+    return Promise.resolve(uri);
+  }
+  if (!global._mongoResolvedUriPromise) {
+    global._mongoResolvedUriPromise = resolveMongoSrv(uri).catch((err) => {
+      global._mongoResolvedUriPromise = undefined;
+      throw err;
+    });
+  }
+  return global._mongoResolvedUriPromise;
+}
+
 // ---------------------------------------------------------
 // 1. LEGACY NATIVE MONGODB (For Login, Store, etc.)
 // ---------------------------------------------------------
-let client: MongoClient;
-let clientPromise: Promise<MongoClient>;
-
-declare global {
-  var _mongoClientPromise: Promise<MongoClient> | undefined;
-  var mongoose: any;
-}
-
 const connectClient = async (): Promise<MongoClient> => {
-  const resolvedUri = await resolveMongoSrv(uri);
-  client = new MongoClient(resolvedUri, {});
+  const resolvedUri = await getResolvedMongoUri();
+  const client = new MongoClient(resolvedUri, {});
   return client.connect();
 };
 
-if (process.env.NODE_ENV === 'development') {
-  if (!global._mongoClientPromise) {
-    global._mongoClientPromise = connectClient();
-  }
-  clientPromise = global._mongoClientPromise;
-} else {
-  clientPromise = connectClient();
+if (!global._mongoClientPromise) {
+  global._mongoClientPromise = connectClient().catch((err) => {
+    global._mongoClientPromise = undefined;
+    throw err;
+  });
 }
+const clientPromise: Promise<MongoClient> = global._mongoClientPromise;
 
 // ---------------------------------------------------------
 // 2. NEW MONGOOSE CONNECTION (For Settings, Timetable, Tasks)
@@ -125,21 +135,33 @@ if (!cached) {
 }
 
 export async function dbConnect() {
-  if (cached.conn) return cached.conn;
-
-  if (!cached.promise) {
-    const resolvedUri = await resolveMongoSrv(uri);
-    cached.promise = mongoose.connect(resolvedUri, { bufferCommands: false }).then((mongooseInstance) => {
-      return mongooseInstance;
-    });
+  if (cached!.conn && mongoose.connection.readyState === 1) {
+    return cached!.conn;
   }
+
+  // Assign promise synchronously before any await so concurrent cold-start routes share one connection
+  if (!cached!.promise) {
+    cached!.promise = (async () => {
+      const resolvedUri = await getResolvedMongoUri();
+      const instance = await mongoose.connect(resolvedUri, { bufferCommands: false });
+      if (mongoose.connection.readyState !== 1) {
+        await mongoose.connection.asPromise();
+      }
+      return instance;
+    })();
+  }
+
   try {
-    cached.conn = await cached.promise;
+    cached!.conn = await cached!.promise;
+    if (mongoose.connection.readyState !== 1) {
+      await mongoose.connection.asPromise();
+    }
   } catch (e) {
-    cached.promise = null;
+    cached!.promise = null;
+    cached!.conn = null;
     throw e;
   }
-  return cached.conn;
+  return cached!.conn;
 }
 
 // Ensure default export is clientPromise to keep legacy routes from crashing

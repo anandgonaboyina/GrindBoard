@@ -385,10 +385,11 @@ export const GrindBotAvatar: React.FC<GrindBotAvatarProps> = ({
         src={avatarSrc}
         alt={char.name}
         draggable={false}
-        className={`relative z-10 w-full h-full bg-transparent object-contain transition-transform duration-300 ${motionClass}`}
+        className={`relative z-10 w-full h-full bg-transparent object-contain pointer-events-none select-none transition-transform duration-300 ${motionClass}`}
         style={{
+          WebkitUserDrag: 'none',
           filter: `${moodMeta.filter} drop-shadow(0 6px 12px rgba(0, 0, 0, 0.58)) drop-shadow(0 0 9px ${char.glowRgba})`,
-        }}
+        } as React.CSSProperties}
       />
 
       {/* Character-specific anime jutsu / element FX in Focused & Proud modes */}

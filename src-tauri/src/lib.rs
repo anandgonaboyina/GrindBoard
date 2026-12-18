@@ -822,6 +822,7 @@ mod win_wallpaper {
     pub static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
     static OVERLAY_LBUTTON_DRAG: AtomicBool = AtomicBool::new(false);
+    pub static OVERLAY_DRAG_LOCKED: AtomicBool = AtomicBool::new(false);
     static LAST_OUTSIDE_CLICK_MS: AtomicI64 = AtomicI64::new(0);
     static LAST_OVERLAY_BOUNDS: OnceLock<Mutex<Option<(i32, i32, i32, i32, bool)>>> =
         OnceLock::new();
@@ -1031,7 +1032,20 @@ mod win_wallpaper {
         let left_button_held = unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 };
         if !left_button_held {
             OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
-        } else if OVERLAY_LBUTTON_DRAG.load(Ordering::Relaxed) {
+            OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
+        } else if OVERLAY_LBUTTON_DRAG.load(Ordering::Relaxed) || OVERLAY_DRAG_LOCKED.load(Ordering::Relaxed) {
+            if OVERLAY_CLICK_THROUGH.swap(false, Ordering::AcqRel) {
+                let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
+                let raw = ov_hwnd.0 as isize;
+                if let Some(app) = HOOK_APP_HANDLE.get() {
+                    let _ = app.run_on_main_thread(move || {
+                        if OVERLAY_HWND_RAW.load(Ordering::Relaxed) != raw {
+                            return;
+                        }
+                        update_overlay_exstyle_direct(HWND(raw as *mut std::ffi::c_void), false);
+                    });
+                }
+            }
             return;
         }
         let ov_hwnd = HWND(ov_raw as *mut std::ffi::c_void);
@@ -1071,10 +1085,27 @@ mod win_wallpaper {
         sync_overlay_hit_test_at_cursor();
     }
 
+    pub fn set_overlay_drag_lock_win32(app: &AppHandle, locked: bool) {
+        OVERLAY_DRAG_LOCKED.store(locked, Ordering::SeqCst);
+        OVERLAY_LBUTTON_DRAG.store(locked, Ordering::SeqCst);
+        if locked {
+            OVERLAY_CLICK_THROUGH.store(false, Ordering::SeqCst);
+            if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                if let Ok(raw_hwnd) = ov_win.hwnd() {
+                    let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+                    update_overlay_exstyle_direct(hwnd, false);
+                }
+            }
+        } else if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            sync_overlay_hit_test_immediate(&ov_win);
+        }
+    }
+
     pub fn clear_overlay_tracking() {
         OVERLAY_HWND_RAW.store(0, Ordering::SeqCst);
         OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
         OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+        OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
         if let Ok(mut guard) = overlay_rects_store().lock() {
             guard.clear();
         }
@@ -1599,6 +1630,7 @@ mod win_wallpaper {
             if LBUTTON_DOWN.load(Ordering::Relaxed) && !is_key_down(0x01) {
                 LBUTTON_DOWN.store(false, Ordering::SeqCst);
                 OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
                 if PRESSED_ON_DESKTOP.swap(false, Ordering::SeqCst) && !MBUTTON_DOWN.load(Ordering::Relaxed) {
                     if let Some(app) = HOOK_APP_HANDLE.get() {
                         let main_raw = MAIN_HWND_RAW.load(Ordering::Relaxed);
@@ -1620,6 +1652,7 @@ mod win_wallpaper {
         if matches!(msg, WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP) {
             if msg == WM_LBUTTONUP {
                 OVERLAY_LBUTTON_DRAG.store(false, Ordering::SeqCst);
+                OVERLAY_DRAG_LOCKED.store(false, Ordering::SeqCst);
                 let was_pressed = PRESSED_ON_DESKTOP.load(Ordering::Relaxed);
                 LBUTTON_DOWN.store(false, Ordering::SeqCst);
                 if !MBUTTON_DOWN.load(Ordering::Relaxed) {
@@ -1702,7 +1735,11 @@ mod win_wallpaper {
             && !FILE_DIALOG_ACTIVE.load(Ordering::Relaxed)
         {
             if msg == WM_MOUSEMOVE {
-                if let Some(inside) = try_check_overlay_cursor_inside(false) {
+                if OVERLAY_DRAG_LOCKED.load(Ordering::Relaxed) || OVERLAY_LBUTTON_DRAG.load(Ordering::Relaxed) {
+                    if OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+                        sync_overlay_hit_test_at_cursor();
+                    }
+                } else if let Some(inside) = try_check_overlay_cursor_inside(false) {
                     let want_transparent = !inside;
                     if OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) != want_transparent {
                         sync_overlay_hit_test_at_cursor();
@@ -3382,6 +3419,8 @@ mod win_wallpaper {
 
     pub fn clear_overlay_tracking() {}
 
+    pub fn set_overlay_drag_lock_win32(_app: &AppHandle, _locked: bool) {}
+
     pub fn set_overlay_visible(_window: &WebviewWindow, _visible: bool) {}
 
     pub fn set_overlay_reveal_win32(_window: &WebviewWindow, _reveal: bool) {}
@@ -4026,6 +4065,11 @@ fn set_file_dialog_active(active: bool) {
     let _ = active;
 }
 
+#[tauri::command]
+fn set_overlay_drag_lock(app: AppHandle, locked: bool) {
+    win_wallpaper::set_overlay_drag_lock_win32(&app, locked);
+}
+
 fn notify_main_overlay_config(app: &AppHandle, cfg: OverlayWidgetsConfig) {
     if let Some(main_win) = app.get_webview_window("main") {
         if let Ok(json_str) = serde_json::to_string(&cfg) {
@@ -4152,6 +4196,7 @@ pub fn run() {
             set_overlay_focusable,
             set_desktop_companion_rect,
             set_file_dialog_active,
+            set_overlay_drag_lock,
             play_alarm_sound,
             stop_alarm_sound,
             show_idle_overlay,

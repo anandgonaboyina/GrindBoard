@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Users, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 
 export default function GroupRequestPopup() {
   const [pendingCount, setPendingCount] = useState(0);
@@ -16,18 +17,25 @@ export default function GroupRequestPopup() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
       try {
-        const res = await fetch('/api/groups/requests', {
-          headers: { 'Authorization': `Bearer ${token}` },
-          cache: 'no-store'
-        });
-        
-        if (res.status === 401) {
+        const result = await dedupJsonFetch(
+          `api:groups:requests:${token.slice(-12)}`,
+          async () => {
+            const res = await fetch('/api/groups/requests', {
+              headers: { 'Authorization': `Bearer ${token}` },
+              cache: 'no-store',
+            });
+            const data = await res.json().catch(() => null);
+            return { status: res.status, ok: res.ok, data };
+          },
+          15_000,
+        );
+
+        if (result.status === 401) {
           return;
         }
-        
-        const data = await res.json();
 
-        if (res.ok && data.requests && data.requests.length > 0) {
+        const data = result.data;
+        if (result.ok && data?.requests && data.requests.length > 0) {
           setPendingCount(data.requests.length);
           setTargetGroupId(data.requests[0].groupId);
           setIsVisible(true);

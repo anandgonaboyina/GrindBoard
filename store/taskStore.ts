@@ -48,6 +48,8 @@ interface TaskState {
 // ----------------------------------------------------------------------
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
+let inFlightTasksFetch: Promise<void> | null = null;
+let lastTasksFetchAt = 0;
 export const syncTasksQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token');
@@ -321,6 +323,8 @@ export const useTaskStore = create<TaskState>()(
 
             fetchTasks: async () => {
                 if (isDemoSessionActive()) return;
+                if (inFlightTasksFetch) return inFlightTasksFetch;
+
                 // GUARD: Try pushing offline queue first before fetching
                 const queueStr = localStorage.getItem('tasks_offline_queue');
                 if (queueStr && JSON.parse(queueStr).length > 0) {
@@ -328,6 +332,7 @@ export const useTaskStore = create<TaskState>()(
                     if (localStorage.getItem('tasks_offline_queue')) return; // If queue failed to clear, skip fetch
                 }
 
+                if (Date.now() - lastTasksFetchAt < 10_000) return;
                 if (typeof window !== 'undefined' && !navigator.onLine) {
                     console.log("Offline on boot: Skipping task fetch, strictly trusting local cache.");
                     return;
@@ -336,46 +341,53 @@ export const useTaskStore = create<TaskState>()(
                 const token = localStorage.getItem('dashboard_sync_token');
                 if (!token) return;
 
-                try {
-                    const res = await fetch('/api/tasks', {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    if (res.ok) {
-                        const json = await res.json();
-                        if (json.success && json.data) {
+                inFlightTasksFetch = (async () => {
+                    try {
+                        const res = await fetch('/api/tasks', {
+                            headers: { 'Authorization': `Bearer ${token}` }
+                        });
+                        if (res.ok) {
+                            lastTasksFetchAt = Date.now();
+                            const json = await res.json();
+                            if (json.success && json.data) {
 
-                            const localModified = get().lastModified || 0;
-                            const cloudModified = json.data.lastModified || 0;
+                                const localModified = get().lastModified || 0;
+                                const cloudModified = json.data.lastModified || 0;
 
-                            // ONLY overwrite if the cloud data is genuinely newer!
-                            if (cloudModified >= localModified) {
-                                console.log("Cloud is newer or equal. Syncing tasks DOWN.");
-                                set({
-                                    tasks: json.data.tasks ?? get().tasks,
-                                    tomorrowTasks: json.data.tomorrowTasks ?? get().tomorrowTasks,
-                                    tasksDate: json.data.tasksDate ?? get().tasksDate,
-                                    taskGroupNames: json.data.taskGroupNames ?? get().taskGroupNames,
-                                    lastModified: cloudModified
-                                });
-                            } else {
-                                // Local is newer! Protect local data and push it UP.
-                                console.log("Local tasks are newer! Protecting local cache and syncing UP to fix cloud.");
-                                queueTaskAction({ 
-                                    type: 'REPLACE_ALL', 
-                                    data: {
-                                        tasks: get().tasks,
-                                        tomorrowTasks: get().tomorrowTasks,
-                                        tasksDate: get().tasksDate,
-                                        taskGroupNames: get().taskGroupNames,
-                                        lastModified: localModified
-                                    } 
-                                });
+                                // ONLY overwrite if the cloud data is genuinely newer!
+                                if (cloudModified >= localModified) {
+                                    console.log("Cloud is newer or equal. Syncing tasks DOWN.");
+                                    set({
+                                        tasks: json.data.tasks ?? get().tasks,
+                                        tomorrowTasks: json.data.tomorrowTasks ?? get().tomorrowTasks,
+                                        tasksDate: json.data.tasksDate ?? get().tasksDate,
+                                        taskGroupNames: json.data.taskGroupNames ?? get().taskGroupNames,
+                                        lastModified: cloudModified
+                                    });
+                                } else {
+                                    // Local is newer! Protect local data and push it UP.
+                                    console.log("Local tasks are newer! Protecting local cache and syncing UP to fix cloud.");
+                                    queueTaskAction({ 
+                                        type: 'REPLACE_ALL', 
+                                        data: {
+                                            tasks: get().tasks,
+                                            tomorrowTasks: get().tomorrowTasks,
+                                            tasksDate: get().tasksDate,
+                                            taskGroupNames: get().taskGroupNames,
+                                            lastModified: localModified
+                                        } 
+                                    });
+                                }
                             }
                         }
+                    } catch (e) {
+                        console.warn("Failed to fetch tasks from DB, keeping local state completely intact:", e);
+                    } finally {
+                        inFlightTasksFetch = null;
                     }
-                } catch (e) {
-                    console.warn("Failed to fetch tasks from DB, keeping local state completely intact:", e);
-                }
+                })();
+
+                return inFlightTasksFetch;
             },
         }),
         {

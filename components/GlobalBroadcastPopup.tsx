@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Radio, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 
 interface Broadcast {
   id: string;
@@ -26,11 +27,18 @@ export default function GlobalBroadcastPopup() {
       isFetchingRef.current = true;
       try {
         const apiUrl = process.env.NEXT_PUBLIC_IS_LOCAL === 'true' ? 'https://dashboard-cloud-nu.vercel.app' : '';
-        const res = await fetch(`${apiUrl}/api/broadcasts`);
-        const data = await res.json();
+        const result = await dedupJsonFetch(
+          'api:broadcasts',
+          async () => {
+            const res = await fetch(`${apiUrl}/api/broadcasts`);
+            const data = await res.json().catch(() => null);
+            return { ok: res.ok, data };
+          },
+          30_000,
+        );
 
-        if (res.ok && data.broadcasts && data.broadcasts.length > 0) {
-          const latest = data.broadcasts[0];
+        if (result?.ok && result.data?.broadcasts && result.data.broadcasts.length > 0) {
+          const latest = result.data.broadcasts[0];
           const dismissed = useDashboardStore.getState().dismissedBroadcasts || [];
           if (!dismissed.includes(latest.id)) {
             setBroadcast(latest);

@@ -596,6 +596,9 @@ export default function OverlayPage() {
       isIdleSlidingRef.current = false;
       setIsPillDragging(false);
       setIsCompanionDragging(false);
+      if (isTauriDesktop()) {
+        void tauriInvoke('set_overlay_drag_lock', { locked: false });
+      }
       scheduleSync();
     };
     window.addEventListener('grindboard-overlay-rects-dirty', onRectsDirty);

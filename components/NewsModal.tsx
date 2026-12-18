@@ -1,5 +1,7 @@
 'use client';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
+import { setSyncingFromCloud } from '@/store/dashboardStore/sync';
 import { Newspaper, X, Check, Loader2, Plus, Clock, ShieldAlert, Sparkles, Megaphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -59,7 +61,8 @@ export default function NewsModal() {
     if (!_hasHydrated) return;
     if (isDemoMode || isDemoSessionActive()) {
       setLoading(false);
-      setHasUnreadNews(false);
+      setSyncingFromCloud(true);
+      try { setHasUnreadNews(false); } finally { setSyncingFromCloud(false); }
       return;
     }
 
@@ -78,9 +81,15 @@ export default function NewsModal() {
 
         if (token && username) {
           try {
-            const userRes = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
-            if (userRes.ok) {
-              const userData = await userRes.json();
+            const userData = await dedupJsonFetch(
+              `api:users:${token.slice(-12)}`,
+              async () => {
+                const userRes = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
+                return userRes.ok ? userRes.json() : null;
+              },
+              30_000,
+            );
+            if (userData) {
               const me = userData.users?.find((u: any) => u.username === username);
               if (me) {
                 cloudLastSeen = Math.max(cloudLastSeen, me.lastSeenNewsTime || 0);
@@ -94,20 +103,32 @@ export default function NewsModal() {
         setLocalHighWaterMark(absoluteHighWaterMark);
 
         try {
-          const newsRes = await fetch('/api/news');
-          if (newsRes.ok) {
-            const newsData = await newsRes.json();
-            if (newsData.news) {
-              const now = Date.now();
-              const broadcasted = newsData.news.filter((n: NewsPost) => new Date(n.broadcastDate).getTime() <= now);
-              const sortedNews = broadcasted.sort((a: NewsPost, b: NewsPost) => new Date(b.broadcastDate).getTime() - new Date(a.broadcastDate).getTime());
-              const unreadPosts = sortedNews.filter((n: NewsPost) => (n.createdAt || 0) > absoluteHighWaterMark);
+          const newsData = await dedupJsonFetch(
+            'api:news',
+            async () => {
+              const newsRes = await fetch('/api/news');
+              return newsRes.ok ? newsRes.json() : null;
+            },
+            60_000,
+          );
+          if (newsData?.news) {
+            const now = Date.now();
+            const broadcasted = newsData.news.filter((n: NewsPost) => new Date(n.broadcastDate).getTime() <= now);
+            const sortedNews = broadcasted.sort((a: NewsPost, b: NewsPost) => new Date(b.broadcastDate).getTime() - new Date(a.broadcastDate).getTime());
+            const unreadPosts = sortedNews.filter((n: NewsPost) => (n.createdAt || 0) > absoluteHighWaterMark);
 
-              setNews(sortedNews);
-              setUnreadCount(unreadPosts.length);
-              setHasUnreadNews(unreadPosts.length > 0);
-              syncNewsMediaCache(broadcasted);
+            setNews(sortedNews);
+            setUnreadCount(unreadPosts.length);
+            const nextUnread = unreadPosts.length > 0;
+            if (useDashboardStore.getState().hasUnreadNews !== nextUnread) {
+              setSyncingFromCloud(true);
+              try {
+                useDashboardStore.setState({ hasUnreadNews: nextUnread });
+              } finally {
+                setSyncingFromCloud(false);
+              }
             }
+            syncNewsMediaCache(broadcasted);
           }
         } catch (err) { console.warn('Unable to fetch news feed:', err); }
       } catch (e) { console.error(e); } finally { setLoading(false); }

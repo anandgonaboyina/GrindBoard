@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useTaskStore } from '@/store/taskStore';
 import { markIdleActivity } from '@/lib/idleState';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 
 export function useTaskManagerLogic() {
     const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -28,10 +29,16 @@ export function useTaskManagerLogic() {
             const token = localStorage.getItem('dashboard_sync_token');
             if (!token) return;
             try {
-                const res = await fetch('/api/groups', { headers: { 'Authorization': `Bearer ${token}` } });
-                if (res.ok) {
-                    const data = await res.json();
-                    dashboardStore.setUserGroups(data.groups || []);
+                const data = await dedupJsonFetch(
+                    `api:groups:${token.slice(-12)}`,
+                    async () => {
+                        const res = await fetch('/api/groups', { headers: { 'Authorization': `Bearer ${token}` } });
+                        return res.ok ? res.json() : null;
+                    },
+                    15_000,
+                );
+                if (data?.groups) {
+                    dashboardStore.setUserGroups(data.groups);
                 }
             } catch (e) { }
         };

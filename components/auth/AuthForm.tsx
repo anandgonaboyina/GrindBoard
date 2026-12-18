@@ -166,7 +166,7 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
               localStorage.setItem('dashboard_token', data.token);
               localStorage.setItem('dashboard_sync_token', data.token);
               localStorage.setItem('dashboard_username', data.username || username);
-              window.location.href = '/dashboard';
+              window.location.replace('/dashboard');
             }, 1000);
           } else {
             setError(data.error || 'Registration failed');
@@ -197,12 +197,12 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
             localStorage.setItem('dashboard_role', 'admin');
             if (isTauriDesktop()) {
               void tauriInvoke('open_admin_window');
-              window.location.href = '/dashboard';
+              window.location.replace('/dashboard');
             } else {
-              window.location.href = '/admin';
+              window.location.replace('/admin');
             }
           } else {
-            window.location.href = '/dashboard';
+            window.location.replace('/dashboard');
           }
         } else {
           setError(data.error || 'Invalid credentials');

@@ -41,6 +41,8 @@ const checkAllStoresHydrated = () => {
 };
 
 const SHOWCASE_SESSION_KEY = 'grindboard_intro_showcase_seen';
+let bootSyncPromise: Promise<void> | null = null;
+let bootSyncDoneAt = 0;
 const STAGE1_DURATION_MS = 8000;
 const STAGE2_DURATION_MS = 5000;
 const FULL_LOOP_MS = STAGE1_DURATION_MS + STAGE2_DURATION_MS;
@@ -240,13 +242,15 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
     }
 
     const syncRemoteData = () => {
-      return Promise.allSettled([
+      if (bootSyncPromise) return bootSyncPromise;
+      if (Date.now() - bootSyncDoneAt < 10_000) return Promise.resolve();
+      bootSyncPromise = Promise.allSettled([
         useTaskStore.getState().fetchTasks(),
         useNoteStore.getState().fetchNotes(),
       ]).then(() => {
         const token = localStorage.getItem('dashboard_sync_token');
         if (token && navigator.onLine) {
-          fetch('/api/store', {
+          return fetch('/api/store', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
             body: JSON.stringify({ data: {}, modifiedCollections: [], incrementHistory: true }),
@@ -266,7 +270,11 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
             })
             .catch(() => {});
         }
+      }).finally(() => {
+        bootSyncDoneAt = Date.now();
+        bootSyncPromise = null;
       });
+      return bootSyncPromise;
     };
 
     if (isInstantDemo) {

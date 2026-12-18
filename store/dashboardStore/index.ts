@@ -543,7 +543,11 @@ export const useDashboardStore = create<DashboardState>()(
       isNewsOpen: false,
       hasUnreadNews: true,
       toggleNews: () => set((state) => ({ isNewsOpen: !state.isNewsOpen })),
-      setHasUnreadNews: (val: boolean) => set((state) => { queueSetting('hasUnreadNews', val); return { hasUnreadNews: val }; }),
+      setHasUnreadNews: (val: boolean) => set((state) => {
+        if (state.hasUnreadNews === val) return state;
+        queueSetting('hasUnreadNews', val);
+        return { hasUnreadNews: val };
+      }),
       settingsActiveTab: 'preferences',
       connectInitialTab: undefined,
 
@@ -844,7 +848,11 @@ export const useDashboardStore = create<DashboardState>()(
       currentBgSrc: null, setCurrentBgSrc: (src) => set((state) => { queueSetting('currentBgSrc', src); return { currentBgSrc: src }; }),
       hiddenWallpapers: [], toggleWallpaperVisibility: (filename) => set((state) => { const newArr = state.hiddenWallpapers.includes(filename) ? state.hiddenWallpapers.filter(name => name !== filename) : [...state.hiddenWallpapers, filename]; queueSetting('hiddenWallpapers', newArr); return { hiddenWallpapers: newArr }; }),
       isSlideshowEnabled: false, setIsSlideshowEnabled: (enabled) => set((state) => { queueSetting('isSlideshowEnabled', enabled); return { isSlideshowEnabled: enabled }; }),
-      isMobileCountdownsVisible: true, setIsMobileCountdownsVisible: (visible) => set((state) => { queueSetting('isMobileCountdownsVisible', visible); return { isMobileCountdownsVisible: visible }; }),
+      isMobileCountdownsVisible: true, setIsMobileCountdownsVisible: (visible) => set((state) => {
+        if (state.isMobileCountdownsVisible === visible) return state;
+        queueSetting('isMobileCountdownsVisible', visible);
+        return { isMobileCountdownsVisible: visible };
+      }),
       slideshowIntervalMins: 5, setSlideshowIntervalMins: (mins) => set((state) => { const safeMins = Math.max(1, Math.min(1440, Math.round(Number(mins) || 5))); queueSetting('slideshowIntervalMins', safeMins); return { slideshowIntervalMins: safeMins }; }),
       upiId: '', setUpiId: (id) => set((state) => { queueSetting('upiId', id); return { upiId: id }; }),
 

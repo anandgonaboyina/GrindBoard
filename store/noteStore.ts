@@ -42,6 +42,8 @@ interface NoteState {
 // ----------------------------------------------------------------------
 // QUEUE & SYNC ENGINE
 // ----------------------------------------------------------------------
+let inFlightNotesFetch: Promise<void> | null = null;
+let lastNotesFetchAt = 0;
 export const syncNotesQueue = async () => {
     if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
     const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
@@ -216,6 +218,8 @@ export const useNoteStore = create<NoteState>()(
 
             fetchNotes: async () => {
                 if (isDemoSessionActive()) return;
+                if (inFlightNotesFetch) return inFlightNotesFetch;
+
                 // GUARD 1: Try flushing queue first to avoid overwriting local changes
                 const queueStr = localStorage.getItem('notes_offline_queue');
                 if (queueStr && JSON.parse(queueStr).length > 0) {
@@ -223,64 +227,72 @@ export const useNoteStore = create<NoteState>()(
                     if (localStorage.getItem('notes_offline_queue')) return;
                 }
 
+                if (Date.now() - lastNotesFetchAt < 10_000) return;
                 if (typeof window !== 'undefined' && !navigator.onLine) return;
                 const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
                 if (!token) return;
 
-                try {
-                    // OPTIMIZATION: Pass local timestamp to check if cloud has newer notes
-                    const localLastMod = get().lastModified || 0;
-                    const res = await fetch(`/api/notes?t=${Date.now()}&localModified=${localLastMod}`, {
-                        headers: { 'Authorization': `Bearer ${token}` },
-                        cache: 'no-store'
-                    });
+                inFlightNotesFetch = (async () => {
+                    try {
+                        // OPTIMIZATION: Pass local timestamp to check if cloud has newer notes
+                        const localLastMod = get().lastModified || 0;
+                        const res = await fetch(`/api/notes?t=${Date.now()}&localModified=${localLastMod}`, {
+                            headers: { 'Authorization': `Bearer ${token}` },
+                            cache: 'no-store'
+                        });
 
-                    if (res.ok) {
-                        const json = await res.json();
+                        if (res.ok) {
+                            lastNotesFetchAt = Date.now();
+                            const json = await res.json();
 
-                        // FAST EXIT: If cloud says notes are up-to-date, skip downloading 186KB!
-                        if (json.upToDate) {
-                            return;
+                            // FAST EXIT: If cloud says notes are up-to-date, skip downloading 186KB!
+                            if (json.upToDate) {
+                                return;
+                            }
+
+                            if (json.success && json.data) {
+                                const cloudNotes = json.data.notes || [];
+                                const cloudLastModified = json.data.lastModified || 0;
+
+                                set((state) => {
+                                    const currentLocalLastMod = state.lastModified || 0;
+
+                                    const savedLastId = typeof window !== 'undefined' ? localStorage.getItem('grindboard_last_active_note_id') : null;
+                                    const pickActiveId = (list: Note[]) => {
+                                        if (savedLastId && list.some(n => n.id === savedLastId)) return savedLastId;
+                                        if (state.activeNoteId && list.some(n => n.id === state.activeNoteId)) return state.activeNoteId;
+                                        return list[0]?.id || null;
+                                    };
+
+                                    // Prevent empty defaults from wiping real cloud data
+                                    const isLocalEmptyDefault = currentLocalLastMod === 0 ||
+                                        (state.notes.length === 1 && state.notes[0].id === 'default' && Object.keys(state.notes[0].entries).length === 0);
+
+                                    if (isLocalEmptyDefault && cloudNotes.length > 0) {
+                                        return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
+                                    }
+
+                                    // Strict Overwrite using exact timestamps
+                                    if (cloudLastModified > currentLocalLastMod) {
+                                        return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
+                                    } else if (currentLocalLastMod > cloudLastModified) {
+                                        // Local is newer. Push up to cloud.
+                                        queueNoteAction({ type: 'REPLACE_ALL', notes: state.notes });
+                                        return state;
+                                    }
+
+                                    return state; 
+                                });
+                            }
                         }
-
-                        if (json.success && json.data) {
-                            const cloudNotes = json.data.notes || [];
-                            const cloudLastModified = json.data.lastModified || 0;
-
-                            set((state) => {
-                                const currentLocalLastMod = state.lastModified || 0;
-
-                                const savedLastId = typeof window !== 'undefined' ? localStorage.getItem('grindboard_last_active_note_id') : null;
-                                const pickActiveId = (list: Note[]) => {
-                                    if (savedLastId && list.some(n => n.id === savedLastId)) return savedLastId;
-                                    if (state.activeNoteId && list.some(n => n.id === state.activeNoteId)) return state.activeNoteId;
-                                    return list[0]?.id || null;
-                                };
-
-                                // Prevent empty defaults from wiping real cloud data
-                                const isLocalEmptyDefault = currentLocalLastMod === 0 ||
-                                    (state.notes.length === 1 && state.notes[0].id === 'default' && Object.keys(state.notes[0].entries).length === 0);
-
-                                if (isLocalEmptyDefault && cloudNotes.length > 0) {
-                                    return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
-                                }
-
-                                // Strict Overwrite using exact timestamps
-                                if (cloudLastModified > currentLocalLastMod) {
-                                    return { notes: cloudNotes, activeNoteId: pickActiveId(cloudNotes), lastModified: cloudLastModified };
-                                } else if (currentLocalLastMod > cloudLastModified) {
-                                    // Local is newer. Push up to cloud.
-                                    queueNoteAction({ type: 'REPLACE_ALL', notes: state.notes });
-                                    return state;
-                                }
-
-                                return state; 
-                            });
-                        }
+                    } catch (e) {
+                        console.warn("Failed to fetch notes from DB", e);
+                    } finally {
+                        inFlightNotesFetch = null;
                     }
-                } catch (e) {
-                    console.warn("Failed to fetch notes from DB", e);
-                }
+                })();
+
+                return inFlightNotesFetch;
             },
         }),
         {

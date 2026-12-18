@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Trash, ListTodo, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { dedupJsonFetch } from '@/lib/dedupFetch';
 import ScrollableWithArrows from './ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
 
@@ -38,11 +39,17 @@ export default function MiniCalendar() {
       const token = localStorage.getItem('dashboard_sync_token');
       if (!token) return;
       try {
-        const res = await fetch('/api/deadlines', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        const data = await res.json();
-        if (data.data) {
+        const data = await dedupJsonFetch(
+          `api:deadlines:${token.slice(-12)}`,
+          async () => {
+            const res = await fetch('/api/deadlines', {
+              headers: { 'Authorization': `Bearer ${token}` },
+            });
+            return res.ok ? res.json() : null;
+          },
+          15_000,
+        );
+        if (data?.data) {
           useDashboardStore.setState((state) => ({
             deadlines: data.data.deadlines || state.deadlines,
             syntheticDeadlines: data.data.syntheticDeadlines || state.syntheticDeadlines,
