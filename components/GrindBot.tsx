@@ -716,6 +716,21 @@ export default function GrindBot({
     pointDelta,
   ]);
 
+  useEffect(() => {
+    if (!isDraggingCompanion) return;
+    const cancelDragOnBlur = () => {
+      dragSessionRef.current = null;
+      setDragPreviewPos(null);
+      setIsDraggingCompanion(false);
+      wasDraggedRef.current = false;
+      if (isOverlayMode) {
+        onDragActiveChange?.(false);
+      }
+    };
+    window.addEventListener('blur', cancelDragOnBlur);
+    return () => window.removeEventListener('blur', cancelDragOnBlur);
+  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
+
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
   const effectiveLocked = companionOverlayLayout.locked;
@@ -830,21 +845,6 @@ export default function GrindBot({
       }, 420);
     }
   };
-
-  useEffect(() => {
-    if (!isDraggingCompanion) return;
-    const cancelDragOnBlur = () => {
-      dragSessionRef.current = null;
-      setDragPreviewPos(null);
-      setIsDraggingCompanion(false);
-      wasDraggedRef.current = false;
-      if (isOverlayMode) {
-        onDragActiveChange?.(false);
-      }
-    };
-    window.addEventListener('blur', cancelDragOnBlur);
-    return () => window.removeEventListener('blur', cancelDragOnBlur);
-  }, [isDraggingCompanion, isOverlayMode, onDragActiveChange]);
 
   const handleCompanionPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const sess = dragSessionRef.current;
