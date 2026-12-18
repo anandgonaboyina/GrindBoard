@@ -663,9 +663,7 @@ struct WallpaperModeState {
     running: AtomicBool,
     transitioning: AtomicBool,
     interactive: AtomicBool,
-    companion_locked: AtomicBool,
     wallpaper_tray_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    lock_tray_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 fn resolve_webview_data_dir_handle(app: &AppHandle) -> PathBuf {
@@ -3986,21 +3984,6 @@ fn update_overlay_layout(
 }
 
 #[tauri::command]
-fn sync_companion_lock_tray(app: AppHandle, locked: bool) {
-    let wm_state = app.state::<WallpaperModeState>();
-    wm_state.companion_locked.store(locked, Ordering::SeqCst);
-    if let Ok(guard) = wm_state.lock_tray_item.lock() {
-        if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(if locked {
-                "Unlock Companion Position"
-            } else {
-                "Lock Companion Position"
-            });
-        }
-    };
-}
-
-#[tauri::command]
 async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), String> {
     win_wallpaper::DASHBOARD_READY_EXPLICIT.store(true, Ordering::SeqCst);
     win_wallpaper::DASHBOARD_READY.store(ready, Ordering::SeqCst);
@@ -4144,9 +4127,7 @@ pub fn run() {
             running: AtomicBool::new(true),
             transitioning: AtomicBool::new(false),
             interactive: AtomicBool::new(true),
-            companion_locked: AtomicBool::new(false),
             wallpaper_tray_item: Mutex::new(None),
-            lock_tray_item: Mutex::new(None),
         })
         .manage(OverlayManagerState {
             config: Mutex::new(OverlayWidgetsConfig::default()),
@@ -4179,7 +4160,6 @@ pub fn run() {
             open_admin_window,
             close_admin_window,
             open_external_url,
-            sync_companion_lock_tray,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -4307,12 +4287,6 @@ pub fn run() {
             )
             .build(app)?;
 
-            let companion_lock_item = MenuItemBuilder::with_id(
-                "toggle_companion_lock",
-                "Lock Companion Position",
-            )
-            .build(app)?;
-
             let floating_widgets_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
                 "toggle_floating_widgets",
                 "Toggle Floating Widgets",
@@ -4324,9 +4298,6 @@ pub fn run() {
                 let wm_state = app.state::<WallpaperModeState>();
                 if let Ok(mut g) = wm_state.wallpaper_tray_item.lock() {
                     *g = Some(wallpaper_run_item.clone());
-                }
-                if let Ok(mut g) = wm_state.lock_tray_item.lock() {
-                    *g = Some(companion_lock_item.clone());
                 };
             }
             {
@@ -4361,7 +4332,6 @@ pub fn run() {
                 .separator()
                 .item(&open_settings_item)
                 .item(&companion_visibility_item)
-                .item(&companion_lock_item)
                 .item(&floating_widgets_item)
                 .item(&interactive_item)
                 .item(&reload_item)
@@ -4377,7 +4347,6 @@ pub fn run() {
                         .ok_or_else(|| tauri::Error::AssetNotFound("icons/icon.png".into()))
                 })?;
 
-            let lock_item_handle = companion_lock_item.clone();
             let floating_item_handle = floating_widgets_item.clone();
             let interactive_item_handle = interactive_item.clone();
             let autostart_item_handle = autostart_item.clone();
@@ -4435,23 +4404,6 @@ pub fn run() {
                                 notify_main_overlay_config(&app_owned, next_cfg);
                             }
                         });
-                    }
-                    "toggle_companion_lock" => {
-                        let wm_state = app.state::<WallpaperModeState>();
-                        let next_locked = !wm_state.companion_locked.load(Ordering::SeqCst);
-                        wm_state.companion_locked.store(next_locked, Ordering::SeqCst);
-                        let _ = lock_item_handle.set_text(if next_locked {
-                            "Unlock Companion Position"
-                        } else {
-                            "Lock Companion Position"
-                        });
-                        if let Some(main_win) = app.get_webview_window("main") {
-                            let flag = if next_locked { "true" } else { "false" };
-                            let script = format!(
-                                "try{{window.dispatchEvent(new CustomEvent('grindboard-tray-companion-lock',{{detail:{flag}}}));}}catch(e){{}}"
-                            );
-                            let _ = main_win.eval(&script);
-                        }
                     }
                     "toggle_floating_widgets" => {
                         let ov_state = app.state::<OverlayManagerState>();

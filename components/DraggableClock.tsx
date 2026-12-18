@@ -39,9 +39,9 @@ export default function DraggableClock({ children }: { children: React.ReactNode
   const startPos = useRef({ x: 0, y: 0 });
   const startOffset = useRef({ x: 0, y: 0 });
   const latestPos = useRef({ x: 0, y: 0 });
-  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressFiredRef = useRef(false);
+  const dragScaleRef = useRef(1);
   const wasDraggedRef = useRef(false);
+  const suppressClickRef = useRef(false);
   const backdropPointerDownRef = useRef(false);
 
   const isClockLocked = lockedWidgets.includes('clock');
@@ -58,6 +58,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
 
   // Sync with store when background changes
   useEffect(() => {
+    if (isDragging) return;
     if (activeBgSrc && clockOffsets[activeBgSrc]) {
       setPosition(clockOffsets[activeBgSrc]);
       latestPos.current = clockOffsets[activeBgSrc];
@@ -65,14 +66,7 @@ export default function DraggableClock({ children }: { children: React.ReactNode
       setPosition({ x: 0, y: 0 });
       latestPos.current = { x: 0, y: 0 };
     }
-  }, [activeBgSrc, clockOffsets]);
-
-  const clearLongPress = () => {
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  };
+  }, [activeBgSrc, clockOffsets, isDragging]);
 
   const openClockMenu = (clientX?: number, clientY?: number) => {
     if (typeof window === 'undefined') return;
@@ -87,6 +81,54 @@ export default function DraggableClock({ children }: { children: React.ReactNode
     });
   };
 
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const handleWindowMove = (e: PointerEvent) => {
+      const dxRaw = e.clientX - startPos.current.x;
+      const dyRaw = e.clientY - startPos.current.y;
+      if (Math.hypot(dxRaw, dyRaw) > 4) {
+        wasDraggedRef.current = true;
+      }
+      const scale = dragScaleRef.current || 1;
+      const newPos = {
+        x: Math.round(startOffset.current.x + dxRaw / scale),
+        y: Math.round(startOffset.current.y + dyRaw / scale),
+      };
+      setPosition(newPos);
+      latestPos.current = newPos;
+    };
+
+    const handleWindowEnd = () => {
+      const dragged = wasDraggedRef.current;
+      setIsDragging(false);
+
+      if (dragged) {
+        suppressClickRef.current = true;
+        setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 50);
+        if (activeBgSrc) {
+          updateClockOffset(activeBgSrc, latestPos.current.x, latestPos.current.y);
+        }
+      } else {
+        toggle24HourClock();
+      }
+      wasDraggedRef.current = false;
+    };
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowEnd);
+    window.addEventListener('pointercancel', handleWindowEnd);
+    window.addEventListener('blur', handleWindowEnd);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowEnd);
+      window.removeEventListener('pointercancel', handleWindowEnd);
+      window.removeEventListener('blur', handleWindowEnd);
+    };
+  }, [isDragging, activeBgSrc, updateClockOffset, toggle24HourClock]);
+
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -96,91 +138,37 @@ export default function DraggableClock({ children }: { children: React.ReactNode
       return;
     }
 
-    clearLongPress();
-    longPressFiredRef.current = false;
     wasDraggedRef.current = false;
     startPos.current = { x: e.clientX, y: e.clientY };
-    startOffset.current = { ...position };
-    latestPos.current = { ...position };
+    startOffset.current = { ...latestPos.current };
 
-    if (!isClockLocked) {
+    if (isClockLocked) {
+      return;
+    }
+
+    if (wrapperRef.current && wrapperRef.current.offsetWidth > 0) {
+      const rect = wrapperRef.current.getBoundingClientRect();
+      const measuredScale = rect.width / wrapperRef.current.offsetWidth;
+      dragScaleRef.current = measuredScale > 0.25 && measuredScale < 4 ? measuredScale : 1;
+    } else {
+      dragScaleRef.current = 1;
+    }
+
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleLockedClick = (e: React.MouseEvent) => {
+    if (suppressClickRef.current) {
       e.preventDefault();
-      setIsDragging(true);
-      try {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      } catch {
-        /* ignore synthetic events */
-      }
-    }
-
-    const cx = e.clientX;
-    const cy = e.clientY;
-    longPressTimerRef.current = setTimeout(() => {
-      if (!wasDraggedRef.current) {
-        longPressFiredRef.current = true;
-        setIsDragging(false);
-        openClockMenu(cx, cy);
-      }
-    }, 420);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    const dx = e.clientX - startPos.current.x;
-    const dy = e.clientY - startPos.current.y;
-
-    if (Math.hypot(dx, dy) > 6) {
-      clearLongPress();
-    }
-
-    if (!isDragging || isClockLocked) return;
-
-    if (Math.hypot(dx, dy) > 5) {
-      wasDraggedRef.current = true;
-    }
-
-    const newPos = {
-      x: startOffset.current.x + dx,
-      y: startOffset.current.y + dy,
-    };
-    setPosition(newPos);
-    latestPos.current = newPos;
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    clearLongPress();
-    const wasDraggingNow = isDragging;
-    setIsDragging(false);
-
-    try {
-      if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      /* ignore */
-    }
-
-    if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) {
+      e.stopPropagation();
       return;
     }
-
-    if (longPressFiredRef.current) {
-      longPressFiredRef.current = false;
-      return;
-    }
-
+    if (!isClockLocked) return;
     if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('.no-drag')) {
       return;
     }
-
-    const dx = Math.abs(e.clientX - startPos.current.x);
-    const dy = Math.abs(e.clientY - startPos.current.y);
-
-    if (dx < 5 && dy < 5) {
-      // Short click without dragging: toggle 12/24 hour format
-      toggle24HourClock();
-    } else if (wasDraggingNow && !isClockLocked && activeBgSrc) {
-      updateClockOffset(activeBgSrc, latestPos.current.x, latestPos.current.y);
-    }
+    toggle24HourClock();
   };
 
   if (!clockVisible) {
@@ -205,36 +193,16 @@ export default function DraggableClock({ children }: { children: React.ReactNode
           WebkitTouchCallout: 'none',
         }}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onClick={handleLockedClick}
         onContextMenu={(e) => {
           if (e.currentTarget && !e.currentTarget.contains(e.target as Node)) return;
           e.preventDefault();
           openClockMenu(e.clientX, e.clientY);
         }}
-        title={isClockLocked ? 'Tap to toggle 12/24h • Hold (or right-click) for Lock & Reset menu' : 'Drag to move clock • Hold (or right-click) to Lock'}
+        title={isClockLocked ? 'Click to toggle 12/24h • Right-click for Clock Options' : 'Drag to move clock • Click to toggle 12/24h • Right-click for Clock Options'}
       >
-        {!isClockLocked && (
-          <>
-            <div
-              className={`absolute inset-0 border-2 border-dashed border-sky-400/50 bg-sky-500/5 rounded-3xl transition-opacity pointer-events-none ${
-                isDragging ? 'opacity-100' : 'opacity-65 group-hover:opacity-100'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleWidgetLock('clock');
-              }}
-              className="no-drag absolute top-2 right-2 z-20 flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black shadow-lg cursor-pointer transition-all"
-              title="Lock Clock Position"
-            >
-              <Unlock className="w-3 h-3" />
-              <span>Drag • Lock</span>
-            </button>
-          </>
+        {isDragging && !isClockLocked && (
+          <div className="absolute inset-0 border-2 border-dashed border-sky-400/60 bg-sky-500/5 rounded-3xl pointer-events-none" />
         )}
 
         <div className="relative pointer-events-auto">{children}</div>

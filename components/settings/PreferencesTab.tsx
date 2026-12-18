@@ -294,11 +294,9 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
           {showGrindBot && (
             <div className="hidden sm:flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <div className="flex flex-col">
-                <span className="text-[10px] text-white/75 font-bold">Companion Position &amp; Drag Lock</span>
+                <span className="text-[10px] text-white/75 font-bold">Companion Position</span>
                 <span className="text-[8.5px] text-white/45">
-                  {companionLayout.locked
-                    ? 'Locked in place (right-click companion to unlock).'
-                    : 'Unlocked — drag companion directly anywhere, or lock via right-click menu.'}
+                  Drag companion directly anywhere to move.
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -309,33 +307,12 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                       updateCompanionLayout({ x: null, y: null, locked: false });
                       setGrindBotDesktopPos(null);
                       setGrindBotLocked(false);
-                      if (isTauriDesktop()) {
-                        void tauriInvoke('sync_companion_lock_tray', { locked: false });
-                      }
                     }}
                     className="px-2 py-1 rounded-md text-[9.5px] font-bold bg-white/5 hover:bg-white/10 border border-white/15 text-white/70 hover:text-white cursor-pointer transition-all"
                   >
                     Reset Pos
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextLocked = !companionLayout.locked;
-                    updateCompanionLayout({ ...companionLayout, locked: nextLocked });
-                    setGrindBotLocked(nextLocked);
-                    if (isTauriDesktop()) {
-                      void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-[9.5px] font-bold border transition-all cursor-pointer ${
-                    companionLayout.locked
-                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/30'
-                      : 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/30'
-                  }`}
-                >
-                  {companionLayout.locked ? 'Locked (Unlock)' : 'Unlocked (Lock)'}
-                </button>
               </div>
             </div>
           )}

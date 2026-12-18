@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Play, Trophy, Palette, Lock, Unlock, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
+import { Play, Trophy, Palette, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -20,7 +20,7 @@ interface GrindBotRadialMenuProps {
   isMobile: boolean;
   isOverlayMode?: boolean;
   isHiddenMode: boolean;
-  isDesktopLocked: boolean;
+  isDesktopLocked?: boolean;
   isPlansOpen?: boolean;
   hasPendingFocus: boolean;
   onClose: () => void;
@@ -34,7 +34,7 @@ interface GrindBotRadialMenuProps {
   onOpenTasks?: () => void;
   onOpenTimetable?: () => void;
   onOpenSettings?: () => void;
-  onToggleDesktopLock: () => void;
+  onToggleDesktopLock?: () => void;
   onToggleRoadmapNotes?: () => void;
 }
 
@@ -46,7 +46,6 @@ export default function GrindBotRadialMenu({
   isMobile,
   isOverlayMode = false,
   isHiddenMode,
-  isDesktopLocked,
   isPlansOpen = false,
   hasPendingFocus,
   onClose,
@@ -60,7 +59,6 @@ export default function GrindBotRadialMenu({
   onOpenTasks,
   onOpenTimetable,
   onOpenSettings,
-  onToggleDesktopLock,
   onToggleRoadmapNotes,
 }: GrindBotRadialMenuProps) {
   const items: RadialMenuItem[] = !isMobile
@@ -116,14 +114,6 @@ export default function GrindBotRadialMenu({
               },
             ]
           : []),
-        {
-          id: 'lock',
-          label: isDesktopLocked ? 'Unlock Pos' : 'Lock Pos',
-          icon: isDesktopLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />,
-          active: !isDesktopLocked,
-          accent: isDesktopLocked ? '#38bdf8' : '#34d399',
-          onSelect: onToggleDesktopLock,
-        },
         ...(onToggleRoadmapNotes
           ? [
               {

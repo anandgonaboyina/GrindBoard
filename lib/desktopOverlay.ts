@@ -505,7 +505,7 @@ export function readCompanionOverlayLayout(): CompanionOverlayLayout {
     return {
       x: typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : null,
       y: typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : null,
-      locked: typeof parsed.locked === 'boolean' ? parsed.locked : false,
+      locked: false,
     };
   } catch {
     return { ...DEFAULT_COMPANION_OVERLAY_LAYOUT };
@@ -538,7 +538,7 @@ export function saveCompanionOverlayLayout(
   const clean: CompanionOverlayLayout = {
     x: typeof layout.x === 'number' && Number.isFinite(layout.x) ? Math.round(layout.x) : null,
     y: typeof layout.y === 'number' && Number.isFinite(layout.y) ? Math.round(layout.y) : null,
-    locked: Boolean(layout.locked),
+    locked: false,
   };
   if (typeof window !== 'undefined') {
     try {

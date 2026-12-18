@@ -40,7 +40,7 @@ export const WALLPAPER_TUTORIAL_STEPS: WallpaperTutorialStep[] = [
     image: '/companions/orb.png',
     badge: 'Step 2 of 3',
     description:
-      'Open Settings -> Preferences -> Desktop Overlay Widgets to enable the centered expandable Top Pill and GrindBot Companion above other apps with zero title bars. Drag Companion anywhere directly, click for [ System ], click Rank for Leaderboard, or right-click for Notes, Tasks, Timetable, Stats, Settings & Lock.',
+      'Open Settings -> Preferences -> Desktop Overlay Widgets to enable the centered expandable Top Pill and GrindBot Companion above other apps with zero title bars. Drag Companion anywhere directly, click for [ System ], click Rank for Leaderboard, or right-click for Notes, Tasks, Timetable, Stats & Settings.',
   },
   {
     step: 3,

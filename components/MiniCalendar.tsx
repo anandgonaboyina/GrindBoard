@@ -92,7 +92,7 @@ export default function MiniCalendar() {
 
   return (
     // STRICT 1px GLASS BORDER WRAPPER
-    <div className="w-[180px] sm:w-[240px] h-[250px] sm:h-[260px]  rounded-[1.25rem] bg-gradient-to-br from-white/30 via-white/5 to-white/20 backdrop-blur-2xl shadow-[0_8px_32px_rgba(0,0,0,0.4)] pointer-events-auto select-none flex shrink-0 transition-all duration-300">
+    <div className="w-[180px] sm:w-[240px] h-[250px] sm:h-[260px] rounded-[1.25rem] bg-gradient-to-br from-white/30 via-white/5 to-white/20 backdrop-blur-2xl shadow-[0_8px_32px_rgba(0,0,0,0.4)] pointer-events-auto select-none touch-pan-y flex shrink-0 transition-all duration-300">
       
       {/* HIGHLY TRANSPARENT INNER SCREEN */}
       <div className="w-full h-full bg-black/30 rounded-[calc(1.25rem-1px)] flex flex-col relative overflow-hidden shadow-[inset_0_0_15px_rgba(0,0,0,0.5)]">

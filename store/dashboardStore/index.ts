@@ -833,7 +833,7 @@ export const useDashboardStore = create<DashboardState>()(
         });
       },
 
-      clockOffsets: {}, updateClockOffset: (bgSrc, x, y) => set((state) => { queueSettingsAction({ [`clockOffsets.${bgSrc}`]: { x, y } }); return { clockOffsets: { ...state.clockOffsets, [bgSrc]: { x, y } } }; }),
+      clockOffsets: {}, updateClockOffset: (bgSrc, x, y) => set((state) => { const nextOffsets = { ...state.clockOffsets, [bgSrc]: { x, y } }; queueSettingsAction({ clockOffsets: nextOffsets }); return { clockOffsets: nextOffsets }; }),
       resetClockOffset: (bgSrc) => set((state) => { const newOffsets = { ...state.clockOffsets }; delete newOffsets[bgSrc]; queueSettingsAction({ clockOffsets: newOffsets }); return { clockOffsets: newOffsets }; }),
       widgetOffsets: {}, updateWidgetOffset: (bgSrc, widgetId, x, y) => set((state) => { const currentBgOffsets = state.widgetOffsets[bgSrc] || {}; queueSettingsAction({ [`widgetOffsets.${bgSrc}`]: { ...currentBgOffsets, [widgetId]: { x, y } } }); return { widgetOffsets: { ...state.widgetOffsets, [bgSrc]: { ...currentBgOffsets, [widgetId]: { x, y } } } }; }),
       resetWidgetOffset: (bgSrc, widgetId) => set((state) => { if (!state.widgetOffsets[bgSrc]) return state; const newBgOffsets = { ...state.widgetOffsets[bgSrc] }; delete newBgOffsets[widgetId]; queueSettingsAction({ [`widgetOffsets.${bgSrc}`]: newBgOffsets }); return { widgetOffsets: { ...state.widgetOffsets, [bgSrc]: newBgOffsets } }; }),

@@ -1207,7 +1207,7 @@ export const fileStorage = createJSONStorage(() => ({
                     JSON.stringify({
                       x: typeof cloudState.grindBotDesktopPos?.x === 'number' ? cloudState.grindBotDesktopPos.x : null,
                       y: typeof cloudState.grindBotDesktopPos?.y === 'number' ? cloudState.grindBotDesktopPos.y : null,
-                      locked: Boolean(cloudState.grindBotLocked ?? false),
+                      locked: false,
                     }),
                   );
                 } catch {}

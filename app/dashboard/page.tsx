@@ -59,6 +59,9 @@ export default function Dashboard() {
   const isMobile = useIsMobile(769);
   const [activeCountdownId, setActiveCountdownId] = useState<string | null>(null);
   const dragStartX = useRef<number | null>(null);
+  const [calendarSwipeX, setCalendarSwipeX] = useState(0);
+  const calendarSwipingRef = useRef(false);
+  const calendarSuppressClickRef = useRef(false);
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
   const isWallpaperOccluded = useWallpaperOccluded();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
@@ -327,7 +330,66 @@ export default function Dashboard() {
               <Hourglass size={20} className="sm:w-6 sm:h-6 text-indigo-400 animate-pulse" /><Tooltip text="Open Target Countdowns" position="right" />
             </div>
 
-            <div onTouchStart={(e) => { dragStartX.current = e.touches[0].clientX; }} onTouchEnd={(e) => { if (dragStartX.current !== null && dragStartX.current - e.changedTouches[0].clientX > 30) { useDashboardStore.setState({ isCalendarOpen: false }); } dragStartX.current = null; }} onTouchCancel={() => { dragStartX.current = null; }} onMouseDown={(e) => { dragStartX.current = e.clientX; }} onMouseUp={(e) => { if (dragStartX.current !== null && dragStartX.current - e.clientX > 30) { useDashboardStore.setState({ isCalendarOpen: false }); } dragStartX.current = null; }} onMouseLeave={(e) => { if (dragStartX.current !== null && dragStartX.current - e.clientX > 30) { useDashboardStore.setState({ isCalendarOpen: false }); } dragStartX.current = null; }} className={`fixed top-[100px] left-0 h-auto max-h-[calc(100vh-140px)] w-auto max-w-[85vw] pb-4 pl-2 pr-0 sm:pl-4 flex flex-col transition-transform duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] z-[100] group select-none ${isCalendarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-[calc(100%+20px)] pointer-events-none'}`}>
+            <div
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                const el = e.target as HTMLElement | null;
+                if (el && (el.closest('textarea') || el.closest('input'))) return;
+
+                const startX = e.clientX;
+                const startY = e.clientY;
+                let latestDx = 0;
+                calendarSwipingRef.current = true;
+
+                const cleanup = () => {
+                  calendarSwipingRef.current = false;
+                  setCalendarSwipeX(0);
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onEnd);
+                  window.removeEventListener('pointercancel', onEnd);
+                };
+
+                const onMove = (ev: PointerEvent) => {
+                  const dx = ev.clientX - startX;
+                  const dy = ev.clientY - startY;
+                  latestDx = dx;
+                  if (dx < -4 && Math.abs(dx) >= Math.abs(dy) * 0.7) {
+                    setCalendarSwipeX(Math.max(-240, dx));
+                  }
+                  if (dx <= -24 && Math.abs(dx) >= Math.abs(dy) * 0.7) {
+                    calendarSuppressClickRef.current = true;
+                    setTimeout(() => { calendarSuppressClickRef.current = false; }, 120);
+                    cleanup();
+                    useDashboardStore.setState({ isCalendarOpen: false });
+                  }
+                };
+
+                const onEnd = () => {
+                  if (latestDx <= -24) {
+                    calendarSuppressClickRef.current = true;
+                    setTimeout(() => { calendarSuppressClickRef.current = false; }, 120);
+                    useDashboardStore.setState({ isCalendarOpen: false });
+                  }
+                  cleanup();
+                };
+
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onEnd);
+                window.addEventListener('pointercancel', onEnd);
+              }}
+              onClickCapture={(e) => {
+                if (calendarSuppressClickRef.current) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }
+              }}
+              style={
+                isCalendarOpen && calendarSwipeX < 0
+                  ? { transform: `translateX(${calendarSwipeX}px)`, transition: 'none' }
+                  : undefined
+              }
+              className={`fixed top-[100px] left-0 h-auto max-h-[calc(100vh-140px)] w-auto max-w-[85vw] pb-4 pl-2 pr-0 sm:pl-4 flex flex-col transition-transform duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] z-[100] group select-none touch-pan-y ${isCalendarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-[calc(100%+20px)] pointer-events-none'}`}
+            >
               <div className={`w-full h-full relative ${!isCalendarOpen ? 'pointer-events-none' : ''}`}><MiniCalendar /></div>
             </div>
           </>

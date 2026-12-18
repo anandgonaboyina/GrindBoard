@@ -2442,7 +2442,7 @@ export function GrindBotSettingsModal({
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs font-semibold text-slate-200">Desktop position</span>
                   <span className="text-xs text-slate-400">
-                    {grindBotLocked ? 'Locked in place' : 'Unlocked for dragging'}
+                    Drag companion anytime to reposition
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -2453,49 +2453,12 @@ export function GrindBotSettingsModal({
                         setGrindBotDesktopPos(null);
                         setGrindBotLocked(false);
                         saveCompanionOverlayLayout({ x: null, y: null, locked: false });
-                        if (isTauriDesktop()) {
-                          void tauriInvoke('sync_companion_lock_tray', { locked: false });
-                        }
                       }}
                       className={BTN_GHOST}
                     >
                       Reset
                     </button>
                   )}
-                  <button
-                    type="button"
-                    aria-pressed={!grindBotLocked}
-                    onClick={() => {
-                      const nextLocked = !grindBotLocked;
-                      setGrindBotLocked(nextLocked);
-                      if (isTauriDesktop()) {
-                        void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
-                      }
-                      const curOverlay = readCompanionOverlayLayout();
-                      saveCompanionOverlayLayout({
-                        x: grindBotDesktopPos?.x ?? curOverlay.x ?? null,
-                        y: grindBotDesktopPos?.y ?? curOverlay.y ?? null,
-                        locked: nextLocked,
-                      });
-                    }}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${FOCUS_RING} ${
-                      grindBotLocked
-                        ? 'bg-slate-900 border-slate-800 text-slate-200'
-                        : 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                    }`}
-                  >
-                    {grindBotLocked ? (
-                      <>
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Locked</span>
-                      </>
-                    ) : (
-                      <>
-                        <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Movable</span>
-                      </>
-                    )}
-                  </button>
                 </div>
               </div>
             </section>

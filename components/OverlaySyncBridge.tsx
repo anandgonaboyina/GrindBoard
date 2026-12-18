@@ -180,9 +180,6 @@ export default function OverlaySyncBridge({
           tauriInvoke('set_overlay_widgets', { config: localCfg }).catch(() => {});
         }
       });
-      void tauriInvoke('sync_companion_lock_tray', {
-        locked: Boolean(useDashboardStore.getState().grindBotLocked),
-      });
     }
 
     const handleCmd = (msg: OverlayCommand | null | undefined) => {

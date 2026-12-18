@@ -143,8 +143,6 @@ export default function GrindBot({
     triggerTimer,
     grindBotDesktopPos,
     setGrindBotDesktopPos,
-    grindBotLocked,
-    setGrindBotLocked,
     grindBotDesktopSize,
     grindBotMobileSize,
     idleOverlayEnabled,
@@ -733,7 +731,7 @@ export default function GrindBot({
 
   if (!isOverlayMode && (!showGrindBot || isPanicHidden || hiddenInFocusMode)) return null;
 
-  const effectiveLocked = companionOverlayLayout.locked;
+  const effectiveLocked = false;
   const activeDesktopPx = Math.max(56, Math.min(150, Number(grindBotDesktopSize) || 96));
   const activeMobilePx = Math.max(48, Math.min(120, Number(grindBotMobileSize) || 76));
 
@@ -1041,9 +1039,9 @@ export default function GrindBot({
             title={
               effectiveIdleConfig.enabled && idleState.phase === 'idle_alert'
                 ? `Click or drag to squeeze & snooze idle alert (${effectiveIdleConfig.cooldownMins}m)`
-                : !isMobile && !effectiveLocked
+                : !isMobile
                   ? 'Drag to move • Click for System • Right-click for Menu'
-                  : 'Click for System • Right-click for Notes, Tasks, Timetable, Stats, Settings & Lock'
+                  : 'Click for System • Long-press for Menu'
             }
           >
             <div
@@ -1178,16 +1176,6 @@ export default function GrindBot({
             }
           }}
           onToggleFocusMode={() => toggleHide()}
-          onToggleDesktopLock={() => {
-            if (!isMobile) {
-              const nextLocked = !effectiveLocked;
-              updateCompanionOverlayLayout({ ...companionOverlayLayout, locked: nextLocked });
-              setGrindBotLocked(nextLocked);
-              if (isTauriDesktop()) {
-                void tauriInvoke('sync_companion_lock_tray', { locked: nextLocked });
-              }
-            }
-          }}
           onToggleRoadmapNotes={() => {
             const st = useDashboardStore.getState();
             if (st.isPlansOpen) {
