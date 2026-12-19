@@ -1,19 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
-
-const authenticate = (request: Request) => {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  try {
-    return jwt.verify(authHeader.split(' ')[1], JWT_SECRET) as { userId: string };
-  } catch {
-    return null;
-  }
-};
+import { authenticateToken as authenticate } from '@/lib/authServer';
 
 // ---------------------------------------------------------------------------
 //  TRUE ATOMIC DOT-NOTATION FLATTENER (Backdoor Protection)

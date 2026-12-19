@@ -1,11 +1,8 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
-
 import { isUserAdmin } from '@/lib/billing';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+import { authenticateToken } from '@/lib/authServer';
 
 export async function GET(request: Request) {
   try {
@@ -14,12 +11,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const token = authHeader.split(' ')[1];
-    
-    let decoded;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET) as { userId: string, username: string, role?: string };
-    } catch (e) {
+    const decoded = authenticateToken(request);
+    if (!decoded) {
       return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
     }
 
@@ -60,11 +53,8 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const token = authHeader.split(' ')[1];
-    let decoded;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET) as { userId: string, username: string };
-    } catch (e) {
+    const decoded = authenticateToken(request);
+    if (!decoded) {
       return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
     }
 

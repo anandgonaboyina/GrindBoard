@@ -934,7 +934,10 @@ function NotepadModal({
           try {
             const res = await fetch('/api/download-echo', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${localStorage.getItem('dashboard_sync_token') || ''}`,
+              },
               body: JSON.stringify({
                 data: JSON.stringify(note, null, 2),
                 name: fileName + '.json',
@@ -999,7 +1002,10 @@ function NotepadModal({
         if (isWebView2) {
           fetch('/api/download-echo', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${localStorage.getItem('dashboard_sync_token') || ''}`,
+            },
             body: JSON.stringify({
               data: JSON.stringify(notes, null, 2),
               name: 'notes_backup.json',

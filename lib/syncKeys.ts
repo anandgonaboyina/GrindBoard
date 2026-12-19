@@ -1,0 +1,32 @@
+export const TIMETABLE_KEYS = [
+  'timetableGrid',
+  'timetableColors',
+  'weekdayTimes',
+  'weekendTimes',
+  'timetableStartTime',
+  'timetableWeekendStartTime',
+  'timetableCategories',
+] as const;
+
+export const SETTING_ARRAY_KEYS: readonly string[] = [
+  'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
+  'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
+  'widgetOffsets', 'clockOffsets', 'lockedWidgets',
+  'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
+  'customQuotes', 'customAlarmSounds',
+  'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
+  'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
+  'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+  'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled',
+  'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
+  'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
+  'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
+  'hasSeenOnboarding',
+  'hideConfig', 'mobileHideConfig', 'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey',
+  'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume',
+  'dashboardScale', 'mobileDashboardScale', 'dockScale',
+  'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
+  'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
+  'selectedLocalWallpaperName', 'isSlideshowEnabled', 'slideshowIntervalMins',
+  ...TIMETABLE_KEYS,
+];

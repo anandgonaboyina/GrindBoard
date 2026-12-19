@@ -1,22 +1,11 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
 import { getEffectivePlan } from '@/lib/billing';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+import { authenticateToken } from '@/lib/authServer';
 
 export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get('authorization');
-    let decoded: { userId: string; username: string } | null = null;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      try {
-        decoded = jwt.verify(token, JWT_SECRET) as { userId: string; username: string };
-      } catch {
-        decoded = null;
-      }
-    }
+    const decoded = authenticateToken(request);
 
     const client = await clientPromise;
     const db = client.db();

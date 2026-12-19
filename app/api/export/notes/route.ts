@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+import { verifyAuthToken } from '@/lib/authServer';
 
 export async function GET(request: Request) {
   try {
@@ -13,10 +11,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Token is required' }, { status: 401 });
     }
 
-    let decoded;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET) as { userId: string, username: string };
-    } catch (e) {
+    const decoded = verifyAuthToken(token);
+    if (!decoded) {
       return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
     }
 

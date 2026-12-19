@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v2 as cloudinary } from 'cloudinary';
-import jwt from 'jsonwebtoken';
+import { authenticateToken } from '@/lib/authServer';
 
 if (process.env.CLOUDINARY_URL) {
   cloudinary.config({
@@ -8,23 +8,10 @@ if (process.env.CLOUDINARY_URL) {
   });
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
-
 export async function POST(req: NextRequest) {
   try {
     // 1. Verify Authentication
-    const authHeader = req.headers.get('authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.substring(7);
-    let decoded: any;
-    try {
-      decoded = jwt.verify(token, JWT_SECRET);
-    } catch (e) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    
+    const decoded = authenticateToken(req);
     if (!decoded || !decoded.userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

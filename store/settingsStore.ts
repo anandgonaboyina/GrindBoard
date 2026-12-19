@@ -1,11 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
+import { flushSettingsOfflineQueue, type SettingsQueueAction } from '@/lib/settingsQueue';
 
-interface SettingsAction {
-    type: 'UPDATE_SETTINGS';
-    updates: Record<string, any>;
-}
+type SettingsAction = SettingsQueueAction;
 
 interface SettingsState {
     _hasHydrated: boolean;
@@ -27,7 +25,6 @@ interface SettingsState {
 let hasFetchedSettingsFromCloud = false;
 let hasUserMutatedSettings = false;
 let inFlightSettingsFetch: Promise<void> | null = null;
-let isSyncingSettings = false;
 let lastSettingsFetchAt = 0;
 let syncSettingsTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -59,81 +56,40 @@ const applyCloudSettings = (data: Record<string, any>) => {
 };
 
 export const syncSettingsQueue = async () => {
-    if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
-    if (isExcludedPath()) return;
-    if (!hasFetchedSettingsFromCloud || isSyncingSettings) return;
-    const token = localStorage.getItem('dashboard_sync_token');
-    if (!token) return;
-
-    const queueStr = localStorage.getItem('settings_offline_queue');
-    if (!queueStr) return;
-
-    let actions: SettingsAction[] = [];
-    try {
-        const parsed = JSON.parse(queueStr);
-        if (!Array.isArray(parsed)) return;
-        actions = parsed;
-    } catch {
-        return;
-    }
-    if (actions.length === 0) return;
-
-    const sanitizedActions = actions.map((action) => {
-        if (action.type === 'UPDATE_SETTINGS' && action.updates) {
-            const { userGroups, selectedGroupId, viewingFriend, ...cleanUpdates } = action.updates;
-            return { ...action, updates: cleanUpdates };
-        }
-        return action;
-    });
-
-    isSyncingSettings = true;
-    try {
-        const res = await fetch('/api/settings', {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-                actions: sanitizedActions,
-                clientBootSynced: hasFetchedSettingsFromCloud,
-                baseLastModified: Number(useSettingsStore.getState().lastModified || 0),
-            }),
-        });
-
-        if (res.ok) {
-            const json = await res.json().catch(() => null);
-            if (json?.lastModified) {
-                useSettingsStore.setState({ lastModified: Number(json.lastModified) });
-                localStorage.setItem('dashboard_last_modified', String(json.lastModified));
+    await flushSettingsOfflineQueue({
+        isExcluded: isExcludedPath,
+        getIsBootSynced: () => hasFetchedSettingsFromCloud,
+        getBaseLastModified: () => Number(useSettingsStore.getState().lastModified || 0),
+        sanitizeAction: (action) => {
+            if (action.type === 'UPDATE_SETTINGS' && action.updates) {
+                const { userGroups, selectedGroupId, viewingFriend, ...cleanUpdates } = action.updates;
+                return { ...action, updates: cleanUpdates };
             }
-            if (localStorage.getItem('settings_offline_queue') === queueStr) {
-                localStorage.removeItem('settings_offline_queue');
+            return action;
+        },
+        onSuccess: (lm, queueEmpty) => {
+            if (lm) {
+                useSettingsStore.setState({ lastModified: lm });
+            }
+            if (queueEmpty) {
                 hasUserMutatedSettings = false;
             } else {
                 hasUserMutatedSettings = true;
                 if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
                 syncSettingsTimeout = setTimeout(syncSettingsQueue, 500);
             }
-        } else if (res.status === 409) {
-            const json = await res.json().catch(() => null);
-            localStorage.removeItem('settings_offline_queue');
-            hasUserMutatedSettings = false;
-            if (json?.data) {
-                applyCloudSettings(json.data);
+        },
+        onConflict: (cloudData, cloudLm) => {
+            if (cloudData) {
+                applyCloudSettings(cloudData);
                 lastSettingsFetchAt = Date.now();
-                if (json.data.lastModified) {
-                    localStorage.setItem('dashboard_last_modified', String(json.data.lastModified));
-                }
+            } else if (cloudLm !== null) {
+                useSettingsStore.setState({ lastModified: cloudLm });
             } else {
                 lastSettingsFetchAt = 0;
             }
-        }
-    } catch (e) {
-        console.warn('[Settings] Failed to push offline queue. Will retry later.', e);
-    } finally {
-        isSyncingSettings = false;
-    }
+        },
+    });
 };
 
 const queueSettingsAction = (action: SettingsAction): boolean => {

@@ -26,8 +26,4 @@ const TasksSchema = new Schema({
     collection: 'Tasks'
 });
 
-if (mongoose.models.Tasks) {
-    delete mongoose.models.Tasks;
-}
-
-export default mongoose.model('Tasks', TasksSchema, 'Tasks');
+export default mongoose.models.Tasks || mongoose.model('Tasks', TasksSchema, 'Tasks');

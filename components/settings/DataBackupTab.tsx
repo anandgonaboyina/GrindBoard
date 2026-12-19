@@ -32,7 +32,10 @@ export default React.memo(function DataBackupTab({ setInfoModalKey, showAlertMod
       if (isWebView2) {
         fetch('/api/download-echo', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localStorage.getItem('dashboard_sync_token') || ''}`,
+          },
           body: JSON.stringify({
             data: JSON.stringify(data, null, 2),
             name: filename,

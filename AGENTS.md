@@ -2,27 +2,37 @@
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
-## Living Documentation (`FEATURES.md`)
 
-Keep `FEATURES.md` at the repo root updated as the single source of truth for READMEs, launch posts, resumes, and interviews.
+## Living Documentation (`FEATURES.md`, `ARCHITECTURE.md`, `README.md`)
 
-### When to Update
-- **Update** after completing any added, changed, or removed feature; status change (`[Live]`, `[Dormant / Gated]`, `[In Progress]`); notable bug fix or architecture/performance win; or milestone change.
-- **Skip** typos, formatting, comments, routine dependency bumps, or tiny internal refactors with no functional or engineering impact.
+Keep these 3 repo-root docs aligned as the single source of truth—**incrementally only**, never by re-scanning the entire repo.
 
-### How to Update (Incremental Only)
-- **Do not re-scan the entire repo.** Read only `FEATURES.md` and the files already modified in this task.
-- **If `FEATURES.md` does not exist yet,** create it with these headings: `One-Line Pitch & Core Problem`, `Tech Stack & High-Level Architecture`, `Complete Feature Inventory`, `Hard Engineering Problems Solved`, `Project Numbers & Verified Facts`, `Public vs. Internal Guardrail`, and `Living Changelog`.
-- **Update only affected sections:**
-  - *Complete Feature Inventory:* keep each entry to a 1-line user-facing summary, 1-line technical hook, verified file/route path, and status tag. Remove or update entries for deleted features.
-  - *Hard Engineering Problems Solved:* add 1–2 lines only when fixing a real root cause (race condition, crash, security gate, OS/hardware quirk).
-  - *Project Numbers & Verified Facts:* adjust a count only if this task added or removed a page, API route, model, or module; otherwise leave it untouched. Never estimate or invent metrics.
-  - *Living Changelog:* append one row (`YYYY-MM-DD | Area | Concise change | Post hook: Yes/No`).
-- Document **only** what actually exists in the code right now—no planned or guessed features.
+| File | Update When | Never Include |
+| :--- | :--- | :--- |
+| **`FEATURES.md`** | Any added, changed, or removed feature; status change (`[Live]`, `[Dormant / Gated]`, `[In Progress]`); notable bug fix, architecture win, or milestone | Secrets, `.env*` values, API keys, DB URIs, tokens, private emails, personal payment handles |
+| **`ARCHITECTURE.md`** | Changes to data/auth/sync flows, DB models/stores, desktop IPC, folder layout, major trade-offs, or interview-worthy engineering fixes | Everything above **plus** admin-only routes, internal `/admin` workflows, and dormant/gated env flags |
+| **`README.md`** | User-facing `[Live]` feature additions/removals, tech stack changes, or setup/run-command changes | Everything banned from `ARCHITECTURE.md` (must remain strictly public & recruiter-safe) |
+
+### When to Skip Updates
+- Skip all 3 docs for typos, formatting, comments, routine dependency bumps, or tiny refactors with no functional or architectural impact.
+- Do **not** touch `README.md` or `ARCHITECTURE.md` for routine bug fixes unless the fix changes a core flow, trade-off, or public-facing capability.
+
+### How to Update (Incremental & Credit-Safe)
+- Read **only** the doc file(s) needing updates plus the source files already modified in this task.
+- Document **only** what actually exists in the code right now—no planned features, guesses, or invented metrics/counts.
+- **`FEATURES.md`:** update only affected entries (1-line user summary + 1-line technical hook + verified path + status tag), update counts only if a route/page/model was added or removed, add 1–2 lines to *Hard Engineering Problems Solved* for real root-cause wins, and append 1 row to *Living Changelog* (`YYYY-MM-DD | Area | Concise change | Post hook: Yes/No`).
+- **`ARCHITECTURE.md`:** update only the affected diagram, module row, data model, decision/trade-off, or debugging row. Keep Mermaid diagrams concise and accurate.
+- **`README.md`:** keep highlights scannable and link to `./ARCHITECTURE.md` for deeper technical details.
 
 ### Privacy & Secret Guardrail
-- Never open, print, or store `.env*` files, secrets, API keys, database URIs, tokens, personal payment handles, or private emails in `FEATURES.md`.
-- Flag admin-only routes, gated flags, and internal workflows inside `Public vs. Internal Guardrail` so public posts and READMEs never leak them.
+- Never open, read, print, or store `.env*` files or secret values. Do not create `.env.local` or `.env.example` unless explicitly requested.
+- Flag internal/admin-only workflows and gated payment modes inside `FEATURES.md` → `Public vs. Internal Guardrail` so they never leak into public docs or posts.
+
+## Scoped Engineering & Verification Rules
+- **Minimal scope:** Inspect relevant files first and change only what is needed for the requested task; do not rewrite unrelated modules or remove working fallbacks silently.
+- **Honest verification:** Run the smallest relevant check (`npm run build` / typecheck / `cargo check` for Rust changes) and explicitly list anything that **cannot** be verified automatically (e.g., Windows restart behavior, DWM/tray icons, live production env vars).
+- **Learn-as-you-go note:** For bug fixes or architectural changes, include 2–3 short lines explaining the **root cause and why the fix works** (plain English, no fluff).
 
 ### Task Summary
-- End every task report with one line: `FEATURES.md updated: <section / changelog row>` (or `FEATURES.md: skipped (<reason>)`).
+- End every task report with one line:
+  `Docs updated: FEATURES.md (<section|skipped>), ARCHITECTURE.md (<section|skipped>), README.md (<section|skipped>)`

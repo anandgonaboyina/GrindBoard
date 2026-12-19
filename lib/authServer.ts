@@ -3,23 +3,41 @@ import { ObjectId } from 'mongodb';
 import clientPromise from '@/lib/mongodb';
 import { isUserAdmin, getEffectivePlan } from '@/lib/billing';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+export function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET?.trim();
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is not configured.');
+  }
+  return secret;
+}
 
 export interface AuthTokenPayload {
   userId: string;
   username: string;
   role?: string;
+  id?: string;
+}
+
+export function signAuthToken(
+  payload: AuthTokenPayload,
+  expiresIn: jwt.SignOptions['expiresIn'] = '365d',
+): string {
+  return jwt.sign(payload, getJwtSecret(), { expiresIn });
+}
+
+export function verifyAuthToken(token: string): AuthTokenPayload | null {
+  const secret = getJwtSecret();
+  try {
+    return jwt.verify(token, secret) as AuthTokenPayload;
+  } catch {
+    return null;
+  }
 }
 
 export function authenticateToken(request: Request): AuthTokenPayload | null {
   const authHeader = request.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.split(' ')[1];
-  try {
-    return jwt.verify(token, JWT_SECRET) as AuthTokenPayload;
-  } catch {
-    return null;
-  }
+  return verifyAuthToken(authHeader.slice(7));
 }
 
 export async function getAuthenticatedUserContext(request: Request) {

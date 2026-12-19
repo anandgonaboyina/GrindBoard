@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
 import { ObjectId } from 'mongodb';
+import { authenticateToken as authenticate } from '@/lib/authServer';
+import { SETTING_ARRAY_KEYS, TIMETABLE_KEYS } from '@/lib/syncKeys';
 import { wipeUserData } from '@/lib/userCleanup';
 import {
   ensureNotesMigrated,
@@ -13,22 +14,6 @@ import {
   syncRoadmapsBatchWithQuota,
 } from '@/lib/documentSync';
 
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
-
-const authenticate = (request: Request) => {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = authHeader.split(' ')[1];
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { userId: string; username: string };
-    return decoded;
-  } catch (err) {
-    return null;
-  }
-};
 
 function mergeArraysByIdServer(incoming: any[] = [], existing: any[] = []) {
   if (!Array.isArray(incoming)) incoming = [];
@@ -48,28 +33,6 @@ function mergeArraysByIdServer(incoming: any[] = [], existing: any[] = []) {
   });
   return Array.from(map.values());
 }
-
-const TIMETABLE_KEYS = ['timetableGrid', 'timetableColors', 'weekdayTimes', 'weekendTimes', 'timetableStartTime', 'timetableWeekendStartTime', 'timetableCategories'];
-
-const SETTING_ARRAY_KEYS = [
-  'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
-  'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
-  'widgetOffsets', 'clockOffsets', 'lockedWidgets',
-  'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'customQuotes', 'customAlarmSounds',
-  'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
-  'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
-  'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
-  'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
-  'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
-  'hasSeenOnboarding',
-  'hideConfig', 'mobileHideConfig', 'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey',
-  'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
-  'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns',
-  'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
-  'selectedLocalWallpaperName', 'isSlideshowEnabled', 'slideshowIntervalMins',
-  ...TIMETABLE_KEYS
-];
 
 const TASK_KEYS = ['tasks', 'tomorrowTasks', 'tasksDate', 'taskGroupNames', 'plans'];
 const COUNTDOWN_KEYS = ['countdowns'];
@@ -94,6 +57,11 @@ export async function GET(request: Request) {
     // Only fetch the 'lastModified' field. This uses indexes and returns kilobytes of data instead of megabytes.
     const projectionOnlyLastModified = { projection: { lastModified: 1 } };
     
+    const userIdVariants: Array<string | ObjectId> = ObjectId.isValid(user.userId)
+      ? [user.userId, new ObjectId(user.userId)]
+      : [user.userId];
+    const userIdInFilter = { userId: { $in: userIdVariants } };
+
     const [
       existingMeta, notesMeta, settingsMeta, tasksMeta, roadmapsMeta, 
       statsMeta, dailyRoutineMeta, timetableMeta, deadlinesMeta, countdownsMeta
@@ -101,11 +69,11 @@ export async function GET(request: Request) {
       db.collection('DashboardStorage').findOne({ userId: user.userId }, projectionOnlyLastModified),
       db.collection('Notes').findOne({ userId: user.userId }, projectionOnlyLastModified),
       db.collection('Settings').findOne({ userId: user.userId }, projectionOnlyLastModified),
-      db.collection('Tasks').findOne({ userId: user.userId }, projectionOnlyLastModified),
+      db.collection('Tasks').findOne(userIdInFilter, projectionOnlyLastModified),
       db.collection('Roadmaps').findOne({ userId: user.userId }, projectionOnlyLastModified),
       db.collection('Stats').findOne({ userId: user.userId }, projectionOnlyLastModified),
       db.collection('DailyRoutine').findOne({ userId: user.userId }, projectionOnlyLastModified),
-      db.collection('timetables').findOne({ userId: user.userId }, projectionOnlyLastModified),
+      db.collection('timetables').findOne(userIdInFilter, projectionOnlyLastModified),
       db.collection('Deadlines').findOne({ userId: user.userId }, projectionOnlyLastModified),
       db.collection('Countdowns').findOne({ userId: user.userId }, projectionOnlyLastModified)
     ]);

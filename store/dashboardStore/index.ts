@@ -9,6 +9,8 @@ import { unlockAlarmAudio } from '@/lib/alarmAudio';
 import { markIdleActivity } from '@/lib/idleState';
 import { isTauriDesktop, saveOverlayWidgetsConfig, tauriInvoke } from '@/lib/desktopOverlay';
 import { getDemoSessionMeta, isDemoSessionActive, updateDemoSessionMeta } from '@/lib/demoSession';
+import { SETTING_ARRAY_KEYS } from '@/lib/syncKeys';
+import { flushSettingsOfflineQueue } from '@/lib/settingsQueue';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
@@ -60,8 +62,24 @@ const processQueue = async (queueName: string, url: string) => {
     } catch (e) { console.warn(`[Queue] Failed to push ${queueName}`); }
 };
 
-// Settings
-export const syncSettingsQueue = () => processQueue('settings_offline_queue', '/api/settings');
+// Settings (shared unified flusher with single in-flight lock & 409 preservation)
+export const syncSettingsQueue = () =>
+    flushSettingsOfflineQueue({
+        isExcluded: isOverlaySyncDisabled,
+        getIsBootSynced: () => hasHydratedFromCloud,
+        ensureBootSynced: reconcileCloudAfterBootFailure,
+        getBaseLastModified: () => getSyncLastModified(),
+        onSuccess: (lm, queueEmpty) => {
+            if (lm) setSyncLastModified(lm);
+            if (!queueEmpty) {
+                if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
+                syncSettingsTimeout = setTimeout(syncSettingsQueue, 500);
+            }
+        },
+        onConflict: (_cloudData, cloudLm) => {
+            if (cloudLm !== null) setSyncLastModified(cloudLm);
+        },
+    });
 let syncSettingsTimeout: NodeJS.Timeout | null = null;
 if (typeof window !== 'undefined') {
     window.addEventListener('grindboard-clear-settings-timer', () => {
@@ -87,17 +105,6 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
     }
 };
 
-const SETTING_ARRAY_KEYS = [
-  'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers', 'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName',
-  'widgetOffsets', 'clockOffsets', 'lockedWidgets', 'panicWallpaperSwitch', 'enableAlarmSound', 'enableAlarmVibration', 'enablePanicButton',
-  'customQuotes', 'customAlarmSounds', 'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins', 'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize', 'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
-  'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
-  'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
-  'isSlideshowEnabled', 'slideshowIntervalMins', 'hasSeenOnboarding', 'hideConfig', 'mobileHideConfig', 
-  'panicButtonMode', 'panicShortcutKey', 'focusShortcutKey', 'selectedSound', 'alarmSound', 'alarmDurationSecs', 'alarmVolume', 'dashboardScale', 'mobileDashboardScale', 'dockScale',
-  'dockOffset', 'rightWidgetsOffset', 'enableRightToolbarPeek', 'autoOpenCountdowns', 'activeTheme', 'clockStyle', 'fontFamily', 'soundEffectVolume', 'currentBgType',
-  'selectedLocalWallpaperName', 'timetableGrid', 'timetableColors', 'weekdayTimes', 'weekendTimes', 'timetableStartTime', 'timetableWeekendStartTime'
-];
 export const queueSetting = (key: string, value: any) => {
    if (SETTING_ARRAY_KEYS.includes(key)) queueSettingsAction({ [key]: value });
    else if ((key.startsWith('show') || key.startsWith('hide') || key.startsWith('is')) && key !== 'hideConfig' && key !== 'mobileHideConfig') queueSettingsAction({ [`displaySettings.${key}`]: value });

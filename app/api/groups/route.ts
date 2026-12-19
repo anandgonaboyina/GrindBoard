@@ -1,21 +1,9 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
 import { ObjectId } from 'mongodb';
-import jwt from 'jsonwebtoken';
+import { authenticateToken } from '@/lib/authServer';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
-
-async function getUserFromToken(req: Request) {
-  const authHeader = req.headers.get('authorization');
-  if (!authHeader?.startsWith('Bearer ')) return null;
-  const token = authHeader.substring(7);
-  try {
-    const decoded: any = jwt.verify(token, JWT_SECRET);
-    return decoded;
-  } catch {
-    return null;
-  }
-}
+const getUserFromToken = async (req: Request) => authenticateToken(req);
 
 export async function GET(req: Request) {
   const user = await getUserFromToken(req);

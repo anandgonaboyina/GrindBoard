@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+import { signAuthToken } from '@/lib/authServer';
 
 export async function POST(request: Request) {
   try {
@@ -40,7 +38,8 @@ export async function POST(request: Request) {
     }
 
     // Verify OTP
-    const otpRecord = await db.collection('Otp').findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+    const otpRecord = await db.collection('Otp').findOne({ email: normalizedEmail });
     if (!otpRecord || otpRecord.otp !== otp) {
       return NextResponse.json({ error: 'Invalid verification code' }, { status: 400 });
     }
@@ -89,12 +88,10 @@ export async function POST(request: Request) {
       { upsert: true }
     );
 
-    const token = jwt.sign({ userId: result.insertedId.toString(), username }, JWT_SECRET, {
-      expiresIn: '365d',
-    });
+    const token = signAuthToken({ userId: result.insertedId.toString(), username });
 
     // Delete the OTP record so it can't be reused
-    await db.collection('Otp').deleteOne({ email });
+    await db.collection('Otp').deleteOne({ email: normalizedEmail });
 
     return NextResponse.json({ success: true, token, username });
   } catch (error) {

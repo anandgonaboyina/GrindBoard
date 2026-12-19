@@ -1,19 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
-
-const authenticate = (request: Request) => {
-  const authHeader = request.headers.get('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  try {
-    return jwt.verify(authHeader.split(' ')[1], JWT_SECRET) as { userId: string };
-  } catch {
-    return null;
-  }
-};
+import { authenticateToken as authenticate } from '@/lib/authServer';
 
 const NESTED_SETTING_KEYS = [
   'displaySettings',
@@ -87,75 +75,99 @@ export async function PATCH(request: Request) {
     const db = client.db();
     const collection = db.collection('Settings');
 
-    const existingSettingsDoc = await collection.findOne({ userId: user.userId });
-    const existingLastModified = Number(existingSettingsDoc?.lastModified || 0);
-
-    if (
-      existingSettingsDoc &&
-      body.forceReset !== true &&
-      (body.clientBootSynced !== true ||
-        (existingLastModified > 0 &&
-          (typeof body.baseLastModified !== 'number' ||
-            body.baseLastModified < existingLastModified)))
-    ) {
-      const { _id, userId, ...safeCloud } = existingSettingsDoc as Record<string, any>;
+    const conflictResponse = (doc: Record<string, any>) => {
+      const { _id, userId, ...safeCloud } = doc;
       return NextResponse.json(
         {
           error: 'Settings sync conflict: client must hydrate latest cloud settings first',
-          cloudLastModified: existingSettingsDoc.lastModified,
+          cloudLastModified: doc.lastModified,
           data: safeCloud,
         },
         { status: 409 },
       );
+    };
+
+    const isForceReset = body.forceReset === true;
+    if (!isForceReset && body.clientBootSynced !== true) {
+      const existingSettingsDoc = await collection.findOne({ userId: user.userId });
+      if (existingSettingsDoc) {
+        return conflictResponse(existingSettingsDoc as Record<string, any>);
+      }
     }
 
-    if (body.actions && Array.isArray(body.actions) && body.actions.length > 0) {
-      const bulkOps: any[] = [];
-      const updatedAt = Date.now();
+    let mergedDotUpdates: Record<string, any> = {};
+    let isQueuePayload = false;
 
+    if (body.actions && Array.isArray(body.actions) && body.actions.length > 0) {
+      isQueuePayload = true;
       for (const action of body.actions) {
         if (action?.type === 'UPDATE_SETTINGS' && action.updates && typeof action.updates === 'object') {
           const safeUpdates = { ...action.updates };
           delete safeUpdates._id;
           delete safeUpdates.userId;
           delete safeUpdates._hasHydrated;
-
-          const dotNotationUpdates = buildDotNotation(safeUpdates);
-
-          bulkOps.push({
-            updateOne: {
-              filter: { userId: user.userId },
-              update: { $set: { ...dotNotationUpdates, lastModified: updatedAt } },
-              upsert: true,
-            },
-          });
+          Object.assign(mergedDotUpdates, buildDotNotation(safeUpdates));
         }
       }
-
-      if (bulkOps.length > 0) {
-        await collection.bulkWrite(bulkOps);
-        return NextResponse.json({ success: true, lastModified: updatedAt, message: 'Queue processed atomically' });
-      }
-    }
-
-    if (body.updates && typeof body.updates === 'object') {
+    } else if (body.updates && typeof body.updates === 'object') {
       const safeUpdates = { ...body.updates };
       delete safeUpdates._id;
       delete safeUpdates.userId;
       delete safeUpdates._hasHydrated;
-
-      const dotNotationUpdates = buildDotNotation(safeUpdates);
-      const updatedAt = Date.now();
-
-      await collection.updateOne(
-        { userId: user.userId },
-        { $set: { ...dotNotationUpdates, lastModified: updatedAt } },
-        { upsert: true },
-      );
-      return NextResponse.json({ success: true, lastModified: updatedAt });
+      mergedDotUpdates = buildDotNotation(safeUpdates);
     }
 
-    return NextResponse.json({ error: 'No valid actions or updates provided' }, { status: 400 });
+    if (Object.keys(mergedDotUpdates).length === 0) {
+      return NextResponse.json({ error: 'No valid actions or updates provided' }, { status: 400 });
+    }
+
+    const updatedAt = Date.now();
+    const hasNumericBase =
+      typeof body.baseLastModified === 'number' && Number.isFinite(body.baseLastModified);
+
+    // Atomic conditional update prevents TOCTOU races without creating duplicate docs via upsert
+    const atomicFilter: Record<string, any> = isForceReset
+      ? { userId: user.userId }
+      : hasNumericBase
+        ? {
+            userId: user.userId,
+            $or: [
+              { lastModified: { $lte: body.baseLastModified } },
+              { lastModified: { $exists: false } },
+            ],
+          }
+        : { userId: user.userId, lastModified: { $exists: false } };
+
+    const updated = await collection.findOneAndUpdate(
+      atomicFilter,
+      { $set: { ...mergedDotUpdates, lastModified: updatedAt } },
+      { upsert: false, returnDocument: 'after' },
+    );
+
+    if (updated) {
+      return NextResponse.json({
+        success: true,
+        lastModified: updatedAt,
+        ...(isQueuePayload ? { message: 'Queue processed atomically' } : {}),
+      });
+    }
+
+    // No document matched atomicFilter: either a newer write won (409) or no Settings doc exists yet
+    const existing = await collection.findOne({ userId: user.userId });
+    if (existing) {
+      return conflictResponse(existing as Record<string, any>);
+    }
+
+    await collection.updateOne(
+      { userId: user.userId },
+      { $setOnInsert: { ...mergedDotUpdates, userId: user.userId, lastModified: updatedAt } },
+      { upsert: true },
+    );
+    return NextResponse.json({
+      success: true,
+      lastModified: updatedAt,
+      ...(isQueuePayload ? { message: 'Queue processed atomically' } : {}),
+    });
   } catch (error) {
     console.error('Error updating settings:', error);
     return NextResponse.json({ error: 'Failed to update settings' }, { status: 500 });

@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+import { signAuthToken } from '@/lib/authServer';
 
 export async function POST(request: Request) {
   try {
@@ -15,9 +13,7 @@ export async function POST(request: Request) {
 
     // HARDCODED ADMIN CREDENTIALS FOR TESTING
     if (username === 'admin' && password === 'admin is anand') {
-      const token = jwt.sign({ userId: 'admin_id_test', username: 'admin', role: 'admin' }, JWT_SECRET, {
-        expiresIn: '365d',
-      });
+      const token = signAuthToken({ userId: 'admin_id_test', username: 'admin', role: 'admin' });
       return NextResponse.json({ success: true, token, username: 'admin', role: 'admin' });
     }
 
@@ -41,9 +37,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    const token = jwt.sign({ userId: user._id.toString(), username: user.username }, JWT_SECRET, {
-      expiresIn: '365d',
-    });
+    const token = signAuthToken({ userId: user._id.toString(), username: user.username });
 
     await db.collection('User').updateOne(
       { _id: user._id },
