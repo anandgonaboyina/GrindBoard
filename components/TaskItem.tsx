@@ -133,8 +133,9 @@ export default function TaskItem({
                         {/* Enhanced Cool Popup Menu rendered via Portal */}
                         {openMenuId === task.id && typeof window !== 'undefined' && createPortal(
                             <>
-                                <div className="fixed inset-0 z-[10000]" onClick={(e) => { e.stopPropagation(); setOpenMenuId(null); }} onWheel={(e) => { e.stopPropagation(); setOpenMenuId(null); }} />
+                                <div data-portal-modal="true" className="fixed inset-0 z-[10000]" onClick={(e) => { e.stopPropagation(); setOpenMenuId(null); }} onWheel={(e) => { e.stopPropagation(); setOpenMenuId(null); }} />
                                 <div 
+                                    data-portal-modal="true"
                                     className="w-36 bg-[#121318]/20 backdrop-blur-2xl border border-white/60 rounded-xl shadow-[0_15px_40px_rgba(0,0,0,0.8)] z-[10001] flex flex-col p-1 gap-0.5 animate-in fade-in zoom-in-95 duration-200"
                                     style={{ ...menuStyle, transformOrigin: menuStyle.bottom ? 'bottom right' : 'top right' }}
                                 >
@@ -237,8 +238,9 @@ export default function TaskItem({
 
                     {!isTaskDone && (
                         <button
-                            onClick={(e) => { e.stopPropagation(); triggerTimer(task.duration, task.id, task.title); }}
-                            className="flex items-center gap-1 px-1 py-[2px] rounded border bg-sky-500/20 text-sky-300 hover:bg-sky-500 hover:text-white border-sky-500/30 hover:border-transparent transition-all shadow-md active:scale-95 shrink-0"
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); triggerTimer(Math.max(1, Number(task.duration) || 25), task.id, task.title); }}
+                            className="flex items-center gap-1 px-1 py-[2px] rounded border bg-sky-500/20 text-sky-300 hover:bg-sky-500 hover:text-white border-sky-500/30 hover:border-transparent transition-all shadow-md active:scale-95 shrink-0 cursor-pointer"
                             title={`Start ${task.duration}m timer`}
                         >
                             <Play size={10} className="fill-current" />

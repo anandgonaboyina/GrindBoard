@@ -14,7 +14,7 @@ export interface NotesDockState {
   side: NotesDockSide;
   y: number;
 }
-export type NotesSnapHint = 'maximize' | 'dock-left' | 'dock-right' | null;
+export type NotesSnapHint = 'maximize' | 'snap-left' | 'snap-right' | 'dock-left' | 'dock-right' | null;
 
 export const NOTES_RECT_STORAGE_KEY = 'grindboard_notes_window_rect';
 export const ROADMAP_NOTES_RECT_STORAGE_KEY = 'grindboard_roadmap_notes_window_rect';
@@ -307,13 +307,10 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
         let nextSnap: NotesSnapHint = null;
         if (curY <= 44 || (nextY <= 10 && dy <= -24)) {
           nextSnap = 'maximize';
-        } else if (!isStandaloneWindow && (curX <= 48 || (nextX <= 10 && dx <= -24))) {
-          nextSnap = 'dock-left';
-        } else if (
-          !isStandaloneWindow &&
-          (curX >= boundsW - 48 || (nextX + s.width >= boundsW - 10 && dx >= 24))
-        ) {
-          nextSnap = 'dock-right';
+        } else if (curX <= 48 || (nextX <= 10 && dx <= -24)) {
+          nextSnap = 'snap-left';
+        } else if (curX >= boundsW - 48 || (nextX + s.width >= boundsW - 10 && dx >= 24)) {
+          nextSnap = 'snap-right';
         }
         if (snapHintRef.current !== nextSnap) {
           snapHintRef.current = nextSnap;
@@ -358,14 +355,21 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
       if (chosenSnap === 'maximize') {
         updateDockState(null);
         setIsFullscreen(true);
-      } else if (chosenSnap === 'dock-left' || chosenSnap === 'dock-right') {
-        const { h } = getBoundsContainer();
-        saveNotesRect(act.startRect, storageKey);
+      } else if (chosenSnap === 'snap-left' || chosenSnap === 'snap-right') {
+        // Side-drag snaps cleanly to left/right half (never edge-drag-to-minimize)
+        const { w, h } = getBoundsContainer();
+        const halfW = Math.max(MIN_NOTES_WIDTH, Math.floor((w - 24) / 2));
+        updateDockState(null);
         setIsFullscreen(false);
-        updateDockState({
-          side: chosenSnap === 'dock-left' ? 'left' : 'right',
-          y: clampDockY(act.lastCurY - 22, h),
-        });
+        applyFloatingRect(
+          {
+            x: chosenSnap === 'snap-left' ? 8 : Math.max(8, w - halfW - 8),
+            y: 8,
+            width: halfW,
+            height: Math.max(MIN_NOTES_HEIGHT, h - 16),
+          },
+          true,
+        );
       } else {
         saveNotesRect(windowRectRef.current, storageKey);
       }
@@ -455,6 +459,31 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     applyFloatingRect({ ...windowRectRef.current, ...dims }, true);
   };
 
+  useEffect(() => {
+    const onResize = () => {
+      const { w, h } = getBoundsContainer();
+      setWindowRect((prev) => clampNotesRect(prev, w, h));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [isStandaloneWindow]);
+
+  const restoreFromDock = () => {
+    const { w, h } = getBoundsContainer();
+    setWindowRect(readSavedNotesRect(w, h, storageKey));
+    updateDockState(null);
+  };
+
+  const minimizeToDock = (side: NotesDockSide = 'right') => {
+    const { h } = getBoundsContainer();
+    saveNotesRect(windowRectRef.current, storageKey);
+    setIsFullscreen(false);
+    updateDockState({
+      side,
+      y: clampDockY(Math.round(h / 2) - 24, h),
+    });
+  };
+
   return {
     isMobileModal,
     isFullscreen,
@@ -463,6 +492,8 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     snapMaximizeHint: snapHint === 'maximize',
     dockState,
     setDockState: updateDockState,
+    restoreFromDock,
+    minimizeToDock,
     windowRect,
     windowRectRef,
     startWindowInteraction,

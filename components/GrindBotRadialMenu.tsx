@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Play, Trophy, Palette, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon } from 'lucide-react';
+import { Play, Trophy, Palette, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon, Moon } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -23,6 +23,8 @@ interface GrindBotRadialMenuProps {
   isDesktopLocked?: boolean;
   isPlansOpen?: boolean;
   hasPendingFocus: boolean;
+  isTauriRuntime?: boolean;
+  onSleep?: () => void;
   onClose: () => void;
   onStartFocus: () => void;
   onOpenSystem: () => void;
@@ -48,6 +50,8 @@ export default function GrindBotRadialMenu({
   isHiddenMode,
   isPlansOpen = false,
   hasPendingFocus,
+  isTauriRuntime = false,
+  onSleep,
   onClose,
   onStartFocus,
   onOpenSystem,
@@ -195,20 +199,39 @@ export default function GrindBotRadialMenu({
           }`}
         />
 
-        {/* Center Hub Close Button */}
-        <button
-          type="button"
-          onClick={onClose}
-          style={{
-            borderColor: `${accentHex}99`,
-            boxShadow: `0 0 18px ${glowRgba}`,
-          }}
-          className="relative z-20 w-12 h-12 rounded-full bg-slate-900/95 border flex flex-col items-center justify-center text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer shadow-lg"
-          title="Close Quick Wheel"
-        >
-          <X className="w-4 h-4" />
-          <span className="text-[7px] font-black uppercase tracking-wider text-sky-300 mt-0.5">Menu</span>
-        </button>
+        {/* Center Hub Button: Sleep on Tauri desktop, Close (X) on web */}
+        {isTauriRuntime && onSleep ? (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onSleep();
+            }}
+            style={{
+              borderColor: `${accentHex}99`,
+              boxShadow: `0 0 18px ${glowRgba}`,
+            }}
+            className="relative z-20 w-12 h-12 rounded-full bg-slate-900/95 border flex flex-col items-center justify-center text-sky-200 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer shadow-lg"
+            title="Enter Power-Save Sleep Lock Screen"
+          >
+            <Moon className="w-4 h-4 text-sky-300" />
+            <span className="text-[7px] font-black uppercase tracking-wider text-sky-300 mt-0.5">Sleep</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              borderColor: `${accentHex}99`,
+              boxShadow: `0 0 18px ${glowRgba}`,
+            }}
+            className="relative z-20 w-12 h-12 rounded-full bg-slate-900/95 border flex flex-col items-center justify-center text-white/85 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer shadow-lg"
+            title="Close Quick Wheel"
+          >
+            <X className="w-4 h-4" />
+            <span className="text-[7px] font-black uppercase tracking-wider text-sky-300 mt-0.5">Menu</span>
+          </button>
+        )}
 
         {/* Radial Action Nodes */}
         {items.map((item, idx) => {

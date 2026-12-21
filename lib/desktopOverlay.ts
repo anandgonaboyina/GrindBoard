@@ -52,6 +52,7 @@ export interface OverlayDashboardSnapshot {
 
 export type SharedSettingsTab =
   | 'preferences'
+  | 'companion'
   | 'data'
   | 'about'
   | 'focus'
@@ -91,6 +92,7 @@ export type OverlayCommand =
   | { type: 'TOGGLE_TIMER_PAUSE' }
   | { type: 'START_QUICK_TIMER'; mins: number }
   | { type: 'START_CUSTOM_TIMER'; seconds: number }
+  | { type: 'START_TASK_TIMER'; mins: number; taskId?: string; taskTitle?: string }
   | { type: 'STOP_TIMER' }
   | { type: 'TOGGLE_TIMER_INTERVAL' }
   | { type: 'SET_TIMER_INTERVAL_MINS'; mins: number }
@@ -110,6 +112,7 @@ export type OverlayCommand =
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
   | { type: 'OPEN_NEWS' }
+  | { type: 'ENTER_SLEEP_MODE' }
   | { type: 'DASHBOARD_CLOUD_SYNC_REQUEST' }
   | { type: 'IDLE_NUDGE_CHANGED'; active: boolean; cooldownUntil?: number; lastFocusAt?: number }
   | { type: 'IDLE_STATE_UPDATED'; snapshot: any }

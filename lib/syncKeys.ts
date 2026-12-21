@@ -16,7 +16,7 @@ export const SETTING_ARRAY_KEYS: readonly string[] = [
   'customQuotes', 'customAlarmSounds',
   'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
   'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
-  'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+  'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins', 'grindBotClickMode',
   'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled',
   'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
   'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',

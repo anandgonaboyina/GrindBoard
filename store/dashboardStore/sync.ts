@@ -2,6 +2,12 @@ import { createJSONStorage } from 'zustand/middleware';
 import { useDashboardStore } from './index';
 import { getSyncToken, getSyncLastModified, setSyncLastModified, mergeDailyTimes } from './helpers';
 import { DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
+import {
+  applyDotUpdatesToObject,
+  flattenQueuedUpdates,
+  isSettingsSyncFrozen,
+  readSettingsOfflineQueue,
+} from '@/lib/settingsQueue';
 
 export let failedToLoadDB = false;
 export let hasUnsavedChanges = false;
@@ -71,7 +77,7 @@ export async function fetchStoreFromCloudShared(opts: {
   lastModified?: number;
   data?: { state?: Record<string, any> };
 } | null> {
-  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled() || isDemoSessionActive()) {
+  if (typeof window === 'undefined' || !navigator.onLine || isOverlaySyncDisabled() || isDemoSessionActive() || isSettingsSyncFrozen()) {
     return null;
   }
   const token = getSyncToken();
@@ -354,7 +360,7 @@ export const performSave = async () => {
   }
   await syncFocusQueue();
 
-  if (!pendingValue || isSyncingFromCloud || isRemoteHydration || isAuthTransition) {
+  if (!pendingValue || isSyncingFromCloud || isRemoteHydration || isAuthTransition || isSettingsSyncFrozen()) {
     saveTimeout = null;
     return;
   }
@@ -530,7 +536,7 @@ export const performSave = async () => {
       'activeDesktopCustomIndex', 'activeMobileCustomIndex', 'customLocalWallpaperName', 'selectedLocalWallpaperName',
       'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
       'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
-      'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+      'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins', 'grindBotClickMode',
       'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs',
       'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes', 'customQuotes',
       'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
@@ -677,7 +683,6 @@ export const performSave = async () => {
         localStorage.removeItem('countdowns_offline_queue');
         localStorage.removeItem('tasks_offline_queue');
         localStorage.removeItem('notes_offline_queue');
-        localStorage.removeItem('settings_offline_queue');
         localStorage.removeItem('timetable_offline_queue');
         localStorage.removeItem('daily_routine_offline_queue');
         localStorage.removeItem('roadmaps_offline_queue');
@@ -902,11 +907,41 @@ export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
       const isCompanionDraggingNow =
         typeof window !== 'undefined' &&
         Boolean((window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING);
+      const pendingQueueOnReconcile = readSettingsOfflineQueue();
+      const { updates: pendingDeltasOnReconcile } = flattenQueuedUpdates(pendingQueueOnReconcile);
+      const baseWithPending: any =
+        pendingQueueOnReconcile.length > 0
+          ? applyDotUpdatesToObject(baseMerged, pendingDeltasOnReconcile)
+          : baseMerged;
+
+      // Never clobber an actively running local/offline timer or stopwatch during cloud boot reconcile
+      const localTimerActive =
+        (typeof currentState.timerEndAt === 'number' && currentState.timerEndAt > Date.now()) ||
+        currentState.timerPausedLeft !== null;
+      const localStopwatchActive = Boolean(currentState.stopwatchStartTime);
+      const liveTimerPreservation: Record<string, any> = {};
+      if (localTimerActive) {
+        liveTimerPreservation.timerEndAt = currentState.timerEndAt;
+        liveTimerPreservation.timerPausedLeft = currentState.timerPausedLeft;
+        liveTimerPreservation.timerInitialMins = currentState.timerInitialMins;
+        liveTimerPreservation.timerDeviceId = currentState.timerDeviceId;
+        liveTimerPreservation.timerLastSavedChunks = currentState.timerLastSavedChunks;
+        liveTimerPreservation.timerLastAlertedChunks = currentState.timerLastAlertedChunks;
+        liveTimerPreservation.activeTaskId = currentState.activeTaskId;
+        liveTimerPreservation.activeTaskTitle = currentState.activeTaskTitle;
+      }
+      if (localStopwatchActive) {
+        liveTimerPreservation.stopwatchStartTime = currentState.stopwatchStartTime;
+        liveTimerPreservation.stopwatchDeviceId = currentState.stopwatchDeviceId;
+        liveTimerPreservation.stopwatchLastSavedChunks = currentState.stopwatchLastSavedChunks;
+      }
+
       const finalState: any = hasUserMutated && lastSavedValue !== null
-        ? { ...baseMerged, ...localState, history: baseMerged.history, dailyTimes: baseMerged.dailyTimes }
+        ? { ...baseWithPending, ...localState, ...liveTimerPreservation, history: baseMerged.history, dailyTimes: baseMerged.dailyTimes }
         : {
             ...currentState,
-            ...baseMerged,
+            ...baseWithPending,
+            ...liveTimerPreservation,
             ...(isCompanionDraggingNow ? { grindBotDesktopPos: currentState.grindBotDesktopPos } : {}),
           };
 
@@ -1215,7 +1250,15 @@ export const fileStorage = createJSONStorage(() => ({
                 activePeekModeCustomIndex: localState.activePeekModeCustomIndex !== undefined ? localState.activePeekModeCustomIndex : cloudState.activePeekModeCustomIndex,
               };
 
-              const cloudStr = JSON.stringify({ version: 2, state: mergedState });
+              // Preserve any offline queued settings deltas across shutdown -> online reopen (never flash/wipe to cloud defaults!)
+              const pendingSettingsQueue = readSettingsOfflineQueue();
+              const { updates: pendingDotDeltas } = flattenQueuedUpdates(pendingSettingsQueue);
+              const mergedWithPending =
+                pendingSettingsQueue.length > 0
+                  ? applyDotUpdatesToObject(mergedState, pendingDotDeltas)
+                  : mergedState;
+
+              const cloudStr = JSON.stringify({ version: 2, state: mergedWithPending });
               writeDashboardLocalWithBackup(cloudStr);
               const isCompanionDraggingNow =
                 Boolean((window as unknown as Record<string, unknown>).__GRINDBOARD_COMPANION_DRAGGING);
@@ -1236,6 +1279,16 @@ export const fileStorage = createJSONStorage(() => ({
                 } catch {}
               }
 
+              if (pendingSettingsQueue.length > 0) {
+                lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
+                lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);
+                hasCloudStoreSynced = true;
+                hasHydratedFromCloud = true;
+                setTimeout(() => {
+                  void import('./index').then((m) => m.syncSettingsQueue()).catch(() => {});
+                }, 800);
+                return cloudStr;
+              }
               if (JSON.stringify(mergedDaily) !== JSON.stringify(cloudDailyNormalized)) {
                 lastSavedValue = JSON.stringify({ version: 2, state: cloudState });
                 lastSyncedPayloadHash = computeStablePayloadHash(lastSavedValue);

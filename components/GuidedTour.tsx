@@ -7,6 +7,7 @@ import { hasCloudStoreSynced, triggerInstantSave } from '@/store/dashboardStore/
 import { DEMO_TOUR_PENDING_KEY, DEMO_WELCOME_ACK_KEY, isDemoSessionActive } from '@/lib/demoSession';
 import { DEMO_WELCOME_ACK_EVENT } from './modals/DemoSessionBar';
 import { ChevronLeft, ChevronRight, Clock, Flame, Calendar, ListTodo, Sparkles, Settings, CheckCircle2, Map, BarChart2, StickyNote, Timer as TimerIcon, Newspaper, Trophy, Users, Image as ImageIcon, EyeOff, Target, CalendarDays, MonitorPlay, Download, Sliders, ExternalLink, PartyPopper, Check, X, Eye } from 'lucide-react';
+import { isTauriDesktop } from '@/lib/desktopOverlay';
 import WallpaperTutorialModal, { WALLPAPER_TUTORIAL_STEPS } from './WallpaperTutorialModal';
 
 interface TourStep {
@@ -49,6 +50,14 @@ const TOUR_STEPS: TourStep[] = [
     title: 'Instant Ambient Wallpapers',
     description: 'Transform your workspace vibe! Click this top-left toggle to instantly cycle through live animated backgrounds and custom HD wallpapers.',
     icon: ImageIcon,
+    positionHint: 'right',
+  },
+  {
+    id: 'desktop-icons-toggle',
+    selector: '[data-tour="desktop-icons-toggle"]',
+    title: 'Hide / Show Windows Desktop Icons',
+    description: 'Desktop app shortcut! Click this mini toggle right above the wallpaper switcher to cleanly hide or restore your Windows desktop icons anytime (also synced with Settings and the System Tray).',
+    icon: Eye,
     positionHint: 'right',
   },
   {
@@ -242,10 +251,12 @@ export default function GuidedTour() {
   }, []);
 
   const activeSteps = React.useMemo(() => {
-    if (isMobile) {
-      return TOUR_STEPS.filter((step) => step.id !== 'hide-peek');
-    }
-    return TOUR_STEPS;
+    const isTauri = isTauriDesktop();
+    return TOUR_STEPS.filter((step) => {
+      if (isMobile && step.id === 'hide-peek') return false;
+      if (!isTauri && step.id === 'desktop-icons-toggle') return false;
+      return true;
+    });
   }, [isMobile]);
 
   useEffect(() => {

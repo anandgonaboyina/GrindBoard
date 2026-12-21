@@ -10,8 +10,9 @@ import {
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
   Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen,
-  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff
+  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff, Pin, PinOff
 } from 'lucide-react';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
@@ -667,12 +668,67 @@ function NotepadModal({
     snapMaximizeHint,
     dockState,
     setDockState,
+    restoreFromDock,
+    minimizeToDock,
     windowRect,
     startWindowInteraction,
     startBubbleInteraction,
     applyQuickSize,
     saveCurrentRect,
   } = useFloatingNotesWindow(NOTES_RECT_STORAGE_KEY, isStandaloneWindow);
+
+  // Dynamic click-to-front Z-index + explicit Pin-to-Top state (Tauri desktop only, no hardcoded alwaysOnTop)
+  const [isTauriRuntime, setIsTauriRuntime] = useState(false);
+  const [isNarrowModal, setIsNarrowModal] = useState(false);
+  useEffect(() => {
+    setIsTauriRuntime(isTauriDesktop());
+  }, []);
+  useEffect(() => {
+    const el = modalCardRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width ?? el.getBoundingClientRect().width;
+      const narrow = w <= 680;
+      setIsNarrowModal(narrow);
+      if (narrow) {
+        setIsDesktopSidebarOpen(false);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [dockState, isMobileModal]);
+  const [isPinned, setIsPinned] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try { return localStorage.getItem('grindboard_notes_pinned') === '1'; } catch { return false; }
+  });
+  const widgetZIndices = useDashboardStore((s) => s.widgetZIndices);
+  const notesZIndex = isPinned ? 9995 : Math.max(80, Number(widgetZIndices?.notes || 120));
+  const bringNotesToFront = () => {
+    if (isPinned) return;
+    const st = useDashboardStore.getState();
+    const cur = st.widgetZIndices || {};
+    const maxZ = Math.max(120, ...Object.values(cur).map((v) => Number(v) || 0));
+    if ((cur.notes || 0) < maxZ) {
+      useDashboardStore.setState({ widgetZIndices: { ...cur, notes: maxZ + 1 } });
+    }
+  };
+  const togglePinToTop = () => {
+    const next = !isPinned;
+    setIsPinned(next);
+    try { localStorage.setItem('grindboard_notes_pinned', next ? '1' : '0'); } catch {}
+    if (isTauriDesktop()) {
+      void tauriInvoke<boolean>('set_window_pinned', { pinned: next }).then((actual) => {
+        if (typeof actual === 'boolean') setIsPinned(actual);
+      });
+    }
+  };
+  useEffect(() => {
+    if (isTauriDesktop()) {
+      void tauriInvoke<boolean>('set_window_pinned', { pinned: isPinned }).then((actual) => {
+        if (typeof actual === 'boolean') setIsPinned(actual);
+      });
+    }
+  }, []);
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -1307,12 +1363,14 @@ function NotepadModal({
   return (
     /* Transparent pointer-events-none outer wrapper on desktop/overlay; centered normal modal overlay on mobile */
     <div
+      style={isStandaloneWindow ? undefined : { zIndex: notesZIndex }}
+      onPointerDownCapture={bringNotesToFront}
       className={
         isStandaloneWindow
           ? 'w-screen h-screen bg-transparent overflow-hidden'
           : isMobileModal
-            ? 'fixed inset-0 z-[9999] bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto'
-            : 'fixed inset-0 z-[9999] pointer-events-none'
+            ? 'fixed inset-0 bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto'
+            : 'fixed inset-0 pointer-events-none'
       }
     >
       <style>{`
@@ -1335,7 +1393,7 @@ function NotepadModal({
           kind="notes"
           isLight={isLight}
           onBubblePointerDown={startBubbleInteraction}
-          onExpand={() => setDockState(null)}
+          onExpand={restoreFromDock}
           onClose={() => {
             if (typeof window !== 'undefined' && activeNote?.id) {
               localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
@@ -1374,7 +1432,7 @@ function NotepadModal({
             : isLight ? 'bg-white border-slate-300/90' : 'bg-[#0f172a] border-slate-700/90'
         } ${isLight ? 'bg-white ring-1 ring-black/10' : 'bg-[#0f172a] ring-1 ring-white/10'} overflow-hidden`}
       >
-        {/* Top Horizontal Drag Handle Bar (desktop / overlay only — supports drag-up maximize & drag-down restore) */}
+        {/* Top Hover Handle Bar (drag to move / top-maximize / side-snap + hover window controls) */}
         {!isMobileModal && (
           <div
             onPointerDown={(e) => startWindowInteraction('drag', e)}
@@ -1382,9 +1440,9 @@ function NotepadModal({
             title={
               isFullscreen
                 ? 'Drag down to restore floating window (or double-click)'
-                : 'Drag to move • Drag to top edge to maximize'
+                : 'Drag to move • Top edge: maximize • Side edge: snap half'
             }
-            className={`w-full h-6 px-3 flex items-center justify-center gap-2 shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
+            className={`relative w-full h-7 px-2 flex items-center justify-between gap-2 shrink-0 select-none touch-none border-b cursor-grab active:cursor-grabbing group ${
               snapMaximizeHint
                 ? 'bg-sky-500/25 border-sky-400/60'
                 : isLight
@@ -1392,25 +1450,105 @@ function NotepadModal({
                   : 'bg-slate-900/95 border-slate-800 hover:bg-slate-800/80'
             }`}
           >
+            <div className="w-24 flex items-center gap-1 shrink-0" />
+            <div className="flex items-center justify-center gap-2 pointer-events-none">
+              <div
+                className={`w-14 h-1.5 rounded-full transition-all group-hover:w-20 ${
+                  snapMaximizeHint
+                    ? 'bg-sky-400 w-24'
+                    : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
+                }`}
+              />
+              {snapMaximizeHint && (
+                <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+                  Release to Maximize
+                </span>
+              )}
+            </div>
             <div
-              className={`w-14 h-1.5 rounded-full transition-all group-hover:w-20 ${
-                snapMaximizeHint
-                  ? 'bg-sky-400 w-24'
-                  : isLight ? 'bg-slate-400/70 group-hover:bg-blue-500' : 'bg-slate-600 group-hover:bg-sky-400'
-              }`}
-            />
-            {snapMaximizeHint && (
-              <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
-                Release to Maximize
-              </span>
-            )}
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex items-center justify-end gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+            >
+              {isTauriRuntime && (
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={togglePinToTop}
+                  title={isPinned ? 'Unpin from Top' : 'Pin to Top'}
+                  aria-label={isPinned ? 'Unpin Notes from top' : 'Pin Notes to top'}
+                  className={`p-1 rounded-md transition-colors cursor-pointer ${
+                    isPinned
+                      ? isLight ? 'bg-amber-100 text-amber-700' : 'bg-amber-500/25 text-amber-300'
+                      : isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-slate-700 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                </button>
+              )}
+              {!isStandaloneWindow && (
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    flushAllEditors();
+                    minimizeToDock('right');
+                  }}
+                  title="Minimize Notes to Side Tab"
+                  aria-label="Minimize Notes"
+                  className={`p-1 rounded-md transition-colors cursor-pointer ${
+                    isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-slate-700 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setIsFullscreen((f) => !f)}
+                title={isFullscreen ? 'Restore' : 'Maximize'}
+                aria-label={isFullscreen ? 'Restore Notes' : 'Maximize Notes'}
+                className={`p-1 rounded-md transition-colors cursor-pointer ${
+                  isFullscreen
+                    ? isLight ? 'bg-blue-100 text-blue-700' : 'bg-blue-500/25 text-blue-300'
+                    : isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                data-no-drag="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  flushAllEditors();
+                  if (typeof window !== 'undefined' && activeNote?.id) {
+                    localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
+                  }
+                  saveCurrentRect();
+                  setIsMobileDrawerOpen(false);
+                  toggleNotes();
+                }}
+                title="Close Notes"
+                aria-label="Close Notes"
+                className={`p-1 rounded-md transition-colors cursor-pointer ${
+                  isLight ? 'hover:bg-rose-100 text-slate-600 hover:text-rose-600' : 'hover:bg-rose-500/25 text-slate-300 hover:text-rose-300'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
         <div className="flex-1 min-h-0 flex flex-col md:flex-row relative overflow-hidden">
-        {/* Desktop Left Sidebar (Collapsible chatbot-style side panel) */}
+        {/* Desktop Left Sidebar (Auto-collapses when narrow via ResizeObserver) */}
         <div
-          className={`hidden md:flex relative shrink-0 h-full overflow-hidden transition-all duration-200 ${
+          className={`${isNarrowModal ? 'hidden' : 'hidden md:flex'} relative shrink-0 h-full overflow-hidden transition-all duration-200 ${
             isDesktopSidebarOpen
               ? `w-72 border-r ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-[#090e17] border-slate-800'}`
               : 'w-0 border-r-0'
@@ -1421,9 +1559,9 @@ function NotepadModal({
           </div>
         </div>
 
-        {/* Mobile Slide-Over Navigation Drawer (matches modal height) */}
+        {/* Overlay Drawer (Mobile & Narrow Desktop Modal Width) */}
         {isMobileDrawerOpen && (
-          <div className="md:hidden absolute inset-0 z-40 flex">
+          <div className={`${isNarrowModal ? 'flex' : 'md:hidden flex'} absolute inset-0 z-40`}>
             <div
               className="absolute inset-0 bg-black/50 backdrop-blur-[1px]"
               onClick={() => setIsMobileDrawerOpen(false)}
@@ -1451,11 +1589,12 @@ function NotepadModal({
               }`}
             >
               <div className="flex items-center gap-2 flex-1 min-w-0">
-                {/* Mobile Top 3 Horizontal Lines Button to Switch Notes */}
+                {/* Mobile / Narrow Modal Top 3 Horizontal Lines Button to Switch Notes */}
                 <button
+                  type="button"
                   onClick={() => setIsMobileDrawerOpen(true)}
                   title="Switch Notes"
-                  className={`md:hidden p-1.5 rounded-lg transition-colors shrink-0 ${
+                  className={`${isNarrowModal ? 'inline-flex' : 'md:hidden inline-flex'} p-1.5 rounded-lg transition-colors shrink-0 ${
                     isLight
                       ? 'hover:bg-slate-100 text-slate-700'
                       : 'hover:bg-slate-800 text-slate-200'
@@ -1466,9 +1605,10 @@ function NotepadModal({
 
                 {/* Desktop Sidebar Expand/Collapse Toggle */}
                 <button
+                  type="button"
                   onClick={() => setIsDesktopSidebarOpen(o => !o)}
                   title={isDesktopSidebarOpen ? 'Collapse Notes Sidebar' : 'Expand Notes Sidebar'}
-                  className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors shrink-0 ${
+                  className={`${isNarrowModal ? 'hidden' : 'hidden md:inline-flex'} p-1.5 rounded-lg transition-colors shrink-0 ${
                     isLight
                       ? 'hover:bg-slate-100 text-slate-600 hover:text-slate-900'
                       : 'hover:bg-slate-800 text-slate-300 hover:text-white'
@@ -1584,39 +1724,28 @@ function NotepadModal({
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setIsFullscreen((f) => !f)}
-                  title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
-                  className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors ${
-                    isFullscreen
-                      ? isLight ? 'bg-blue-50 text-blue-600' : 'bg-blue-500/20 text-blue-300'
-                      : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  data-no-drag="true"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
-                    flushAllEditors();
-                    if (typeof window !== 'undefined' && activeNote?.id) {
-                      localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
-                    }
-                    saveCurrentRect();
-                    setIsMobileDrawerOpen(false);
-                    toggleNotes();
-                  }}
-                  title="Close Notes"
-                  className={`p-1.5 rounded-lg transition-colors ${
-                    isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <X className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
+                {isMobileModal && (
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      flushAllEditors();
+                      if (typeof window !== 'undefined' && activeNote?.id) {
+                        localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
+                      }
+                      saveCurrentRect();
+                      setIsMobileDrawerOpen(false);
+                      toggleNotes();
+                    }}
+                    title="Close Notes"
+                    className={`p-1.5 rounded-lg transition-colors ${
+                      isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <X className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </button>
+                )}
               </div>
             </div>
           )}

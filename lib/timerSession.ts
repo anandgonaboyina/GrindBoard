@@ -131,8 +131,13 @@ export function startTimerSession(
   seconds: number,
   options: { isTask?: boolean; closeMobileDrawer?: boolean; isTest?: boolean; caller?: string } = {},
 ): void {
+  const safeSeconds = Math.floor(Number(seconds));
+  if (!Number.isFinite(safeSeconds) || safeSeconds <= 0) {
+    console.warn('[Timer] Ignored invalid start duration:', seconds);
+    return;
+  }
   const st = useDashboardStore.getState();
-  const endAt = Date.now() + seconds * 1000;
+  const endAt = Date.now() + safeSeconds * 1000;
   const soundEnabled = st.enableAlarmSound ?? true;
   if (typeof window !== 'undefined') {
     markIdleActivity();
@@ -146,7 +151,7 @@ export function startTimerSession(
     saveAndClearActiveTaskTimer();
   }
 
-  const initialMins = options.isTest ? 0 : Math.round(seconds / 60);
+  const initialMins = options.isTest ? 0 : Math.max(1, Math.round(safeSeconds / 60));
 
   st.setTimerInitialMins(initialMins);
   st.setTimerPausedLeft(null);
@@ -162,7 +167,7 @@ export function startTimerSession(
   stopIntervalChime('timer');
 
   if (typeof window !== 'undefined') {
-    localStorage.setItem('timer_last_active', Date.now().toString());
+    try { localStorage.setItem('timer_last_active', Date.now().toString()); } catch {}
     if (options.closeMobileDrawer && window.innerWidth < 768) {
       setTimeout(() => useDashboardStore.setState({ isTimerOpen: false }), 3000);
     }

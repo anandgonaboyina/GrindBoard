@@ -229,6 +229,9 @@ export default function OverlaySyncBridge({
         case 'START_CUSTOM_TIMER':
           st.triggerTimer(Math.max(1, Math.round((msg.seconds || 1500) / 60)));
           break;
+        case 'START_TASK_TIMER':
+          st.triggerTimer(Math.max(1, msg.mins || 25), msg.taskId, msg.taskTitle);
+          break;
         case 'STOP_TIMER':
           clearQuotePrompt('timer_complete');
           clearQuotePrompt('interval', 'timer');
@@ -320,6 +323,9 @@ export default function OverlaySyncBridge({
           break;
         case 'TOGGLE_PANIC':
           st.togglePanicHide();
+          break;
+        case 'ENTER_SLEEP_MODE':
+          window.dispatchEvent(new CustomEvent('grindboard-enter-sleep'));
           break;
         case 'NEXT_WALLPAPER':
           onNextWallpaperRef.current?.();

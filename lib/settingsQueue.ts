@@ -3,10 +3,32 @@
 import { isDemoSessionActive } from '@/lib/demoSession';
 
 export const SETTINGS_OFFLINE_QUEUE_KEY = 'settings_offline_queue';
+export const SETTINGS_PRECONFLICT_BACKUP_KEY = 'settings-storage.preconflict.bak';
 
 export interface SettingsQueueAction {
   type: 'UPDATE_SETTINGS';
   updates: Record<string, any>;
+  queuedAt?: number;
+  baseLastModified?: number;
+}
+
+export interface ConflictFieldDiff {
+  key: string;
+  label: string;
+  localValue: any;
+  cloudValue: any;
+  reason: 'both_changed' | 'overwrite_risk';
+}
+
+export interface SettingsConflictSnapshot {
+  id: string;
+  diffs: ConflictFieldDiff[];
+  cloudLastModified: number;
+  localUpdatedAt: number;
+  cloudData: Record<string, any>;
+  localUpdates: Record<string, any>;
+  sentSerialized: string[];
+  notice?: string | null;
 }
 
 export interface FlushSettingsQueueOptions {
@@ -20,8 +42,49 @@ export interface FlushSettingsQueueOptions {
 }
 
 let isFlushingSettingsQueue = false;
+let syncFrozen = false;
+let pendingConflict: SettingsConflictSnapshot | null = null;
+const conflictListeners = new Set<(c: SettingsConflictSnapshot | null) => void>();
 
-function readQueue(): SettingsQueueAction[] {
+let applyLocalResolvedHandler: ((updates: Record<string, any>, lastModified: number) => void) | null = null;
+let applyCloudResolvedHandler: ((cloudData: Record<string, any>, lastModified: number) => void) | null = null;
+
+export function registerConflictResolutionHandlers(handlers: {
+  applyLocal?: (updates: Record<string, any>, lastModified: number) => void;
+  applyCloud?: (cloudData: Record<string, any>, lastModified: number) => void;
+}) {
+  if (handlers.applyLocal) applyLocalResolvedHandler = handlers.applyLocal;
+  if (handlers.applyCloud) applyCloudResolvedHandler = handlers.applyCloud;
+}
+
+export function isSettingsSyncFrozen(): boolean {
+  return syncFrozen;
+}
+
+export function setSettingsSyncFrozen(frozen: boolean): void {
+  syncFrozen = frozen;
+}
+
+export function getPendingSettingsConflict(): SettingsConflictSnapshot | null {
+  return pendingConflict;
+}
+
+export function subscribeSettingsConflict(
+  fn: (c: SettingsConflictSnapshot | null) => void,
+): () => void {
+  conflictListeners.add(fn);
+  return () => {
+    conflictListeners.delete(fn);
+  };
+}
+
+function emitConflict(snapshot: SettingsConflictSnapshot | null) {
+  pendingConflict = snapshot;
+  syncFrozen = snapshot !== null;
+  conflictListeners.forEach((fn) => fn(snapshot));
+}
+
+export function readSettingsOfflineQueue(): SettingsQueueAction[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(SETTINGS_OFFLINE_QUEUE_KEY);
@@ -34,11 +97,234 @@ function readQueue(): SettingsQueueAction[] {
 }
 
 /**
+ * Synchronously appends/merges a dot-notation delta into `settings_offline_queue`
+ * so an abrupt offline shutdown never drops pending user edits.
+ */
+export function appendSettingsDelta(
+  updates: Record<string, any>,
+  baseLastModified: number,
+): SettingsQueueAction[] {
+  if (typeof window === 'undefined' || isDemoSessionActive()) return [];
+  const queue = readSettingsOfflineQueue();
+  const now = Date.now();
+  const cleanBase = Number.isFinite(Number(baseLastModified)) ? Number(baseLastModified) : 0;
+
+  if (queue.length > 0 && queue[queue.length - 1].type === 'UPDATE_SETTINGS') {
+    const last = queue[queue.length - 1];
+    last.updates = { ...last.updates, ...updates };
+    last.queuedAt = now;
+    if (last.baseLastModified === undefined) {
+      last.baseLastModified = cleanBase;
+    }
+  } else {
+    queue.push({
+      type: 'UPDATE_SETTINGS',
+      updates: { ...updates },
+      queuedAt: now,
+      baseLastModified: cleanBase,
+    });
+  }
+
+  try {
+    localStorage.setItem(SETTINGS_OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    /* ignore quota error */
+  }
+  return queue;
+}
+
+export function flattenQueuedUpdates(queue: SettingsQueueAction[]): {
+  updates: Record<string, any>;
+  earliestBaseLm: number;
+  latestQueuedAt: number;
+} {
+  const updates: Record<string, any> = {};
+  let earliestBaseLm = Infinity;
+  let latestQueuedAt = 0;
+
+  for (const action of queue) {
+    if (action?.type !== 'UPDATE_SETTINGS' || !action.updates || typeof action.updates !== 'object') {
+      continue;
+    }
+    if (typeof action.baseLastModified === 'number' && Number.isFinite(action.baseLastModified)) {
+      earliestBaseLm = Math.min(earliestBaseLm, action.baseLastModified);
+    }
+    if (typeof action.queuedAt === 'number' && action.queuedAt > latestQueuedAt) {
+      latestQueuedAt = action.queuedAt;
+    }
+    Object.assign(updates, action.updates);
+  }
+
+  return {
+    updates,
+    earliestBaseLm: Number.isFinite(earliestBaseLm) ? earliestBaseLm : 0,
+    latestQueuedAt: latestQueuedAt || Date.now(),
+  };
+}
+
+export function getNestedValue(obj: Record<string, any> | null | undefined, dotKey: string): any {
+  if (!obj || typeof obj !== 'object') return undefined;
+  if (dotKey in obj) return obj[dotKey];
+  const parts = dotKey.split('.');
+  let cur: any = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+export function applyDotUpdatesToObject(
+  target: Record<string, any>,
+  dotUpdates: Record<string, any>,
+): Record<string, any> {
+  const result = { ...target };
+  for (const [dotKey, val] of Object.entries(dotUpdates)) {
+    if (!dotKey.includes('.')) {
+      result[dotKey] = val;
+    } else {
+      const parts = dotKey.split('.');
+      let cur = result;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const p = parts[i];
+        cur[p] = cur[p] && typeof cur[p] === 'object' && !Array.isArray(cur[p]) ? { ...cur[p] } : {};
+        cur = cur[p];
+      }
+      cur[parts[parts.length - 1]] = val;
+    }
+  }
+  return result;
+}
+
+function isEmptyLike(val: any): boolean {
+  if (val === undefined || val === null || val === '') return true;
+  if (Array.isArray(val)) return val.length === 0;
+  if (typeof val === 'object') return Object.keys(val).length === 0;
+  return false;
+}
+
+function humanizeSettingKey(dotKey: string): string {
+  const stripped = dotKey
+    .replace(/^generalSettings\./, '')
+    .replace(/^displaySettings\./, '')
+    .replace(/^hideConfig\./, 'Widget visibility: ')
+    .replace(/^mobileHideConfig\./, 'Mobile visibility: ');
+
+  const known: Record<string, string> = {
+    wallpaper: 'Wallpaper',
+    theme: 'Theme',
+    activeTheme: 'Active Theme',
+    clockStyle: 'Clock Style',
+    fontFamily: 'Font Family',
+    alarmSound: 'Alarm Sound',
+    alarmVolume: 'Alarm Volume',
+    alarmDurationSecs: 'Alarm Duration (s)',
+    selectedSound: 'Ambient Sound',
+    soundEffectVolume: 'Sound Effect Volume',
+    enableAlarmSound: 'Alarm Sound Enabled',
+    enableAlarmVibration: 'Alarm Vibration',
+    grindBotSkin: 'Companion Skin',
+    grindBotLocked: 'Companion Position Lock',
+    grindBotDailyFocusGoalMins: 'Daily Focus Goal (min)',
+    grindBotIdleNudgeEnabled: 'Idle Focus Nudge',
+    grindBotIdleNudgeMins: 'Idle Nudge Threshold (min)',
+    grindBotClickMode: 'Companion Click Mapping',
+    grindTargets: 'Daily Quests',
+    idleOverlayEnabled: 'Idle Overlay',
+    idleThresholdMins: 'Idle Threshold (min)',
+    idleCooldownMins: 'Idle Cooldown (min)',
+    dashboardScale: 'Dashboard Scale',
+    mobileDashboardScale: 'Mobile Scale',
+    dockScale: 'Dock Scale',
+    isSlideshowEnabled: 'Wallpaper Slideshow',
+    slideshowIntervalMins: 'Slideshow Interval (min)',
+    customQuotes: 'Custom Quotes',
+    hideDesktopIcons: 'Hide Windows Desktop Icons',
+    startupLockEnabled: 'Startup Lock Screen',
+    startupLockQuotesEnabled: 'Startup Lock Quotes',
+    startupLockQuotePosition: 'Startup Lock Quote Position',
+  };
+
+  if (known[stripped]) return known[stripped];
+  return stripped
+    .replace(/\./g, ' → ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+function areValuesEqual(a: any, b: any): boolean {
+  if (Object.is(a, b)) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+export function buildSettingsConflictSnapshot(
+  cloudData: Record<string, any> | null,
+  cloudLastModified: number,
+  queue: SettingsQueueAction[],
+  sentSerialized: string[],
+  notice?: string | null,
+): SettingsConflictSnapshot | null {
+  if (!cloudData || queue.length === 0) return null;
+  const { updates, earliestBaseLm, latestQueuedAt } = flattenQueuedUpdates(queue);
+  const keys = Object.keys(updates);
+  if (keys.length === 0) return null;
+
+  const cloudMovedSinceLocalEdit = cloudLastModified > 0 && earliestBaseLm < cloudLastModified;
+  const diffs: ConflictFieldDiff[] = [];
+
+  for (const key of keys) {
+    const localValue = updates[key];
+    const cloudValue = getNestedValue(cloudData, key);
+    if (areValuesEqual(localValue, cloudValue)) continue;
+
+    const overwriteRisk = !isEmptyLike(cloudValue) && isEmptyLike(localValue);
+    if (cloudMovedSinceLocalEdit || overwriteRisk) {
+      diffs.push({
+        key,
+        label: humanizeSettingKey(key),
+        localValue,
+        cloudValue,
+        reason: overwriteRisk ? 'overwrite_risk' : 'both_changed',
+      });
+    }
+  }
+
+  if (diffs.length === 0) return null;
+
+  return {
+    id: `conflict_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    diffs,
+    cloudLastModified,
+    localUpdatedAt: latestQueuedAt,
+    cloudData,
+    localUpdates: updates,
+    sentSerialized,
+    notice: notice || null,
+  };
+}
+
+function savePreConflictBackup(payload: Record<string, any>) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      SETTINGS_PRECONFLICT_BACKUP_KEY,
+      JSON.stringify({ savedAt: Date.now(), ...payload }),
+    );
+  } catch {
+    /* ignore quota error */
+  }
+}
+
+/**
  * Removes only the acknowledged snapshot items from localStorage,
  * preserving any new edits appended or merged mid-flight.
  */
 function pruneAcknowledgedItems(sentSerialized: string[]): boolean {
-  const current = readQueue();
+  const current = readSettingsOfflineQueue();
   const remaining: SettingsQueueAction[] = [];
 
   for (let i = 0; i < current.length; i++) {
@@ -58,15 +344,111 @@ function pruneAcknowledgedItems(sentSerialized: string[]): boolean {
 }
 
 /**
+ * Commits the user's explicit choice from the Settings Conflict Resolution Modal.
+ * Saves the losing side to `settings-storage.preconflict.bak` right before applying.
+ */
+export async function commitSettingsConflictChoice(
+  choice: 'local' | 'cloud',
+  snapshot: SettingsConflictSnapshot,
+): Promise<{ ok: boolean; refreshed?: boolean; error?: string }> {
+  if (typeof window === 'undefined' || isDemoSessionActive()) {
+    emitConflict(null);
+    return { ok: true };
+  }
+
+  if (choice === 'cloud') {
+    savePreConflictBackup({
+      losingSide: 'local',
+      chosenSide: 'cloud',
+      cloudLastModified: snapshot.cloudLastModified,
+      localUpdatedAt: snapshot.localUpdatedAt,
+      localUpdates: snapshot.localUpdates,
+      diffs: snapshot.diffs,
+    });
+    pruneAcknowledgedItems(snapshot.sentSerialized);
+    localStorage.setItem('dashboard_last_modified', String(snapshot.cloudLastModified));
+    applyCloudResolvedHandler?.(snapshot.cloudData, snapshot.cloudLastModified);
+    emitConflict(null);
+    return { ok: true };
+  }
+
+  // choice === 'local': save losing Cloud snapshot, then guard overwrite with expectedCloudLastModified
+  const token = localStorage.getItem('dashboard_sync_token');
+  if (!token || !navigator.onLine) {
+    return { ok: false, error: 'You are offline. Reconnect before saving local edits to the cloud.' };
+  }
+
+  savePreConflictBackup({
+    losingSide: 'cloud',
+    chosenSide: 'local',
+    cloudLastModified: snapshot.cloudLastModified,
+    localUpdatedAt: snapshot.localUpdatedAt,
+    cloudData: snapshot.cloudData,
+    diffs: snapshot.diffs,
+  });
+
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        actions: [{ type: 'UPDATE_SETTINGS', updates: snapshot.localUpdates }],
+        clientBootSynced: true,
+        baseLastModified: snapshot.cloudLastModified,
+        expectedCloudLastModified: snapshot.cloudLastModified,
+      }),
+    });
+
+    if (res.status === 409) {
+      const json = await res.json().catch(() => null);
+      const freshCloud = json?.data && typeof json.data === 'object' ? json.data : null;
+      const freshLm = Number(json?.cloudLastModified ?? freshCloud?.lastModified ?? 0);
+      const queueNow = readSettingsOfflineQueue();
+      const refreshed = buildSettingsConflictSnapshot(
+        freshCloud,
+        freshLm,
+        queueNow,
+        queueNow.map((item) => JSON.stringify(item)),
+        'Cloud DB changed again during the countdown. Review the refreshed comparison before applying.',
+      );
+      if (refreshed) {
+        emitConflict(refreshed);
+        return { ok: false, refreshed: true };
+      }
+      emitConflict(null);
+      return { ok: true };
+    }
+
+    if (!res.ok) {
+      return { ok: false, error: `Failed to save local edits (HTTP ${res.status}). Queue kept safe.` };
+    }
+
+    const json = await res.json().catch(() => null);
+    const newLm = Number(json?.lastModified || Date.now());
+    localStorage.setItem('dashboard_last_modified', String(newLm));
+    pruneAcknowledgedItems(snapshot.sentSerialized);
+    applyLocalResolvedHandler?.(snapshot.localUpdates, newLm);
+    emitConflict(null);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Network error while saving. Local edits and queue were kept safe.' };
+  }
+}
+
+/**
  * Single shared flusher for `settings_offline_queue` with one in-flight lock.
- * - On 200 OK: removes only acknowledged items and returns remaining queue state.
- * - On 409 Conflict: preserves the queue, notifies caller to update its cloud baseline,
- *   and retries once with the fresh server `lastModified` so pending local edits merge cleanly.
+ * - Auto-merges non-conflicting deltas silently onto the latest cloud doc.
+ * - On real conflict or overwrite-wipe risk, freezes background sync and triggers
+ *   the Settings Conflict Resolution Modal instead of silently wiping either side.
  */
 export async function flushSettingsOfflineQueue(
   opts: FlushSettingsQueueOptions,
 ): Promise<void> {
   if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
+  if (syncFrozen) return;
   if (opts.isExcluded?.()) return;
   if (isFlushingSettingsQueue) return;
 
@@ -79,16 +461,20 @@ export async function flushSettingsOfflineQueue(
     if (!synced) return;
   }
 
-  const initialQueue = readQueue();
+  const initialQueue = readSettingsOfflineQueue();
   if (initialQueue.length === 0) return;
 
   isFlushingSettingsQueue = true;
   try {
-    let retriedAfterConflict = false;
-    let baseLastModified = Number(opts.getBaseLastModified() || 0);
+    let retriedAfterNonConflicting409 = false;
+    const { earliestBaseLm } = flattenQueuedUpdates(initialQueue);
+    let baseLastModified = earliestBaseLm > 0
+      ? Math.min(earliestBaseLm, Number(opts.getBaseLastModified() || earliestBaseLm))
+      : Number(opts.getBaseLastModified() || 0);
 
     while (true) {
-      const snapshot = readQueue();
+      if (syncFrozen) return;
+      const snapshot = readSettingsOfflineQueue();
       if (snapshot.length === 0) return;
 
       const sentSerialized = snapshot.map((item) => JSON.stringify(item));
@@ -124,18 +510,29 @@ export async function flushSettingsOfflineQueue(
         const json = await res.json().catch(() => null);
         const cloudData = json?.data && typeof json.data === 'object' ? json.data : null;
         const cloudLmRaw = json?.cloudLastModified ?? cloudData?.lastModified;
-        const cloudLm = Number.isFinite(Number(cloudLmRaw)) ? Number(cloudLmRaw) : null;
+        const cloudLm = Number.isFinite(Number(cloudLmRaw)) ? Number(cloudLmRaw) : 0;
 
-        if (cloudLm !== null) {
+        // Check for real conflicts or overwrite-wipe risk before auto-merging
+        const conflict = buildSettingsConflictSnapshot(
+          cloudData,
+          cloudLm,
+          payloadActions,
+          sentSerialized,
+        );
+        if (conflict) {
+          emitConflict(conflict);
+          return;
+        }
+
+        // Non-conflicting delta merge: update baseline silently and replay only modified fields once
+        if (cloudLm > 0) {
           localStorage.setItem('dashboard_last_modified', String(cloudLm));
           baseLastModified = cloudLm;
         }
+        opts.onConflict?.(cloudData, cloudLm > 0 ? cloudLm : null);
 
-        // Preserve queue — let caller refresh its baseline, then retry once to re-apply local updates
-        opts.onConflict?.(cloudData, cloudLm);
-
-        if (!retriedAfterConflict && cloudLm !== null) {
-          retriedAfterConflict = true;
+        if (!retriedAfterNonConflicting409 && cloudLm > 0) {
+          retriedAfterNonConflicting409 = true;
           continue;
         }
         return;

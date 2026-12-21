@@ -123,6 +123,7 @@ export default function GrindBot({
     isGrindBotOpen,
     setIsGrindBotOpen,
     grindBotSkin,
+    grindBotClickMode,
     grindBotAutoOpen,
     grindBotDailyFocusGoalMins,
     grindTargets,
@@ -1115,7 +1116,15 @@ useEffect(() => {
             onPointerDown={handleCompanionPointerDown}
             onContextMenu={(e) => {
               e.preventDefault();
-              openRadialMenuNow();
+              if (longPressTriggeredRef.current || didDragRef.current || suppressNextClickRef.current) {
+                e.stopPropagation();
+                return;
+              }
+              if ((grindBotClickMode ?? 'default') === 'swapped') {
+                setEffectiveGrindBotOpen(true);
+              } else {
+                openRadialMenuNow();
+              }
             }}
             onClick={(e) => {
               if (longPressTriggeredRef.current || didDragRef.current || suppressNextClickRef.current) {
@@ -1130,7 +1139,11 @@ useEffect(() => {
                 triggerCompanionSqueeze();
                 return;
               }
-              setEffectiveGrindBotOpen(true);
+              if ((grindBotClickMode ?? 'default') === 'swapped') {
+                openRadialMenuNow();
+              } else {
+                setEffectiveGrindBotOpen(true);
+              }
             }}
             style={{
               WebkitTouchCallout: 'none',
@@ -1148,7 +1161,9 @@ useEffect(() => {
               effectiveIdleConfig.enabled && idleState.phase === 'idle_alert'
                 ? `Click or drag to squeeze & snooze idle alert (${effectiveIdleConfig.cooldownMins}m)`
                 : !isMobile
-                  ? 'Drag to move • Click for System • Right-click for Menu'
+                  ? (grindBotClickMode ?? 'default') === 'swapped'
+                    ? 'Drag to move • Click for Menu • Right-click for System'
+                    : 'Drag to move • Click for System • Right-click for Menu'
                   : 'Click for System • Long-press for Menu'
             }
           >
@@ -1217,6 +1232,14 @@ useEffect(() => {
           isDesktopLocked={effectiveLocked}
           isPlansOpen={isPlansOpen}
           hasPendingFocus={pendingToday.length > 0}
+          isTauriRuntime={isTauriDesktop()}
+          onSleep={() => {
+            if (isOverlayMode) {
+              broadcastOverlayMessage({ type: 'ENTER_SLEEP_MODE' });
+            } else {
+              window.dispatchEvent(new CustomEvent('grindboard-enter-sleep'));
+            }
+          }}
           onClose={() => setRadialMenuState(null)}
           onStartFocus={() => {
             if (pendingToday.length > 0) {

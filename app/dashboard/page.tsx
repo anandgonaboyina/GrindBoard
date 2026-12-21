@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   ChevronDown, CalendarDays, Calendar, ListTodo,
-  ImageIcon, Newspaper, Trophy, Users, Hourglass
+  ImageIcon, Newspaper, Trophy, Users, Hourglass, Eye, EyeOff
 } from "lucide-react";
 
 // Components
@@ -39,6 +39,10 @@ import PersistentTimerAudioManager from "@/components/PersistentTimerAudioManage
 import IdleOverlayController from "@/components/IdleOverlayController";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 import DemoSessionBar from '@/components/modals/DemoSessionBar';
+import SettingsConflictModal from '@/components/modals/SettingsConflictModal';
+import PreStartLockScreen, { readStartupLockPrefs } from '@/components/PreStartLockScreen';
+
+let hasDismissedPreStartThisLaunch = false;
 import UpgradeModal from '@/components/billing/UpgradeModal';
 import OfferSpotlightModal from '@/components/billing/OfferSpotlightModal';
 import FloatingOfferWidget from '@/components/billing/FloatingOfferWidget';
@@ -52,7 +56,7 @@ import { useNoteStore } from "@/store/noteStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { useDashboardLogic, useIsMobile } from "@/hooks";
 import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearestFirst } from "@/lib/grindBotEngine";
-import { isTauriDesktop, useWallpaperOccluded } from "@/lib/desktopOverlay";
+import { isTauriDesktop, tauriInvoke, useWallpaperOccluded } from "@/lib/desktopOverlay";
 import { dedupJsonFetch } from "@/lib/dedupFetch";
 import { setSyncingFromCloud } from "@/store/dashboardStore/sync";
 
@@ -66,10 +70,35 @@ export default function Dashboard() {
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
   const isWallpaperOccluded = useWallpaperOccluded();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [showPreStartLock, setShowPreStartLock] = useState(false);
+  const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const isSharedTimetableOpen = useDashboardStore((s) => s.isTimetableModalOpen);
 
   useEffect(() => {
-    setIsDesktopApp(isTauriDesktop());
+    const dt = isTauriDesktop();
+    setIsDesktopApp(dt);
+    if (dt && !hasDismissedPreStartThisLaunch && !isDemoSessionActive()) {
+      const prefs = readStartupLockPrefs();
+      if (prefs.enabled) {
+        setShowPreStartLock(true);
+      }
+    }
+    if (!dt) return;
+    void tauriInvoke<boolean>('get_hide_desktop_icons').then((val) => {
+      if (typeof val === 'boolean') setHideDesktopIcons(val);
+    });
+    const onIconsChanged = (e: Event) => {
+      setHideDesktopIcons(Boolean((e as CustomEvent<{ enabled?: boolean }>).detail?.enabled));
+    };
+    const onEnterSleep = () => {
+      setShowPreStartLock(true);
+    };
+    window.addEventListener('grindboard-desktop-icons-changed', onIconsChanged);
+    window.addEventListener('grindboard-enter-sleep', onEnterSleep);
+    return () => {
+      window.removeEventListener('grindboard-desktop-icons-changed', onIconsChanged);
+      window.removeEventListener('grindboard-enter-sleep', onEnterSleep);
+    };
   }, []);
 
   useEffect(() => {
@@ -113,10 +142,10 @@ export default function Dashboard() {
   const _hasHydrated = _hasHydratedDashboard && _hasHydratedTask && _hasHydratedTimetable && _hasHydratedNote && _hasHydratedSettings;
 
   useEffect(() => {
-    if (_hasHydrated && !isDemoSessionActive() && !useDashboardStore.getState().isDemoMode) {
+    if (!showPreStartLock && _hasHydrated && !isDemoSessionActive() && !useDashboardStore.getState().isDemoMode) {
       void useBillingStore.getState().fetchBillingPlans();
     }
-  }, [_hasHydrated]);
+  }, [_hasHydrated, showPreStartLock]);
 
   // Inject decoupled background logic
   const { cycleWallpaper, handleCalendarExpand } = useDashboardLogic(isMobile, _hasHydrated);
@@ -204,7 +233,7 @@ export default function Dashboard() {
   const bottomRightZ = Math.max(50, widgetZIndices.tasks || 50, widgetZIndices.stopwatch || 50, widgetZIndices.timer || 50, widgetZIndices.toolbar || 50);
 
   useEffect(() => {
-      if (isDemoSessionActive()) return;
+      if (isDemoSessionActive() || showPreStartLock) return;
       const fetchCountdowns = async () => {
         const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
         if (!token) return;
@@ -233,7 +262,18 @@ export default function Dashboard() {
       };
 
       fetchCountdowns();
-    }, []);
+    }, [showPreStartLock]);
+
+  if (showPreStartLock && isDesktopApp) {
+    return (
+      <PreStartLockScreen
+        onEnter={() => {
+          hasDismissedPreStartThisLaunch = true;
+          setShowPreStartLock(false);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -243,11 +283,33 @@ export default function Dashboard() {
       <main className="relative overflow-hidden overscroll-none w-full h-dvh max-h-dvh flex-1" style={{ zoom: activeDashboardScale }}>
         {!isOverlayVisible && <IdleOverlayController />}
         <ConnectionStatusToast />
+      <SettingsConflictModal />
         <VideoBackground />
 
-        {/* Background Switcher Controls */}
-        {!isPanicHidden && (!isHidden || !hideConfig.bgSwitcher) && showBgSwitcher && (
+        {/* Background Switcher Controls (+ Tauri-only mini Desktop Icons toggle directly above) */}
+        {((!isPanicHidden && (!isHidden || !hideConfig.bgSwitcher) && showBgSwitcher) || (isDesktopApp && isTourOpen)) && (
           <div className="fixed top-10 left-3 z-[40] flex flex-col items-center gap-2">
+            {isDesktopApp && (
+              <button
+                type="button"
+                data-tour="desktop-icons-toggle"
+                onClick={() => {
+                  const next = !hideDesktopIcons;
+                  setHideDesktopIcons(next);
+                  void tauriInvoke('set_hide_desktop_icons', { enabled: next });
+                }}
+                title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+                aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+                className={`p-1.5 rounded-lg border shadow-xl transition-all flex items-center justify-center group cursor-pointer ${
+                  hideDesktopIcons
+                    ? 'bg-sky-500/25 border-sky-400/50 text-sky-200 hover:bg-sky-500/35'
+                    : 'border-white/20 glass-btn text-white/85 hover:text-white'
+                } ${isTourOpen ? 'opacity-100 visible pointer-events-auto ring-2 ring-sky-400/70' : 'hidden md:flex'}`}
+              >
+                {hideDesktopIcons ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <Tooltip text={hideDesktopIcons ? 'Show Desktop Icons' : 'Hide Desktop Icons'} position="right" />
+              </button>
+            )}
             <button data-tour="wallpaper-btn" onClick={cycleWallpaper} className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl border border-white/20 shadow-xl transition-all glass-btn hidden md:flex items-center justify-center group">
               <ImageIcon className="w-4 h-4" />
               <Tooltip text="Next Wallpaper" position="right" />

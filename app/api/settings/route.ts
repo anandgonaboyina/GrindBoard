@@ -122,21 +122,31 @@ export async function PATCH(request: Request) {
     }
 
     const updatedAt = Date.now();
+    const hasExpectedCloudLm =
+      typeof body.expectedCloudLastModified === 'number' &&
+      Number.isFinite(body.expectedCloudLastModified);
     const hasNumericBase =
       typeof body.baseLastModified === 'number' && Number.isFinite(body.baseLastModified);
 
     // Atomic conditional update prevents TOCTOU races without creating duplicate docs via upsert
     const atomicFilter: Record<string, any> = isForceReset
       ? { userId: user.userId }
-      : hasNumericBase
-        ? {
-            userId: user.userId,
-            $or: [
-              { lastModified: { $lte: body.baseLastModified } },
-              { lastModified: { $exists: false } },
-            ],
-          }
-        : { userId: user.userId, lastModified: { $exists: false } };
+      : hasExpectedCloudLm
+        ? body.expectedCloudLastModified > 0
+          ? { userId: user.userId, lastModified: body.expectedCloudLastModified }
+          : {
+              userId: user.userId,
+              $or: [{ lastModified: { $lte: 0 } }, { lastModified: { $exists: false } }],
+            }
+        : hasNumericBase
+          ? {
+              userId: user.userId,
+              $or: [
+                { lastModified: { $lte: body.baseLastModified } },
+                { lastModified: { $exists: false } },
+              ],
+            }
+          : { userId: user.userId, lastModified: { $exists: false } };
 
     const updated = await collection.findOneAndUpdate(
       atomicFilter,

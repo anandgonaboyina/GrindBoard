@@ -5,6 +5,20 @@ import { ChevronLeft, ChevronRight, GitBranch, StickyNote, X } from 'lucide-reac
 import type { NotesDockState, NotesSnapHint } from '@/lib/notesWindow';
 
 export function NotesSnapEdgePreview({ snapHint }: { snapHint: NotesSnapHint }) {
+  if (snapHint === 'snap-left' || snapHint === 'snap-right') {
+    const isLeft = snapHint === 'snap-left';
+    return (
+      <div
+        className={`fixed top-2 bottom-2 w-[calc(50vw-12px)] z-[9990] pointer-events-none rounded-2xl border-2 border-sky-400/80 bg-sky-500/15 backdrop-blur-sm shadow-[0_0_32px_rgba(56,189,248,0.28)] flex items-center justify-center animate-in fade-in duration-150 ${
+          isLeft ? 'left-2' : 'right-2'
+        }`}
+      >
+        <span className="px-3 py-1.5 rounded-full bg-sky-950/80 border border-sky-400/50 text-[11px] font-bold uppercase tracking-wider text-sky-200">
+          {isLeft ? 'Snap Left Half' : 'Snap Right Half'}
+        </span>
+      </div>
+    );
+  }
   if (snapHint !== 'dock-left' && snapHint !== 'dock-right') return null;
   const isLeft = snapHint === 'dock-left';
 

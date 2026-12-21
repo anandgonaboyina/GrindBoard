@@ -1,7 +1,14 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
-import { flushSettingsOfflineQueue, type SettingsQueueAction } from '@/lib/settingsQueue';
+import {
+    appendSettingsDelta,
+    flushSettingsOfflineQueue,
+    isSettingsSyncFrozen,
+    readSettingsOfflineQueue,
+    registerConflictResolutionHandlers,
+    type SettingsQueueAction,
+} from '@/lib/settingsQueue';
 
 type SettingsAction = SettingsQueueAction;
 
@@ -33,17 +40,7 @@ const isExcludedPath = () => {
     return path.startsWith('/overlay') || path.startsWith('/idle-overlay') || path.startsWith('/notes');
 };
 
-const readPendingQueue = (): SettingsAction[] => {
-    if (typeof window === 'undefined') return [];
-    try {
-        const queueStr = localStorage.getItem('settings_offline_queue');
-        if (!queueStr) return [];
-        const parsed = JSON.parse(queueStr);
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-};
+const readPendingQueue = (): SettingsAction[] => readSettingsOfflineQueue();
 
 const applyCloudSettings = (data: Record<string, any>) => {
     const current = useSettingsStore.getState();
@@ -104,28 +101,32 @@ const queueSettingsAction = (action: SettingsAction): boolean => {
         return false;
     }
 
-    const queue = readPendingQueue();
-    if (
-        action.type === 'UPDATE_SETTINGS' &&
-        queue.length > 0 &&
-        queue[queue.length - 1].type === 'UPDATE_SETTINGS'
-    ) {
-        queue[queue.length - 1].updates = {
-            ...queue[queue.length - 1].updates,
-            ...action.updates,
-        };
-    } else {
-        queue.push(action);
-    }
+    appendSettingsDelta(action.updates, Number(useSettingsStore.getState().lastModified || 0));
 
-    localStorage.setItem('settings_offline_queue', JSON.stringify(queue));
-
-    if (navigator.onLine && hasFetchedSettingsFromCloud) {
+    if (navigator.onLine && hasFetchedSettingsFromCloud && !isSettingsSyncFrozen()) {
         if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
         syncSettingsTimeout = setTimeout(syncSettingsQueue, 2000);
     }
     return true;
 };
+
+registerConflictResolutionHandlers({
+    applyCloud: (cloudData, lm) => {
+        applyCloudSettings({ ...cloudData, lastModified: lm });
+        hasUserMutatedSettings = false;
+        lastSettingsFetchAt = Date.now();
+    },
+    applyLocal: (updates, lm) => {
+        const cur = useSettingsStore.getState();
+        useSettingsStore.setState({
+            wallpaper: updates['generalSettings.wallpaper'] ?? updates.wallpaper ?? cur.wallpaper,
+            theme: updates['generalSettings.theme'] ?? updates.theme ?? cur.theme,
+            lastModified: lm,
+        });
+        hasUserMutatedSettings = false;
+        lastSettingsFetchAt = Date.now();
+    },
+});
 
 if (typeof window !== 'undefined') {
     const onSettingsSyncReady = () => {
@@ -174,7 +175,7 @@ export const useSettingsStore = create<SettingsState>()(
             },
 
             fetchSettings: async () => {
-                if (isDemoSessionActive()) return;
+                if (isDemoSessionActive() || isSettingsSyncFrozen()) return;
                 if (inFlightSettingsFetch) return inFlightSettingsFetch;
                 if (Date.now() - lastSettingsFetchAt < 15_000 && hasFetchedSettingsFromCloud) return;
                 if (typeof window !== 'undefined' && !navigator.onLine) return;

@@ -799,7 +799,7 @@ mod win_wallpaper {
         IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW,
         SetForegroundWindow, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
         ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE,
-        GW_HWNDPREV, GW_OWNER, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
+        GW_HWNDPREV, GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
         LLKHF_EXTENDED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED,
         SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -832,6 +832,8 @@ mod win_wallpaper {
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
+    pub static OVERLAY_PINNED_TOPMOST: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_POWER_SAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_VALID_RECTS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static FILE_DIALOG_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -2494,6 +2496,14 @@ mod win_wallpaper {
     }
 
     pub fn reassert_overlay_topmost(app: &AppHandle, reason: &str) {
+        if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+            return;
+        }
+        if OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
+            && !OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed)
+        {
+            return;
+        }
         if !OVERLAY_VISIBLE.load(Ordering::Relaxed) || !OVERLAY_HAS_VALID_RECTS.load(Ordering::Relaxed) {
             return;
         }
@@ -2533,6 +2543,10 @@ mod win_wallpaper {
             let mut unready_ticks: u32 = 0;
 
             loop {
+                if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
                 let ov_active = OVERLAY_VISIBLE.load(Ordering::Relaxed)
                     && OVERLAY_HWND_RAW.load(Ordering::Relaxed) != 0;
                 if ov_active {
@@ -3149,7 +3163,10 @@ mod win_wallpaper {
                     if frame_changed {
                         flags |= SWP_FRAMECHANGED;
                     }
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    let want_topmost = !OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
+                        || OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
+                    let z_order = if want_topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                    let _ = SetWindowPos(hwnd, Some(z_order), 0, 0, 0, 0, flags);
                     sync_overlay_hit_test_immediate(window);
                 } else {
                     // Keep invisible until /overlay commits valid widget bounds so no black 1x1 or stale box flashes
@@ -3196,7 +3213,10 @@ mod win_wallpaper {
                     if frame_changed {
                         flags |= SWP_FRAMECHANGED;
                     }
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+                    let want_topmost = !OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
+                        || OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
+                    let z_order = if want_topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                    let _ = SetWindowPos(hwnd, Some(z_order), 0, 0, 0, 0, flags);
                     sync_overlay_hit_test_immediate(window);
                 } else {
                     OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
@@ -3408,6 +3428,8 @@ mod win_wallpaper {
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
+    pub static OVERLAY_PINNED_TOPMOST: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_POWER_SAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_VALID_RECTS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static FILE_DIALOG_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -3591,8 +3613,217 @@ struct InstallerPrefs {
     overlay_widgets: bool,
     #[serde(default)]
     idle_quote_overlay: bool,
+    #[serde(default = "default_true")]
+    hide_desktop_icons: bool,
     #[serde(default)]
     applied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopIconsStateDisk {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    icons_hidden_by_grindboard: bool,
+    #[serde(default = "default_true")]
+    icons_were_visible: bool,
+}
+
+impl Default for DesktopIconsStateDisk {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            icons_hidden_by_grindboard: false,
+            icons_were_visible: true,
+        }
+    }
+}
+
+struct DesktopIconsManagerState {
+    disk: Mutex<DesktopIconsStateDisk>,
+    tray_item: Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
+}
+
+fn desktop_icons_state_path() -> Option<PathBuf> {
+    local_app_data_base_dir()
+        .map(|base| base.join("GrindBoardWallpaper").join("desktop_icons_state.json"))
+}
+
+fn load_desktop_icons_state() -> DesktopIconsStateDisk {
+    let Some(path) = desktop_icons_state_path() else {
+        return DesktopIconsStateDisk::default();
+    };
+    read_string_with_backup(&path)
+        .and_then(|raw| serde_json::from_str::<DesktopIconsStateDisk>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_desktop_icons_state(state: DesktopIconsStateDisk) {
+    if let Some(path) = desktop_icons_state_path() {
+        if let Ok(json) = serde_json::to_string(&state) {
+            let _ = atomic_write_bytes(&path, json.as_bytes());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_desktop_icons_target_hwnd() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::core::w;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
+
+    unsafe {
+        let mut def_view = HWND(std::ptr::null_mut());
+        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
+            if !progman.0.is_null() {
+                if let Ok(dv) = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None) {
+                    if !dv.0.is_null() {
+                        def_view = dv;
+                    }
+                }
+            }
+        }
+        if def_view.0.is_null() {
+            let mut workerw = HWND(std::ptr::null_mut());
+            loop {
+                let next = FindWindowExW(None, Some(workerw), w!("WorkerW"), None)
+                    .unwrap_or(HWND(std::ptr::null_mut()));
+                if next.0.is_null() {
+                    break;
+                }
+                if let Ok(dv) = FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), None) {
+                    if !dv.0.is_null() {
+                        def_view = dv;
+                        break;
+                    }
+                }
+                workerw = next;
+            }
+        }
+        if def_view.0.is_null() {
+            return None;
+        }
+        let listview = FindWindowExW(Some(def_view), None, w!("SysListView32"), None)
+            .unwrap_or(HWND(std::ptr::null_mut()));
+        if !listview.0.is_null() {
+            Some(listview)
+        } else {
+            Some(def_view)
+        }
+    }
+}
+
+fn apply_desktop_icons_visibility(app: &AppHandle, enabled: bool) -> DesktopIconsStateDisk {
+    let mut state = app
+        .try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| *g))
+        .unwrap_or_else(load_desktop_icons_state);
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW};
+        if let Some(target_hwnd) = find_desktop_icons_target_hwnd() {
+            if enabled {
+                if !state.icons_hidden_by_grindboard {
+                    let was_visible = unsafe { IsWindowVisible(target_hwnd).as_bool() };
+                    state.icons_were_visible = was_visible;
+                    state.icons_hidden_by_grindboard = was_visible;
+                }
+                state.enabled = true;
+                // Persist crash-safe state BEFORE hiding icons
+                save_desktop_icons_state(state);
+                if state.icons_hidden_by_grindboard {
+                    unsafe {
+                        let _ = ShowWindow(target_hwnd, SW_HIDE);
+                    }
+                }
+            } else {
+                // Only restore if GrindBoard hid them AND the user had them visible beforehand
+                if state.icons_hidden_by_grindboard && state.icons_were_visible {
+                    unsafe {
+                        let _ = ShowWindow(target_hwnd, SW_SHOW);
+                    }
+                }
+                state.enabled = false;
+                state.icons_hidden_by_grindboard = false;
+                save_desktop_icons_state(state);
+            }
+        } else {
+            state.enabled = enabled;
+            save_desktop_icons_state(state);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        state.enabled = enabled;
+        save_desktop_icons_state(state);
+    }
+
+    if let Some(mgr) = app.try_state::<DesktopIconsManagerState>() {
+        if let Ok(mut g) = mgr.disk.lock() {
+            *g = state;
+        }
+        if let Ok(item_g) = mgr.tray_item.lock() {
+            if let Some(item) = item_g.as_ref() {
+                let _ = item.set_checked(state.enabled);
+            }
+        }
+    }
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let js = format!(
+            "try{{window.dispatchEvent(new CustomEvent('grindboard-desktop-icons-changed',{{detail:{{enabled:{}}}}})}}catch(e){{}}",
+            if state.enabled { "true" } else { "false" }
+        );
+        let _ = main_win.eval(&js);
+    }
+
+    state
+}
+
+fn restore_desktop_icons_on_exit(app: &AppHandle) {
+    let state = app
+        .try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| *g))
+        .unwrap_or_else(load_desktop_icons_state);
+    if !state.icons_hidden_by_grindboard || !state.icons_were_visible {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+        if let Some(target_hwnd) = find_desktop_icons_target_hwnd() {
+            unsafe {
+                let _ = ShowWindow(target_hwnd, SW_SHOW);
+            }
+        }
+    }
+    let cleared = DesktopIconsStateDisk {
+        enabled: state.enabled,
+        icons_hidden_by_grindboard: false,
+        icons_were_visible: state.icons_were_visible,
+    };
+    save_desktop_icons_state(cleared);
+    if let Some(mgr) = app.try_state::<DesktopIconsManagerState>() {
+        if let Ok(mut g) = mgr.disk.lock() {
+            *g = cleared;
+        }
+    }
+}
+
+#[tauri::command]
+fn get_hide_desktop_icons(app: AppHandle) -> bool {
+    app.try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| g.enabled))
+        .unwrap_or_else(|| load_desktop_icons_state().enabled)
+}
+
+#[tauri::command]
+fn set_hide_desktop_icons(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let next = apply_desktop_icons_visibility(&app, enabled);
+    Ok(next.enabled)
 }
 
 struct InstallerPrefsState(Mutex<Option<InstallerPrefs>>);
@@ -3871,6 +4102,75 @@ async fn close_admin_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_window_pinned(window: WebviewWindow, pinned: bool) -> Result<bool, String> {
+    win_wallpaper::OVERLAY_PINNED_TOPMOST.store(pinned, Ordering::SeqCst);
+    let mut is_actually_topmost = pinned;
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+        };
+        if let Ok(raw) = window.hwnd() {
+            let hwnd = HWND(raw.0 as _);
+            let insert_after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(insert_after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let has_flag = (ex & (WS_EX_TOPMOST.0 as isize)) != 0;
+                if !pinned && has_flag {
+                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_TOPMOST.0 as isize));
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+                let final_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                is_actually_topmost = (final_ex & (WS_EX_TOPMOST.0 as isize)) != 0;
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.set_always_on_top(pinned);
+    }
+    Ok(is_actually_topmost)
+}
+
+#[tauri::command]
+fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
+    win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(active, Ordering::SeqCst);
+    if active {
+        native_alarm_audio::stop_alarm(&app);
+        if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&ov_win, false);
+            let _ = ov_win.hide();
+        }
+        if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            let _ = idle_win.hide();
+        }
+        win_wallpaper::clear_idle_overlay_tracking();
+    } else {
+        let _ = reconcile_overlay_window(&app, false);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://localhost:")) {
@@ -3901,6 +4201,16 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 fn reconcile_overlay_window(app: &AppHandle, defer_window_ops: bool) -> Result<(), String> {
+    if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::set_overlay_visible(&win, false);
+            let _ = win.hide();
+        }
+        if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            let _ = idle_win.hide();
+        }
+        return Ok(());
+    }
     let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
     let plain_desktop = win_wallpaper::PLAIN_DESKTOP_ACTIVE.load(Ordering::Relaxed);
     let modals_open = win_wallpaper::OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed);
@@ -4047,7 +4357,19 @@ async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), 
 #[tauri::command]
 async fn set_overlay_modals_open(app: AppHandle, open: bool) -> Result<(), String> {
     win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(open, Ordering::SeqCst);
-    reconcile_overlay_window(&app, false)
+    let _ = reconcile_overlay_window(&app, false);
+    if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        if open {
+            // Unpinned modals behave like normal Windows apps (HWND_NOTOPMOST)
+            let is_pinned = win_wallpaper::OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
+            let _ = set_window_pinned(ov_win, is_pinned);
+        } else {
+            // Restore Focus Pill / Companion topmost overlay without leaving user pin flag stuck true
+            let _ = set_window_pinned(ov_win, true);
+            win_wallpaper::OVERLAY_PINNED_TOPMOST.store(false, Ordering::SeqCst);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -4238,6 +4560,10 @@ pub fn run() {
             open_admin_window,
             close_admin_window,
             open_external_url,
+            set_window_pinned,
+            set_sleep_power_save,
+            get_hide_desktop_icons,
+            set_hide_desktop_icons,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -4402,6 +4728,25 @@ pub fn run() {
             .checked(autostart_enabled)
             .build(app)?;
 
+            let initial_hide_icons = load_desktop_icons_state();
+            let hide_icons_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_hide_icons",
+                "Hide Windows Desktop Icons",
+            )
+            .checked(initial_hide_icons.enabled)
+            .build(app)?;
+
+            app.manage(DesktopIconsManagerState {
+                disk: Mutex::new(initial_hide_icons),
+                tray_item: Mutex::new(Some(hide_icons_item.clone())),
+            });
+            // Apply saved preference or crash-recover icons left hidden when disabled
+            if initial_hide_icons.enabled {
+                let _ = apply_desktop_icons_visibility(app.handle(), true);
+            } else if initial_hide_icons.icons_hidden_by_grindboard {
+                restore_desktop_icons_on_exit(app.handle());
+            }
+
             let reload_item = MenuItemBuilder::with_id("reload", "Reload Wallpaper").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
@@ -4411,6 +4756,7 @@ pub fn run() {
                 .item(&open_settings_item)
                 .item(&companion_visibility_item)
                 .item(&floating_widgets_item)
+                .item(&hide_icons_item)
                 .item(&interactive_item)
                 .item(&reload_item)
                 .item(&autostart_item)
@@ -4541,6 +4887,13 @@ pub fn run() {
                             let _ = autostart_item_handle.set_checked(is_enabled);
                         }
                     }
+                    "toggle_hide_icons" => {
+                        let currently_enabled = app
+                            .try_state::<DesktopIconsManagerState>()
+                            .and_then(|s| s.disk.lock().ok().map(|g| g.enabled))
+                            .unwrap_or(false);
+                        let _ = apply_desktop_icons_visibility(app, !currently_enabled);
+                    }
                     "reload" => {
                         let _ = set_wallpaper_running(app, true);
                         let app_owned = app.clone();
@@ -4549,6 +4902,7 @@ pub fn run() {
                         });
                     }
                     "quit" => {
+                        restore_desktop_icons_on_exit(app);
                         native_alarm_audio::stop_alarm(app);
                         close_all_overlay_windows(app);
                         if let Some(main_win) = app.get_webview_window("main") {
@@ -4568,6 +4922,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            restore_desktop_icons_on_exit(app_handle);
             native_alarm_audio::stop_alarm(app_handle);
             close_all_overlay_windows(app_handle);
         }

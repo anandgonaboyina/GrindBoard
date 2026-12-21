@@ -131,6 +131,8 @@ export interface DashboardState {
   setGrindBotIdleNudgeEnabled: (enabled: boolean) => void;
   grindBotIdleNudgeMins: number;
   setGrindBotIdleNudgeMins: (mins: number) => void;
+  grindBotClickMode: 'default' | 'swapped';
+  setGrindBotClickMode: (mode: 'default' | 'swapped') => void;
 
   idleOverlayEnabled: boolean;
   setIdleOverlayEnabled: (enabled: boolean) => void;
@@ -193,9 +195,9 @@ export interface DashboardState {
   hasUnreadNews: boolean;
   toggleNews: () => void;
   setHasUnreadNews: (val: boolean) => void;
-  settingsActiveTab: 'preferences' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation';
+  settingsActiveTab: 'preferences' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation';
   toggleSettings: () => void;
-  setSettingsActiveTab: (tab: 'preferences' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation') => void;
+  setSettingsActiveTab: (tab: 'preferences' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation') => void;
   connectInitialTab?: 'profile' | 'friends' | 'leaderboard' | 'groups';
   setConnectInitialTab: (tab?: 'profile' | 'friends' | 'leaderboard' | 'groups') => void;
 
