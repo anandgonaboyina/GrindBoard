@@ -10,9 +10,8 @@ import {
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
   Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen,
-  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff, Pin, PinOff
+  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff
 } from 'lucide-react';
-import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
@@ -677,12 +676,7 @@ function NotepadModal({
     saveCurrentRect,
   } = useFloatingNotesWindow(NOTES_RECT_STORAGE_KEY, isStandaloneWindow);
 
-  // Dynamic click-to-front Z-index + explicit Pin-to-Top state (Tauri desktop only, no hardcoded alwaysOnTop)
-  const [isTauriRuntime, setIsTauriRuntime] = useState(false);
   const [isNarrowModal, setIsNarrowModal] = useState(false);
-  useEffect(() => {
-    setIsTauriRuntime(isTauriDesktop());
-  }, []);
   useEffect(() => {
     const el = modalCardRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -697,38 +691,6 @@ function NotepadModal({
     ro.observe(el);
     return () => ro.disconnect();
   }, [dockState, isMobileModal]);
-  const [isPinned, setIsPinned] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try { return localStorage.getItem('grindboard_notes_pinned') === '1'; } catch { return false; }
-  });
-  const widgetZIndices = useDashboardStore((s) => s.widgetZIndices);
-  const notesZIndex = isPinned ? 9995 : Math.max(80, Number(widgetZIndices?.notes || 120));
-  const bringNotesToFront = () => {
-    if (isPinned) return;
-    const st = useDashboardStore.getState();
-    const cur = st.widgetZIndices || {};
-    const maxZ = Math.max(120, ...Object.values(cur).map((v) => Number(v) || 0));
-    if ((cur.notes || 0) < maxZ) {
-      useDashboardStore.setState({ widgetZIndices: { ...cur, notes: maxZ + 1 } });
-    }
-  };
-  const togglePinToTop = () => {
-    const next = !isPinned;
-    setIsPinned(next);
-    try { localStorage.setItem('grindboard_notes_pinned', next ? '1' : '0'); } catch {}
-    if (isTauriDesktop()) {
-      void tauriInvoke<boolean>('set_window_pinned', { pinned: next }).then((actual) => {
-        if (typeof actual === 'boolean') setIsPinned(actual);
-      });
-    }
-  };
-  useEffect(() => {
-    if (isTauriDesktop()) {
-      void tauriInvoke<boolean>('set_window_pinned', { pinned: isPinned }).then((actual) => {
-        if (typeof actual === 'boolean') setIsPinned(actual);
-      });
-    }
-  }, []);
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -1363,8 +1325,7 @@ function NotepadModal({
   return (
     /* Transparent pointer-events-none outer wrapper on desktop/overlay; centered normal modal overlay on mobile */
     <div
-      style={isStandaloneWindow ? undefined : { zIndex: notesZIndex }}
-      onPointerDownCapture={bringNotesToFront}
+      style={isStandaloneWindow ? undefined : { zIndex: 120 }}
       className={
         isStandaloneWindow
           ? 'w-screen h-screen bg-transparent overflow-hidden'
@@ -1386,7 +1347,7 @@ function NotepadModal({
 
       <NotesSnapEdgePreview snapHint={snapHint} />
 
-      {dockState && !isMobileModal && !isStandaloneWindow ? (
+      {dockState && !isMobileModal ? (
         <FloatingNotesDockBubble
           dockState={dockState}
           title={activeNote?.title || 'Notes'}
@@ -1435,8 +1396,14 @@ function NotepadModal({
         {/* Top Hover Handle Bar (drag to move / top-maximize / side-snap + hover window controls) */}
         {!isMobileModal && (
           <div
-            onPointerDown={(e) => startWindowInteraction('drag', e)}
-            onDoubleClick={() => setIsFullscreen((f) => !f)}
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('[data-no-drag="true"], button')) return;
+              startWindowInteraction('drag', e);
+            }}
+            onDoubleClick={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('[data-no-drag="true"], button')) return;
+              setIsFullscreen((f) => !f);
+            }}
             title={
               isFullscreen
                 ? 'Drag down to restore floating window (or double-click)'
@@ -1467,32 +1434,20 @@ function NotepadModal({
             </div>
             <div
               data-no-drag="true"
+              onMouseDown={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center justify-end gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex items-center justify-end gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
             >
-              {isTauriRuntime && (
-                <button
-                  type="button"
-                  data-no-drag="true"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={togglePinToTop}
-                  title={isPinned ? 'Unpin from Top' : 'Pin to Top'}
-                  aria-label={isPinned ? 'Unpin Notes from top' : 'Pin Notes to top'}
-                  className={`p-1 rounded-md transition-colors cursor-pointer ${
-                    isPinned
-                      ? isLight ? 'bg-amber-100 text-amber-700' : 'bg-amber-500/25 text-amber-300'
-                      : isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-slate-700 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-                </button>
-              )}
               {!isStandaloneWindow && (
                 <button
                   type="button"
                   data-no-drag="true"
+                  onMouseDown={(e) => e.stopPropagation()}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => {
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     flushAllEditors();
                     minimizeToDock('right');
                   }}
@@ -1508,8 +1463,10 @@ function NotepadModal({
               <button
                 type="button"
                 data-no-drag="true"
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setIsFullscreen((f) => !f)}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); setIsFullscreen((f) => !f); }}
                 title={isFullscreen ? 'Restore' : 'Maximize'}
                 aria-label={isFullscreen ? 'Restore Notes' : 'Maximize Notes'}
                 className={`p-1 rounded-md transition-colors cursor-pointer ${
@@ -1523,8 +1480,11 @@ function NotepadModal({
               <button
                 type="button"
                 data-no-drag="true"
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
                   flushAllEditors();
                   if (typeof window !== 'undefined' && activeNote?.id) {
                     localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
@@ -2260,21 +2220,62 @@ function NotepadModal({
         </div>
         </div>
 
-        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner — desktop / overlay only) */}
+        {/* All 8 Resize Handles (4 edges + 4 corners — desktop / overlay only) */}
         {!isFullscreen && !isMobileModal && (
           <>
+            {/* Top edge strip (thin 6px strip kept separate from hover-handle buttons) */}
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
-              title="Drag to resize width"
-              className="block absolute top-10 bottom-5 right-0 w-2.5 cursor-ew-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-n', e)}
+              title="Drag top edge to resize height"
+              className="block absolute top-0 left-5 right-5 h-1.5 cursor-ns-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
             />
+            {/* Bottom edge */}
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
-              title="Drag to resize height"
-              className="block absolute left-4 right-5 bottom-0 h-2.5 cursor-ns-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-s', e)}
+              title="Drag bottom edge to resize height"
+              className="block absolute left-5 right-5 bottom-0 h-2 cursor-ns-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
             />
+            {/* Left edge */}
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-w', e)}
+              title="Drag left edge to resize width"
+              className="block absolute top-5 bottom-5 left-0 w-2 cursor-ew-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            {/* Right edge */}
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-e', e)}
+              title="Drag right edge to resize width"
+              className="block absolute top-5 bottom-5 right-0 w-2 cursor-ew-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            {/* Top-Left corner */}
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-nw', e)}
+              title="Drag corner to resize"
+              className="block absolute top-0 left-0 w-4 h-4 cursor-nwse-resize z-30 touch-none"
+            />
+            {/* Top-Right corner */}
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-ne', e)}
+              title="Drag corner to resize"
+              className="block absolute top-0 right-0 w-4 h-4 cursor-nesw-resize z-30 touch-none"
+            />
+            {/* Bottom-Left corner */}
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-sw', e)}
+              title="Drag corner to resize"
+              className="block absolute bottom-0 left-0 w-4 h-4 cursor-nesw-resize z-30 touch-none"
+            />
+            {/* Bottom-Right corner */}
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-se', e)}
               title="Drag corner to resize Notes window"
               className="flex items-end justify-end p-1 absolute right-0 bottom-0 w-6 h-6 cursor-nwse-resize z-40 touch-none group"
             >

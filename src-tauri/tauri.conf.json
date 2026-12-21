@@ -18,6 +18,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "publisher": "anandgonaboyina",
     "targets": ["nsis", "msi"],
     "icon": [
@@ -43,6 +44,14 @@
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/latest.json"
+      ]
     }
   }
 }

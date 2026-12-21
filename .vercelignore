@@ -1,0 +1,6 @@
+# Keep heavy desktop build artifacts and binaries out of Vercel deployments
+src-tauri/target/
+public/downloads/*.exe
+public/downloads/*.msi
+latex-wasm-r2/dist/
+latex-wasm-r2/github-pages-cdn/

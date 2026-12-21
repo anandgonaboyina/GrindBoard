@@ -4,6 +4,7 @@ import React, { useState, memo } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { BadgeCheck, Send, Briefcase, Heart, Sparkles, Coffee, Music2, Mail } from 'lucide-react';
 import { GRINDBOARD_UPI_ID } from '@/lib/billingClient';
+import pkgJson from '@/package.json';
 
 export default memo(function AboutTab() {
   const upiId = GRINDBOARD_UPI_ID;
@@ -67,9 +68,9 @@ export default memo(function AboutTab() {
           <div className="absolute -top-20 -right-20 w-64 h-64 bg-blue-500/20 blur-[60px] rounded-full pointer-events-none" />
           <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-purple-500/20 blur-[60px] rounded-full pointer-events-none" />
 
-          <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-2 py-0.5 z-20 shadow-sm">
+          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-2 py-0.5 z-20 shadow-sm">
             <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse shadow-[0_0_5px_rgba(52,211,153,0.8)]" />
-            <span className="text-[7.5px] md:text-[8.5px] font-bold text-white/80 uppercase tracking-widest">Building Grind Board</span>
+            <span className="text-[7.5px] md:text-[8.5px] font-bold text-white/80 uppercase tracking-widest">v{pkgJson.version}</span>
           </div>
 
           <div className="p-3 md:p-4 flex flex-col z-10">

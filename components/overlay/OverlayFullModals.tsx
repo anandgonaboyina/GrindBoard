@@ -6,6 +6,7 @@ import { X, CalendarDays } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
 const DynamicOverlayLeaderboardModal = dynamic(() => import('./OverlayLeaderboardModal'), { ssr: false });
 const DynamicNotesManager = dynamic(() => import('@/components/NotesManager'), { ssr: false });
@@ -40,6 +41,7 @@ export default function OverlayFullModals({
   const isStatsOpen = useDashboardStore((s) => s.isStatsOpen);
   const isSettingsOpen = useDashboardStore((s) => s.isSettingsOpen);
   const isNewsOpen = useDashboardStore((s) => s.isNewsOpen);
+  const isTauri = typeof window !== 'undefined' && isTauriDesktop();
 
   useEffect(() => {
     ensureGlobalFilePickerListeners();

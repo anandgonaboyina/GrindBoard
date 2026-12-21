@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, AlertTriangle } from "lucide-react";
 import { useDashboardStore } from "@/store/dashboardStore";
@@ -49,17 +49,36 @@ export default function ConfirmationModal({
   const theme = useDashboardStore((state) => state.theme);
   const [inputText, setInputText] = useState("");
   const [mounted, setMounted] = useState(false);
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setMounted(true);
     if (isOpen) setInputText("");
   }, [isOpen]);
 
-  if (!isOpen || !mounted) return null;
-
   const isConfirmed = requireText
     ? inputText === requireText
     : (isPrompt ? inputText.trim().length > 0 : true);
+
+  const needsInput = Boolean(requireText || isPrompt);
+
+  // Auto-focus Confirm button on open (unless text input needs typing first)
+  useEffect(() => {
+    if (!isOpen || !mounted) return;
+    const raf = requestAnimationFrame(() => {
+      if (!needsInput) {
+        if (confirmBtnRef.current && !confirmBtnRef.current.disabled) {
+          confirmBtnRef.current.focus();
+        } else if (cancelBtnRef.current && !cancelBtnRef.current.disabled) {
+          cancelBtnRef.current.focus();
+        }
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen, mounted, needsInput]);
+
+  if (!isOpen || !mounted) return null;
 
   const handleConfirm = async () => {
     // Prevent triggering if already loading
@@ -86,10 +105,62 @@ export default function ConfirmationModal({
   };
 
   const isDark = theme === "dark";
-  const needsInput = requireText || isPrompt;
+
+  const handleModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleClose();
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    const onInput = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+
+    if (
+      !hideCancel &&
+      !onInput &&
+      (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEl === confirmBtnRef.current) {
+        cancelBtnRef.current?.focus();
+      } else {
+        confirmBtnRef.current?.focus();
+      }
+      return;
+    }
+
+    if (e.key === "Tab" && !needsInput && !hideCancel) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEl === confirmBtnRef.current) {
+        cancelBtnRef.current?.focus();
+      } else {
+        confirmBtnRef.current?.focus();
+      }
+      return;
+    }
+
+    if (e.key === "Enter" && !onInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEl === cancelBtnRef.current) {
+        handleClose();
+      } else {
+        void handleConfirm();
+      }
+    }
+  };
 
   return createPortal(
-    <div data-confirmation-modal="true" data-portal-modal="true" className="fixed inset-0 z-[999999] flex items-center justify-center p-4">
+    <div
+      data-confirmation-modal="true"
+      data-portal-modal="true"
+      onKeyDown={handleModalKeyDown}
+      className="fixed inset-0 z-[999999] flex items-center justify-center p-4"
+    >
       {/* Backdrop */}
       <div
         className={`absolute inset-0 bg-transparent ${isLoading ? 'cursor-not-allowed' : ''}`}
@@ -162,18 +233,22 @@ export default function ConfirmationModal({
         <div className="flex items-center justify-end gap-2 p-4 pt-2">
           {!hideCancel && (
             <button
+              ref={cancelBtnRef}
+              type="button"
               onClick={handleClose}
               disabled={isLoading}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${isDark ? "bg-white/5 hover:bg-white/10 text-white/80 hover:text-white" : "bg-black/5 hover:bg-black/10 text-slate-600 hover:text-slate-800"
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-sky-400 focus:ring-offset-1 ${isDark ? "focus:ring-offset-slate-950 bg-white/5 hover:bg-white/10 text-white/80 hover:text-white" : "focus:ring-offset-white bg-black/5 hover:bg-black/10 text-slate-600 hover:text-slate-800"
                 } ${isLoading ? "opacity-50 cursor-not-allowed" : ""}`}
             >
               {cancelText}
             </button>
           )}
           <button
+            ref={confirmBtnRef}
+            type="button"
             onClick={handleConfirm}
             disabled={!isConfirmed || isLoading || confirmDisabled}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-lg flex items-center justify-center gap-2 ${(!isConfirmed || confirmDisabled) && !isLoading
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all shadow-lg flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-offset-1 ${isDark ? "focus:ring-offset-slate-950" : "focus:ring-offset-white"} ${isDestructive ? "focus:ring-red-400" : "focus:ring-sky-300"} ${(!isConfirmed || confirmDisabled) && !isLoading
               ? (isDark ? "bg-white/5 text-white/30 cursor-not-allowed" : "bg-black/5 text-slate-400 cursor-not-allowed")
               : isDestructive
                 ? "bg-red-500 hover:bg-red-600 text-white shadow-red-500/20"

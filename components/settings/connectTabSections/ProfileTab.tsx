@@ -29,6 +29,11 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import { useBillingStore } from '@/store/billingStore';
 import type { GrindCompanionSkin } from '@/store/dashboardStore/types';
 import { getLocalDateString } from '@/utils/date';
+import {
+  disableFastUnlock,
+  isFastUnlockEnabled,
+  saveFastUnlockVerifier,
+} from '@/lib/fastUnlock';
 
 interface ProfileTabProps {
   username: string;
@@ -89,6 +94,14 @@ export default function ProfileTab({
   const [pastOrders, setPastOrders] = useState<any[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [showBillingHistory, setShowBillingHistory] = useState(false);
+
+  // Fast Unlock (PBKDF2-HMAC-SHA256 verifier derived from GrindBoard account password)
+  const [fastUnlockOn, setFastUnlockOn] = useState<boolean>(() => isFastUnlockEnabled());
+  const [showFastUnlockSetup, setShowFastUnlockSetup] = useState(false);
+  const [fastUnlockPass, setFastUnlockPass] = useState('');
+  const [fastUnlockBusy, setFastUnlockBusy] = useState(false);
+  const [fastUnlockMsg, setFastUnlockMsg] = useState<string | null>(null);
+  const [isOAuthOnlyAccount, setIsOAuthOnlyAccount] = useState(false);
 
   const openAdminConsole = () => {
     useDashboardStore.setState({ isSettingsOpen: false });
@@ -1008,6 +1021,101 @@ export default function ProfileTab({
                 Displayed on global rankings instead of User10XX or your username.
               </p>
             </div>
+          </div>
+
+          {/* Fast Unlock (Account Password PBKDF2 Verifier — Offline & Online) */}
+          <div className="p-4 sm:p-5 border-b border-slate-800/80 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-col min-w-0">
+                <h4 className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Fast Unlock (Lock Screen)</span>
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {isOAuthOnlyAccount
+                    ? 'Password Fast Unlock is unavailable for Google/OAuth-only accounts with no password.'
+                    : 'Uses your GrindBoard account password (salted PBKDF2-HMAC-SHA256, 600k iterations, stored locally only—works offline).'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isOAuthOnlyAccount}
+                onClick={() => {
+                  if (fastUnlockOn) {
+                    disableFastUnlock();
+                    setFastUnlockOn(false);
+                    setShowFastUnlockSetup(false);
+                    setFastUnlockMsg('Fast Unlock disabled.');
+                  } else {
+                    setShowFastUnlockSetup((v) => !v);
+                    setFastUnlockMsg(null);
+                    setFastUnlockPass('');
+                  }
+                }}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 ${
+                  isOAuthOnlyAccount ? 'bg-slate-800 opacity-50 cursor-not-allowed' : fastUnlockOn ? 'bg-sky-500 cursor-pointer' : 'bg-slate-700 cursor-pointer'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    fastUnlockOn ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            {showFastUnlockSetup && !fastUnlockOn && !isOAuthOnlyAccount && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+                <input
+                  type="password"
+                  value={fastUnlockPass}
+                  onChange={(e) => {
+                    setFastUnlockPass(e.target.value);
+                    setFastUnlockMsg(null);
+                  }}
+                  placeholder="Verify your GrindBoard account password"
+                  className="flex-1 min-w-0 bg-slate-900 border border-slate-700 focus:border-sky-400 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={fastUnlockBusy || !fastUnlockPass}
+                  onClick={async () => {
+                    setFastUnlockBusy(true);
+                    setFastUnlockMsg(null);
+                    try {
+                      const acctUser = localStorage.getItem('dashboard_username')?.trim() || username;
+                      const res = await fetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: acctUser, password: fastUnlockPass }),
+                      });
+                      if (!res.ok) {
+                        const err = await res.json().catch(() => null);
+                        if (String(err?.error || '').toLowerCase().includes('oauth')) {
+                          setIsOAuthOnlyAccount(true);
+                        }
+                        setFastUnlockMsg(err?.error || 'Incorrect account password.');
+                        return;
+                      }
+                      await saveFastUnlockVerifier(fastUnlockPass, true);
+                      setFastUnlockOn(true);
+                      setShowFastUnlockSetup(false);
+                      setFastUnlockPass('');
+                      setFastUnlockMsg('Fast Unlock enabled.');
+                    } catch {
+                      setFastUnlockMsg('Reconnect once to verify and enable Fast Unlock.');
+                    } finally {
+                      setFastUnlockBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {fastUnlockBusy ? 'Verifying…' : 'Verify & Enable'}
+                </button>
+              </div>
+            )}
+            {fastUnlockMsg && (
+              <p className="text-[11px] text-sky-300">{fastUnlockMsg}</p>
+            )}
           </div>
 
           {/* Account Maintenance & Danger Zone */}

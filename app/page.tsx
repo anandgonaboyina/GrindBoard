@@ -35,7 +35,9 @@ import {
   tauriInvoke,
 } from '@/lib/desktopOverlay';
 
-const WINDOWS_INSTALLER_URL = '/downloads/GrindBoard-Wallpaper-Setup.exe';
+const WINDOWS_INSTALLER_URL =
+  process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL ||
+  'https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/GrindBoard-Setup.exe';
 
 const HERO_HEADLINES = [
   {
@@ -506,7 +508,8 @@ export default function CloudLogin() {
 
             <a
               href={WINDOWS_INSTALLER_URL}
-              download="GrindBoard-Wallpaper-Setup.exe"
+              target="_blank"
+              rel="noopener noreferrer"
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 transition-all"
             >
               <Download className="w-3.5 h-3.5 text-sky-400" />
@@ -554,7 +557,8 @@ export default function CloudLogin() {
             })}
             <a
               href={WINDOWS_INSTALLER_URL}
-              download="GrindBoard-Wallpaper-Setup.exe"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-2 py-2 px-3 rounded-lg text-sky-400 hover:bg-slate-900"
             >
               <Download className="w-4 h-4" />
@@ -603,7 +607,8 @@ export default function CloudLogin() {
 
             <a
               href={WINDOWS_INSTALLER_URL}
-              download="GrindBoard-Wallpaper-Setup.exe"
+              target="_blank"
+              rel="noopener noreferrer"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 hover:border-slate-600 transition-all"
             >
               <Download className="w-4 h-4 text-sky-400" />
@@ -906,7 +911,8 @@ export default function CloudLogin() {
 
                 <a
                   href={WINDOWS_INSTALLER_URL}
-                  download="GrindBoard-Wallpaper-Setup.exe"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="w-full py-3.5 rounded-xl text-sm font-bold bg-sky-400 hover:bg-sky-300 text-slate-950 flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(56,189,248,0.3)] transition-all"
                 >
                   <Download className="w-4 h-4" />
@@ -939,7 +945,8 @@ export default function CloudLogin() {
               </button>
               <a
                 href={WINDOWS_INSTALLER_URL}
-                download="GrindBoard-Wallpaper-Setup.exe"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-slate-950 hover:bg-slate-800 text-slate-200 border border-slate-700 transition-all"
               >
                 <Download className="w-4 h-4 text-sky-400" />

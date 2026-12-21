@@ -7,13 +7,11 @@ An offline-first, cloud-synced deep-work operating system for **students, exam a
 ## Direct Download — Windows 10 / 11 Desktop App
 
 - **Windows Installer (`.exe` — Recommended):**
-  - Web App Direct Download: [`GrindBoard-Wallpaper-Setup.exe`](https://wallpaper-dashboard-cloud.vercel.app/downloads/GrindBoard-Wallpaper-Setup.exe)
-  - Repository Path (stable latest): [`public/downloads/GrindBoard-Wallpaper-Setup.exe`](public/downloads/GrindBoard-Wallpaper-Setup.exe)
-- **Windows Installer (`.msi`):**
-  - Web App Direct Download: [`GrindBoard-Wallpaper-Setup.msi`](https://wallpaper-dashboard-cloud.vercel.app/downloads/GrindBoard-Wallpaper-Setup.msi)
-  - Repository Path (stable latest): [`public/downloads/GrindBoard-Wallpaper-Setup.msi`](public/downloads/GrindBoard-Wallpaper-Setup.msi)
+  - Latest Release Direct Download: [`GrindBoard-Setup.exe`](https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/GrindBoard-Setup.exe)
+- **All Windows Releases (`.exe` / `.msi` / changelog):**
+  - GitHub Releases: [`github.com/anandgonaboyina/GrindBoard/releases/latest`](https://github.com/anandgonaboyina/GrindBoard/releases/latest)
 
-> Installer filenames in `public/downloads/` stay identical across releases so direct download links always serve the latest compiled build.
+> Desktop installers are published to GitHub Releases (never stored in `public/downloads/`) so links always serve the latest release build without bloating web deployments.
 
 ---
 
@@ -34,7 +32,7 @@ An offline-first, cloud-synced deep-work operating system for **students, exam a
 | Area | Highlights |
 | :--- | :--- |
 | **Productivity Suite** | `Today`/`Tomorrow` Task Manager with drag-reorder & group tabs, auto-shifting Master Timetable (weekday/weekend blueprints + stats), target Countdowns, Mini Calendar, Deadline alerts/ticker, daily routine tracking, floating BigClock, panic mode, and guided tour |
-| **Notes, Roadmaps & Exports** | Dockable/resizable Markdown + KaTeX notebooks (with standalone `/notes` window & edge-dock bubble), hierarchical Roadmaps with notes & AI helpers, quota-aware per-document cloud sync, and JSON/notes export |
+| **Notes, Roadmaps & Exports** | Dockable/resizable Markdown + KaTeX notebooks (with 8-handle resizing & edge-dock bubble), hierarchical Roadmaps with notes & AI helpers, quota-aware per-document cloud sync, and JSON/notes export |
 | **Social & Accountability** | Live Today/Week/Month global leaderboards with anonymous alias support, friends & routine comparisons, public or approval-gated Focus Circles (midnight-reset shared tasks), broadcasts, and news cards |
 | **Analytics & Customization** | Daily focus heatmap, smoothness gauge, weekday blueprint, burnout radar, timeline archive, custom image/video wallpapers, custom ringtones, quotes engine, and idle/quote overlay window |
 | **PWA & Auth** | Installable PWA with offline page & byte-range media caching, JWT auth, Brevo email OTP registration & password reset, and cascading account deletion / data wipe |
@@ -96,11 +94,8 @@ npm run build
 # Lint check
 npm run lint
 
-# Build release Windows .exe & .msi installers
+# Build release Windows .exe & .msi installers (outputs under src-tauri/target/release/bundle/)
 npm run desktop:build
-
-# Copy latest compiled .exe & .msi into stable public/downloads/ paths
-npm run desktop:publish-installer
 ```
 
 ---

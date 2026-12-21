@@ -225,6 +225,7 @@ export default function OverlayPage() {
       lastSyncedModalsRef.current = next;
       writeSharedOverlayModalsState(next, 'overlay');
       if (isTauriDesktop()) {
+        // Plain static HWND_TOPMOST overlay hosts Focus Pill, Companion, Notes & RoadmapNotes cleanly
         void tauriInvoke('set_overlay_modals_open', { open: hasAnySharedOverlayModalOpen(next) });
       }
     });

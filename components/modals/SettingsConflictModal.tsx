@@ -1,8 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ArrowLeftRight, Cloud, HardDrive, ShieldAlert, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  HardDrive,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import {
   commitSettingsConflictChoice,
   getPendingSettingsConflict,
@@ -10,6 +19,8 @@ import {
   type SettingsConflictSnapshot,
 } from '@/lib/settingsQueue';
 import { isDemoSessionActive } from '@/lib/demoSession';
+
+const COUNTDOWN_SECONDS = 10;
 
 function formatHumanValue(val: any): string {
   if (val === undefined) return 'Not set';
@@ -20,7 +31,7 @@ function formatHumanValue(val: any): string {
     if (!val.trim()) return 'Empty';
     if (val.startsWith('/wallpapers/')) return val.replace('/wallpapers/', '');
     if (val.startsWith('/ringtones/')) return val.replace('/ringtones/', '');
-    return val.length > 60 ? `${val.slice(0, 57)}…` : val;
+    return val.length > 48 ? `${val.slice(0, 45)}…` : val;
   }
   if (Array.isArray(val)) return `${val.length} item${val.length === 1 ? '' : 's'}`;
   if (typeof val === 'object') {
@@ -31,34 +42,40 @@ function formatHumanValue(val: any): string {
 }
 
 function formatTimestamp(ms: number): string {
-  if (!ms || !Number.isFinite(ms)) return 'Unknown time';
+  if (!ms || !Number.isFinite(ms)) return 'Unknown';
   try {
     return new Date(ms).toLocaleString(undefined, {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
     });
   } catch {
-    return 'Unknown time';
+    return 'Unknown';
   }
 }
 
 export default function SettingsConflictModal() {
   const [snapshot, setSnapshot] = useState<SettingsConflictSnapshot | null>(null);
   const [pendingChoice, setPendingChoice] = useState<'local' | 'cloud' | null>(null);
-  const [secondsLeft, setSecondsLeft] = useState(5);
+  const [secondsLeft, setSecondsLeft] = useState(COUNTDOWN_SECONDS);
   const [isCommitting, setIsCommitting] = useState(false);
+  const [showDiffs, setShowDiffs] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Instant cancel token checked right before committing (safe even in the final 1s)
+  const commitTokenRef = useRef(0);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || isDemoSessionActive()) return;
     setSnapshot(getPendingSettingsConflict());
     return subscribeSettingsConflict((next) => {
+      commitTokenRef.current += 1;
+      cancelledRef.current = false;
       setSnapshot(next);
       setPendingChoice(null);
-      setSecondsLeft(5);
+      setSecondsLeft(COUNTDOWN_SECONDS);
       setIsCommitting(false);
       setErrorMsg(null);
     });
@@ -66,25 +83,27 @@ export default function SettingsConflictModal() {
 
   useEffect(() => {
     if (!pendingChoice || !snapshot || isCommitting) return;
+
     if (secondsLeft <= 0) {
-      let cancelled = false;
+      if (cancelledRef.current) return;
+      const myToken = commitTokenRef.current;
       setIsCommitting(true);
       setErrorMsg(null);
       void commitSettingsConflictChoice(pendingChoice, snapshot).then((res) => {
-        if (cancelled) return;
+        if (commitTokenRef.current !== myToken || cancelledRef.current) return;
         setIsCommitting(false);
         if (!res.ok) {
           setPendingChoice(null);
-          setSecondsLeft(5);
+          setSecondsLeft(COUNTDOWN_SECONDS);
           if (res.error) setErrorMsg(res.error);
         }
       });
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
+    const myToken = commitTokenRef.current;
     const timer = setTimeout(() => {
+      if (commitTokenRef.current !== myToken || cancelledRef.current) return;
       setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearTimeout(timer);
@@ -95,114 +114,127 @@ export default function SettingsConflictModal() {
   }
 
   const startCountdown = (choice: 'local' | 'cloud') => {
+    commitTokenRef.current += 1;
+    cancelledRef.current = false;
     setErrorMsg(null);
     setPendingChoice(choice);
-    setSecondsLeft(5);
+    setSecondsLeft(COUNTDOWN_SECONDS);
   };
 
   const handleCancel = () => {
-    if (isCommitting) return;
+    // Invalidate any pending tick/commit immediately — safe even during the last second
+    cancelledRef.current = true;
+    commitTokenRef.current += 1;
+    setIsCommitting(false);
     setPendingChoice(null);
-    setSecondsLeft(5);
+    setSecondsLeft(COUNTDOWN_SECONDS);
     setErrorMsg(null);
   };
 
   const handleSwap = () => {
-    if (isCommitting || !pendingChoice) return;
+    if (!pendingChoice) return;
+    cancelledRef.current = false;
+    commitTokenRef.current += 1;
+    setIsCommitting(false);
     setPendingChoice(pendingChoice === 'local' ? 'cloud' : 'local');
-    setSecondsLeft(5);
+    setSecondsLeft(COUNTDOWN_SECONDS);
     setErrorMsg(null);
   };
 
-  const progressPct = pendingChoice ? ((5 - secondsLeft) / 5) * 100 : 0;
+  const progressPct = pendingChoice
+    ? ((COUNTDOWN_SECONDS - secondsLeft) / COUNTDOWN_SECONDS) * 100
+    : 0;
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="settings-conflict-title"
-    >
-      <div className="w-full max-w-2xl rounded-2xl border border-amber-500/40 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden">
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-800 px-5 py-4 bg-amber-500/5">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
-              <AlertTriangle className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 id="settings-conflict-title" className="text-base font-semibold text-white">
-                Settings Sync Conflict Detected
+    // Non-blocking floating side widget: pointer-events-none outside the card so dashboard stays clickable
+    <div className="fixed bottom-4 right-4 z-[99999] pointer-events-none flex flex-col items-end">
+      <div
+        role="region"
+        aria-labelledby="settings-conflict-title"
+        className="pointer-events-auto w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-amber-500/45 bg-zinc-950/95 backdrop-blur-xl text-zinc-100 shadow-2xl overflow-hidden"
+      >
+        <div className="flex items-start justify-between gap-2.5 border-b border-zinc-800 px-3.5 py-2.5 bg-amber-500/10">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+            <div className="min-w-0">
+              <h2 id="settings-conflict-title" className="text-xs font-bold text-white leading-tight">
+                Settings Wipe Risk Detected
               </h2>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Background sync is paused until you choose which version to keep. Only differing fields are shown below.
+              <p className="text-[10.5px] text-zinc-300/80 leading-snug mt-0.5">
+                {snapshot.diffs.length} core field{snapshot.diffs.length === 1 ? '' : 's'} differ — sync paused. Inspect your dashboard freely before choosing.
               </p>
             </div>
           </div>
         </div>
 
         {(snapshot.notice || errorMsg) && (
-          <div className="mx-5 mt-4 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+          <div className="mx-3 mt-2.5 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-200">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
             <span>{errorMsg || snapshot.notice}</span>
           </div>
         )}
 
-        <div className="px-5 py-4 max-h-[52vh] overflow-y-auto space-y-2.5">
-          <div className="grid grid-cols-[1.2fr_1fr_1fr] gap-2 text-[11px] font-medium text-zinc-400 pb-1 border-b border-zinc-800">
-            <span>Setting</span>
-            <span className="flex items-center gap-1.5 text-sky-300">
-              <HardDrive className="h-3.5 w-3.5" />
-              Your Local / Offline
+        {/* Expandable compact diff list */}
+        <div className="px-3.5 py-2">
+          <button
+            type="button"
+            onClick={() => setShowDiffs((v) => !v)}
+            className="w-full flex items-center justify-between text-[10.5px] font-semibold text-zinc-300 hover:text-white py-1 cursor-pointer"
+          >
+            <span>
+              {showDiffs ? 'Hide' : 'Review'} {snapshot.diffs.length} differing field{snapshot.diffs.length === 1 ? '' : 's'}
             </span>
-            <span className="flex items-center gap-1.5 text-emerald-300">
-              <Cloud className="h-3.5 w-3.5" />
-              Cloud DB
-            </span>
-          </div>
-          <div className="grid grid-cols-[1.2fr_1fr_1fr] gap-2 text-[10px] text-zinc-500 -mt-1.5 pb-1">
-            <span>Last updated</span>
-            <span>{formatTimestamp(snapshot.localUpdatedAt)}</span>
-            <span>{formatTimestamp(snapshot.cloudLastModified)}</span>
-          </div>
+            {showDiffs ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
 
-          {snapshot.diffs.map((diff) => (
-            <div
-              key={diff.key}
-              className="grid grid-cols-[1.2fr_1fr_1fr] gap-2 items-center rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2.5 text-xs"
-            >
-              <div className="min-w-0">
-                <div className="font-medium text-zinc-100 truncate">{diff.label}</div>
-                {diff.reason === 'overwrite_risk' && (
-                  <span className="inline-block mt-0.5 text-[10px] text-amber-400">
-                    Would replace saved value with empty
-                  </span>
-                )}
+          {showDiffs && (
+            <div className="mt-1.5 max-h-48 overflow-y-auto space-y-1.5 pr-1">
+              <div className="flex items-center justify-between text-[9.5px] text-zinc-500 px-1">
+                <span>Local: {formatTimestamp(snapshot.localUpdatedAt)}</span>
+                <span>Cloud: {formatTimestamp(snapshot.cloudLastModified)}</span>
               </div>
-              <div className="rounded-lg bg-sky-500/10 border border-sky-500/20 px-2.5 py-1.5 text-sky-200 break-words">
-                {formatHumanValue(diff.localValue)}
-              </div>
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1.5 text-emerald-200 break-words">
-                {formatHumanValue(diff.cloudValue)}
-              </div>
+              {snapshot.diffs.map((diff) => (
+                <div
+                  key={diff.key}
+                  className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-[10.5px]"
+                >
+                  <div className="font-semibold text-zinc-100 truncate">
+                    {diff.label}
+                    {diff.reason === 'overwrite_risk' && (
+                      <span className="ml-1.5 text-[9px] text-amber-400 font-medium">
+                        (empty overwrite)
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 grid grid-cols-2 gap-1.5 text-[10px]">
+                    <div className="rounded bg-sky-500/10 border border-sky-500/20 px-1.5 py-1 text-sky-200 truncate" title={String(diff.localValue)}>
+                      <span className="opacity-65">Local: </span>{formatHumanValue(diff.localValue)}
+                    </div>
+                    <div className="rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-1 text-emerald-200 truncate" title={String(diff.cloudValue)}>
+                      <span className="opacity-65">Cloud: </span>{formatHumanValue(diff.cloudValue)}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
 
-        <div className="border-t border-zinc-800 bg-zinc-900/50 px-5 py-4 space-y-3">
+        <div className="border-t border-zinc-800 bg-zinc-900/60 px-3.5 py-2.5 space-y-2">
           {pendingChoice ? (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-medium">
+            <>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
                   <span className={pendingChoice === 'local' ? 'text-sky-300' : 'text-emerald-300'}>
                     {isCommitting
-                      ? 'Applying changes safely…'
+                      ? 'Applying safely…'
                       : pendingChoice === 'local'
-                        ? `Saving Local edits to Cloud in ${secondsLeft}s…`
-                        : `Applying Cloud DB settings in ${secondsLeft}s…`}
+                        ? `Saving Local → Cloud in ${secondsLeft}s…`
+                        : `Applying Cloud DB in ${secondsLeft}s…`}
                   </span>
-                  <span className="text-zinc-400">Backup saved before commit</span>
+                  <span className="text-[10px] text-zinc-400">Backup saved</span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
                   <div
                     className={`h-full transition-all duration-1000 linear ${
                       pendingChoice === 'local' ? 'bg-sky-400' : 'bg-emerald-400'
@@ -211,48 +243,43 @@ export default function SettingsConflictModal() {
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
                   onClick={handleCancel}
-                  disabled={isCommitting}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3 w-3" />
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSwap}
-                  disabled={isCommitting}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
                 >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                  Swap to {pendingChoice === 'local' ? 'Cloud DB' : 'Keep Local'}
+                  <ArrowLeftRight className="h-3 w-3" />
+                  Swap ({pendingChoice === 'local' ? 'Cloud' : 'Local'})
                 </button>
               </div>
-            </div>
+            </>
           ) : (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <p className="text-[11px] text-zinc-500">
-                The losing version is backed up locally to <code className="text-zinc-400">settings-storage.preconflict.bak</code>.
-              </p>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => startCountdown('cloud')}
-                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition-colors"
-                >
-                  Use Cloud DB Settings
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startCountdown('local')}
-                  className="rounded-xl border border-sky-500/40 bg-sky-500/20 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/30 transition-colors"
-                >
-                  Keep Local (Your Offline Edits)
-                </button>
-              </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => startCountdown('cloud')}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                Use Cloud
+              </button>
+              <button
+                type="button"
+                onClick={() => startCountdown('local')}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+              >
+                <HardDrive className="h-3.5 w-3.5" />
+                Keep Local
+              </button>
             </div>
           )}
         </div>

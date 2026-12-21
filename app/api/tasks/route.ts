@@ -55,7 +55,19 @@ export async function PATCH(request: Request) {
         const user = authenticate(request);
         if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-        const body = await request.json();
+        const rawBody = await request.text();
+        if (!rawBody || !rawBody.trim()) {
+            return NextResponse.json({ error: 'Empty request body' }, { status: 400 });
+        }
+        let body: any;
+        try {
+            body = JSON.parse(rawBody);
+        } catch {
+            return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+        }
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({ error: 'Invalid request payload' }, { status: 400 });
+        }
         const client = await clientPromise;
         const db = client.db();
         const collection = db.collection('Tasks');

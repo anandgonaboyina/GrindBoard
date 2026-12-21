@@ -2,13 +2,20 @@
 
 import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
+import { useBillingStore } from '@/store/billingStore';
+import { isDemoSessionActive } from '@/lib/demoSession';
 import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock, Download } from 'lucide-react';
-import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
+import { saveWallpaperToDB, deleteWallpaperFromDB, getWallpaperFromDB } from '@/lib/indexedDB';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
-import { useBillingStore } from '@/store/billingStore';
-import { isDemoSessionActive } from '@/lib/demoSession';
+import {
+  readStartupLockPrefs,
+  writeStartupLockPrefs,
+  STARTUP_LOCK_WALLPAPER_IDB_KEY,
+  type StartupLockPrefs,
+} from '@/components/PreStartLockScreen';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
 interface WallpaperTabProps {
   setConfirmModal: (modal: any) => void;
@@ -34,6 +41,66 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
     setIntervalDraft(String(slideshowIntervalMins || 5));
   }, [slideshowIntervalMins]);
   const presetMinutes = [1, 3, 5, 10, 15, 30];
+  const [lockWallpaperCustom, setLockWallpaperCustom] = useState<boolean>(() => readStartupLockPrefs().hasCustomWallpaper);
+  const [lockWallpaperPreviewUrl, setLockWallpaperPreviewUrl] = useState<string | null>(null);
+  const [isTauriRuntime, setIsTauriRuntime] = useState(false);
+
+  const syncLockWallpaperFileToTauri = async (file: Blob, fileName = 'lock-wallpaper.png') => {
+    let outBlob: Blob = file;
+    let ext = (fileName.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!['png', 'jpg', 'jpeg', 'bmp'].includes(ext)) {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0);
+        const converted = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+        if (converted) {
+          outBlob = converted;
+          ext = 'png';
+        }
+      }
+      bitmap.close();
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(outBlob);
+    });
+    const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    await tauriInvoke('save_lock_wallpaper', { dataBase64: base64, ext });
+  };
+
+  useEffect(() => {
+    const dt = isTauriDesktop();
+    setIsTauriRuntime(dt);
+    let objUrl: string | null = null;
+    let cancelled = false;
+    void getWallpaperFromDB(STARTUP_LOCK_WALLPAPER_IDB_KEY)
+      .then(async (blob) => {
+        if (cancelled) return;
+        if (blob) {
+          objUrl = URL.createObjectURL(blob);
+          setLockWallpaperPreviewUrl(objUrl);
+          setLockWallpaperCustom(true);
+          // Auto-migrate existing IndexedDB lock wallpaper into app_data_dir() if native Rust doesn't have it yet
+          if (dt) {
+            const status = await tauriInvoke<{ hasCustomWallpaper?: boolean }>('get_lock_wallpaper_status').catch(() => null);
+            if (!status?.hasCustomWallpaper) {
+              await syncLockWallpaperFileToTauri(blob, 'lock-wallpaper.png').catch(() => {});
+            }
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, []);
   const currentMins = slideshowIntervalMins || 5;
   const isDemoMode = useDashboardStore((s) => s.isDemoMode);
   const billingPlans = useBillingStore((s) => s.plans);
@@ -76,8 +143,9 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
         </div>
         <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
           <a
-            href="/downloads/GrindBoard-Wallpaper-Setup.exe"
-            download="GrindBoard-Wallpaper-Setup.exe"
+            href={process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL || "https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/GrindBoard-Setup.exe"}
+            target="_blank"
+            rel="noopener noreferrer"
             className="flex-1 sm:flex-initial px-3 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-lg font-bold text-[10px] shadow-sm active:scale-95 transition-all text-center flex justify-center items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3 h-3" />
@@ -92,6 +160,76 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
           </button>
         </div>
       </div>
+
+      {/* Lock Screen Wallpaper (moved from Preferences — Tauri desktop, synced to app_data_dir() for native sleep) */}
+      {isTauriRuntime && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-white/[0.03] border border-sky-400/25 shadow-sm shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={lockWallpaperPreviewUrl || '/wallpapers/defaultWallpaper2.jpeg'}
+              alt="Lock Screen Wallpaper preview"
+              className="w-12 h-9 rounded-lg object-cover border border-white/15 shrink-0"
+            />
+            <div className="flex flex-col min-w-0">
+              <h4 className="text-[11px] md:text-xs font-bold text-sky-200">Lock Screen Wallpaper</h4>
+              <p className="text-[9.5px] text-white/55 mt-0.5">
+                {lockWallpaperCustom
+                  ? 'Using your custom local image (saved in app data for instant zero-WebView sleep display).'
+                  : 'Using built-in lightweight static wallpaper for instant low-RAM startup.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <label className="px-3 py-1.5 rounded-lg text-[10px] font-bold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer">
+              Upload Image
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    await saveWallpaperToDB(STARTUP_LOCK_WALLPAPER_IDB_KEY, file);
+                    if (isTauriDesktop()) {
+                      await syncLockWallpaperFileToTauri(file, file.name);
+                    }
+                    setLockWallpaperPreviewUrl((prev) => {
+                      if (prev) URL.revokeObjectURL(prev);
+                      return URL.createObjectURL(file);
+                    });
+                    const prefs = readStartupLockPrefs();
+                    writeStartupLockPrefs({ ...prefs, hasCustomWallpaper: true });
+                    setLockWallpaperCustom(true);
+                  } catch {}
+                }}
+              />
+            </label>
+            {lockWallpaperCustom && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await deleteWallpaperFromDB(STARTUP_LOCK_WALLPAPER_IDB_KEY).catch(() => {});
+                  if (isTauriDesktop()) {
+                    await tauriInvoke('clear_lock_wallpaper').catch(() => {});
+                  }
+                  setLockWallpaperPreviewUrl((prev) => {
+                    if (prev) URL.revokeObjectURL(prev);
+                    return null;
+                  });
+                  const prefs = readStartupLockPrefs();
+                  writeStartupLockPrefs({ ...prefs, hasCustomWallpaper: false });
+                  setLockWallpaperCustom(false);
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-white/75 cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Auto-Rotate Wallpapers (Slideshow Rollover) */}
       <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-gradient-to-r from-emerald-950/30 via-teal-950/20 to-cyan-950/20 border border-emerald-500/20 shadow-sm shrink-0">

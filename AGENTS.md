@@ -33,6 +33,11 @@ Keep these 3 repo-root docs aligned as the single source of truth—**incrementa
 - **Honest verification:** Run the smallest relevant check (`npm run build` / typecheck / `cargo check` for Rust changes) and explicitly list anything that **cannot** be verified automatically (e.g., Windows restart behavior, DWM/tray icons, live production env vars).
 - **Learn-as-you-go note:** For bug fixes or architectural changes, include 2–3 short lines explaining the **root cause and why the fix works** (plain English, no fluff).
 
+## Desktop Build & Release Rule
+- Whenever any file inside `src-tauri/` (or desktop-only config/Rust code) changes, run `npm run desktop:build` (not just `cargo check`) so the real Windows installer under `src-tauri/target/release/bundle/` is updated.
+- Never place `.exe`/`.msi` installers in `public/downloads/` or commit `src-tauri/target/`.
+- Remind/publish the new installer to GitHub Releases (using a stable filename like `GrindBoard-Setup.exe` or updating the latest release link).
+
 ### Task Summary
 - End every task report with one line:
   `Docs updated: FEATURES.md (<section|skipped>), ARCHITECTURE.md (<section|skipped>), README.md (<section|skipped>)`

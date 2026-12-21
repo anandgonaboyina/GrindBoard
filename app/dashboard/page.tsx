@@ -77,6 +77,17 @@ export default function Dashboard() {
   useEffect(() => {
     const dt = isTauriDesktop();
     setIsDesktopApp(dt);
+    const skipOnce =
+      typeof window !== 'undefined' &&
+      ((window as unknown as { __GB_SKIP_STARTUP_LOCK_ONCE?: boolean }).__GB_SKIP_STARTUP_LOCK_ONCE ||
+        sessionStorage.getItem('gb_skip_startup_lock_once') === '1');
+    if (skipOnce) {
+      hasDismissedPreStartThisLaunch = true;
+      try {
+        (window as unknown as { __GB_SKIP_STARTUP_LOCK_ONCE?: boolean }).__GB_SKIP_STARTUP_LOCK_ONCE = false;
+        sessionStorage.removeItem('gb_skip_startup_lock_once');
+      } catch {}
+    }
     if (dt && !hasDismissedPreStartThisLaunch && !isDemoSessionActive()) {
       const prefs = readStartupLockPrefs();
       if (prefs.enabled) {
@@ -146,6 +157,65 @@ export default function Dashboard() {
       void useBillingStore.getState().fetchBillingPlans();
     }
   }, [_hasHydrated, showPreStartLock]);
+
+  // Dual Desktop Interactivity: sync visible dashboard widget rects to Rust (Tauri only)
+  // so empty space passes clicks to Windows desktop icons while widgets & toggle stay clickable.
+  useEffect(() => {
+    if (!isDesktopApp || showPreStartLock || !_hasHydrated) return;
+    let rafId = 0;
+    const syncRects = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        try {
+          const dpr = window.devicePixelRatio || 1;
+          const baseX = window.screenX || 0;
+          const baseY = window.screenY || 0;
+          const selectors = [
+            '[data-tour="desktop-icons-toggle"]',
+            '[data-tour="wallpaper-btn"]',
+            '[data-tour="grindbot-toggle"]',
+            '[data-tour="timetable-btn"]',
+            '[data-tour="calendar-drawer"]',
+            '#nav-dock',
+            '.glass-panel',
+            '.pointer-events-auto',
+          ].join(',');
+          const nodes = Array.from(document.querySelectorAll(selectors));
+          const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          for (const el of nodes) {
+            if (!(el instanceof HTMLElement)) continue;
+            const style = window.getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none' || parseFloat(style.opacity || '1') <= 0.05) {
+              continue;
+            }
+            const r = el.getBoundingClientRect();
+            if (r.width < 12 || r.height < 12) continue;
+            // Skip full-screen backdrop/wrapper containers so empty space remains click-through
+            if (r.width >= vw * 0.9 && r.height >= vh * 0.85) continue;
+            rects.push({
+              x: Math.round((baseX + r.left) * dpr),
+              y: Math.round((baseY + r.top) * dpr),
+              width: Math.round(r.width * dpr),
+              height: Math.round(r.height * dpr),
+            });
+          }
+          void tauriInvoke('set_desktop_widget_rects', { rects });
+        } catch {}
+      });
+    };
+    syncRects();
+    const interval = setInterval(syncRects, 800);
+    window.addEventListener('resize', syncRects);
+    window.addEventListener('grindboard-desktop-icons-changed', syncRects);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearInterval(interval);
+      window.removeEventListener('resize', syncRects);
+      window.removeEventListener('grindboard-desktop-icons-changed', syncRects);
+    };
+  }, [isDesktopApp, showPreStartLock, _hasHydrated]);
 
   // Inject decoupled background logic
   const { cycleWallpaper, handleCalendarExpand } = useDashboardLogic(isMobile, _hasHydrated);
@@ -286,35 +356,38 @@ export default function Dashboard() {
       <SettingsConflictModal />
         <VideoBackground />
 
-        {/* Background Switcher Controls (+ Tauri-only mini Desktop Icons toggle directly above) */}
-        {((!isPanicHidden && (!isHidden || !hideConfig.bgSwitcher) && showBgSwitcher) || (isDesktopApp && isTourOpen)) && (
+        {/* Background Switcher Controls */}
+        {(!isPanicHidden && (!isHidden || !hideConfig.bgSwitcher) && showBgSwitcher) && (
           <div className="fixed top-10 left-3 z-[40] flex flex-col items-center gap-2">
-            {isDesktopApp && (
-              <button
-                type="button"
-                data-tour="desktop-icons-toggle"
-                onClick={() => {
-                  const next = !hideDesktopIcons;
-                  setHideDesktopIcons(next);
-                  void tauriInvoke('set_hide_desktop_icons', { enabled: next });
-                }}
-                title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
-                aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
-                className={`p-1.5 rounded-lg border shadow-xl transition-all flex items-center justify-center group cursor-pointer ${
-                  hideDesktopIcons
-                    ? 'bg-sky-500/25 border-sky-400/50 text-sky-200 hover:bg-sky-500/35'
-                    : 'border-white/20 glass-btn text-white/85 hover:text-white'
-                } ${isTourOpen ? 'opacity-100 visible pointer-events-auto ring-2 ring-sky-400/70' : 'hidden md:flex'}`}
-              >
-                {hideDesktopIcons ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                <Tooltip text={hideDesktopIcons ? 'Show Desktop Icons' : 'Hide Desktop Icons'} position="right" />
-              </button>
-            )}
             <button data-tour="wallpaper-btn" onClick={cycleWallpaper} className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl border border-white/20 shadow-xl transition-all glass-btn hidden md:flex items-center justify-center group">
               <ImageIcon className="w-4 h-4" />
               <Tooltip text="Next Wallpaper" position="right" />
             </button>
           </div>
+        )}
+
+        {/* Tauri-only Desktop Icons toggle: fixed bottom-center just above navbar area (independent of Navbar visibility) */}
+        {isDesktopApp && (!isPanicHidden || isTourOpen) && (
+          <button
+            type="button"
+            data-tour="desktop-icons-toggle"
+            onClick={() => {
+              const next = !hideDesktopIcons;
+              setHideDesktopIcons(next);
+              void tauriInvoke('set_hide_desktop_icons', { enabled: next });
+            }}
+            title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+            aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+            style={{ bottom: isMobile ? '152px' : '226px' }}
+            className={`fixed left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-xl transition-all cursor-pointer pointer-events-auto text-[11px] font-semibold ${
+              hideDesktopIcons
+                ? 'bg-sky-500/25 border-sky-400/50 text-sky-100 hover:bg-sky-500/35'
+                : 'bg-black/55 border-white/20 text-white/90 hover:bg-black/75'
+            } ${isTourOpen ? 'opacity-100 visible ring-2 ring-sky-400/70' : ''}`}
+          >
+            {hideDesktopIcons ? <EyeOff className="w-3.5 h-3.5 text-sky-300" /> : <Eye className="w-3.5 h-3.5 text-emerald-300" />}
+            <span>{hideDesktopIcons ? 'Icons Hidden' : 'Icons Shown'}</span>
+          </button>
         )}
 
         <div className={isPanicHidden ? 'hidden' : 'block'}>

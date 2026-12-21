@@ -84,7 +84,7 @@ If you want to change **X**, start in **Y**:
 | `lib/` | Core shared engines: `mongodb.ts`, `authServer.ts`, `documentSync.ts`, `demoSession.ts`, `desktopOverlay.ts`, `grindBotEngine.ts`, `grindBotCharacters.ts`, `latexWasmEngine.ts`, `latexCache.ts`, `alarmAudio.ts`, `indexedDB.ts`, `idleState.ts`, `dedupFetch.ts`, `userCleanup.ts`, `cloudinary.ts`, `billing.ts` |
 | `models/` | Mongoose schemas (`NoteDoc`, `RoadmapDoc`, `Tasks`, `Timetable`, `PlanConfig`, `Coupon`, `PaymentOrder`) |
 | `worker/index.ts` | Custom Service Worker fetch interceptor for offline HTML fallback and byte-range cached media playback |
-| `src-tauri/src/lib.rs` | Native Windows shell: `WorkerW` embedding, CDP input hooks, foreground occlusion watcher, WinRT/rodio audio, tray menu, crash-safe desktop icon visibility, sleep power-save mode, and 26 `#[tauri::command]` IPC handlers |
+| `src-tauri/src/lib.rs` | Native Windows shell: `WorkerW` embedding, dual hit-test CDP input hooks, foreground occlusion watcher, WinRT/rodio audio, tray menu, crash-safe desktop icon visibility, zero-WebView native Win32 sleep/lock window (`PixelFormat32bppPARGB` `0x000E200B` `UpdateLayeredWindow`), PBKDF2-HMAC-SHA256 fast-unlock verifier, Start Menu `.lnk`/`.exe` launcher, `tauri-plugin-updater`/`opener`, static `HWND_TOPMOST` overlay, and 39 `#[tauri::command]` IPC handlers |
 | `src-tauri/windows/` | Custom 3-screen NSIS installer templates and hooks |
 
 ---

@@ -59,5 +59,7 @@ public/fallback-*.js
 /latex-wasm-r2/dist/
 /latex-wasm-r2/github-pages-cdn/
 
-# Tauri Rust build artifacts
+# Tauri Rust build artifacts & desktop installer binaries
 /src-tauri/target/
+public/downloads/*.exe
+public/downloads/*.msi

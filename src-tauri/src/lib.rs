@@ -25,6 +25,7 @@ const OVERLAY_INIT_SCRIPT: &str =
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
 const ADMIN_WINDOW_LABEL: &str = "admin";
+const NOTES_WINDOW_LABEL: &str = "notes";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +98,10 @@ fn local_app_data_base_dir() -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn grindboard_app_dir() -> Option<PathBuf> {
+    Some(local_app_data_base_dir()?.join("GrindBoardWallpaper"))
 }
 
 fn atomic_write_bytes(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
@@ -738,6 +743,15 @@ fn resolve_admin_url(app: &AppHandle) -> tauri::Url {
     })
 }
 
+fn resolve_notes_url(app: &AppHandle) -> tauri::Url {
+    let base = resolve_target_url_handle(app);
+    base.join("notes").unwrap_or_else(|_| {
+        format!("{}/notes", base.as_str().trim_end_matches('/'))
+            .parse()
+            .expect("valid notes URL")
+    })
+}
+
 /// Full monitor bounds (includes the area behind the taskbar so wallpaper spans edge-to-edge).
 fn get_primary_monitor_rect(app: &AppHandle) -> (i32, i32, i32, i32) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -799,7 +813,7 @@ mod win_wallpaper {
         IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SendMessageTimeoutW,
         SetForegroundWindow, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
         ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, GWL_STYLE,
-        GW_HWNDPREV, GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
+        GW_HWNDPREV, GW_OWNER, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
         LLKHF_EXTENDED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED,
         SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -832,7 +846,6 @@ mod win_wallpaper {
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
-    pub static OVERLAY_PINNED_TOPMOST: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_POWER_SAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_VALID_RECTS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -840,9 +853,12 @@ mod win_wallpaper {
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
     pub static WALLPAPER_OCCLUDED_FLAG: AtomicBool = AtomicBool::new(false);
+    pub static DESKTOP_ICONS_HIDDEN_FLAG: AtomicBool = AtomicBool::new(false);
     static OVERLAY_INTERACTIVE_RECTS: OnceLock<Mutex<Vec<OverlayInteractiveRect>>> =
         OnceLock::new();
     static DESKTOP_COMPANION_RECT: OnceLock<Mutex<Option<OverlayInteractiveRect>>> =
+        OnceLock::new();
+    static DESKTOP_WIDGET_RECTS: OnceLock<Mutex<Vec<OverlayInteractiveRect>>> =
         OnceLock::new();
 
     // Track real pointer/drag/focus state explicitly because LL hooks consume clicks
@@ -1166,6 +1182,30 @@ mod win_wallpaper {
         } else {
             false
         }
+    }
+
+    fn desktop_widget_rects_store() -> &'static Mutex<Vec<OverlayInteractiveRect>> {
+        DESKTOP_WIDGET_RECTS.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    pub fn set_desktop_widget_rects_win32(rects: Vec<OverlayInteractiveRect>) {
+        if let Ok(mut guard) = desktop_widget_rects_store().lock() {
+            *guard = rects;
+        }
+    }
+
+    fn point_in_desktop_widget_rect(pt: POINT) -> bool {
+        let Ok(guard) = desktop_widget_rects_store().try_lock() else {
+            return false;
+        };
+        guard.iter().any(|r| {
+            r.width > 0
+                && r.height > 0
+                && pt.x >= r.x
+                && pt.x < r.x + r.width
+                && pt.y >= r.y
+                && pt.y < r.y + r.height
+        })
     }
 
     fn is_desktop_shell_window(hwnd: HWND) -> bool {
@@ -1767,6 +1807,60 @@ mod win_wallpaper {
             }
         }
 
+        // Sleep-mode desktop control routing: route clicks on control pills to Window B (controls HWND),
+        // pass empty wallpaper & other apps straight through untouched!
+        if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+            let ctrl_raw = crate::native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+            let sleep_raw = if ctrl_raw != 0 {
+                ctrl_raw
+            } else {
+                crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed)
+            };
+            if sleep_raw != 0 {
+                let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
+                let wall_raw = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                let wall_hwnd = HWND(wall_raw as *mut std::ffi::c_void);
+                if IsWindow(Some(sleep_hwnd)).as_bool() {
+                    let hovered = WindowFromPoint(ms.pt);
+                    let on_desktop_or_sleep = hovered == sleep_hwnd
+                        || (wall_raw != 0 && hovered == wall_hwnd)
+                        || is_desktop_shell_window(hovered)
+                        || IsChild(sleep_hwnd, hovered).as_bool();
+                    let dragging = crate::native_sleep::SLEEP_DRAGGING.load(Ordering::Relaxed);
+                    let packed = ((ms.pt.x as i16 as u16) as usize)
+                        | (((ms.pt.y as i16 as u16) as usize) << 16);
+                    if msg == WM_MOUSEMOVE && (on_desktop_or_sleep || dragging) {
+                        let _ = PostMessageW(
+                            Some(sleep_hwnd),
+                            crate::native_sleep::WM_APP_SLEEP_MOVE,
+                            WPARAM(0),
+                            LPARAM(packed as isize),
+                        );
+                        return CallNextHookEx(None, code, wparam, lparam);
+                    } else if msg == WM_LBUTTONDOWN && on_desktop_or_sleep {
+                        if crate::native_sleep::point_in_any_control(ms.pt.x, ms.pt.y) {
+                            let _ = PostMessageW(
+                                Some(sleep_hwnd),
+                                crate::native_sleep::WM_APP_SLEEP_DOWN,
+                                WPARAM(0),
+                                LPARAM(packed as isize),
+                            );
+                            return LRESULT(1);
+                        }
+                    } else if msg == WM_LBUTTONUP && dragging {
+                        let _ = PostMessageW(
+                            Some(sleep_hwnd),
+                            crate::native_sleep::WM_APP_SLEEP_UP,
+                            WPARAM(0),
+                            LPARAM(packed as isize),
+                        );
+                        return LRESULT(1);
+                    }
+                }
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
         // Lock-free fast-path: zero Mutex locks, IPC, or SetWindowLongPtrW inside WH_MOUSE_LL
         if !WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed)
             || !WALLPAPER_INTERACTIVE_FLAG.load(Ordering::Relaxed)
@@ -1816,11 +1910,17 @@ mod win_wallpaper {
             && ms.pt.y >= main_rect.top
             && ms.pt.y < main_rect.bottom;
 
+        let icons_hidden = DESKTOP_ICONS_HIDDEN_FLAG.load(Ordering::Relaxed);
+        let over_widget_or_companion =
+            point_in_desktop_companion_rect(ms.pt) || point_in_desktop_widget_rect(ms.pt);
+        // When Windows desktop icons are visible, ONLY intercept clicks over active GrindBoard
+        // widgets/toggles/companion so empty desktop areas pass straight through to Explorer icons.
         let over_desktop = !is_alt_pressed()
             && inside_rect
             && is_desktop_shell_window(hovered)
             && hovered != main_hwnd
-            && !IsChild(main_hwnd, hovered).as_bool();
+            && !IsChild(main_hwnd, hovered).as_bool()
+            && (icons_hidden || over_widget_or_companion);
 
         let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
             && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
@@ -2271,6 +2371,55 @@ mod win_wallpaper {
         let Some(app) = HOOK_APP_HANDLE.get() else {
             return CallNextHookEx(None, code, wparam, lparam);
         };
+
+        // Password typing inside zero-WebView WorkerW sleep screen (only when desktop focused)
+        if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+            if crate::native_sleep::SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
+                let sleep_raw = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                if sleep_raw != 0 {
+                    let fg = GetForegroundWindow();
+                    let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
+                    if fg == sleep_hwnd || is_desktop_shell_window(fg) {
+                        let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+                        let is_down = (kb.flags.0 & LLKHF_UP.0) == 0;
+                        let injected = (kb.flags.0 & 0x12) != 0;
+                        let mod_block = is_key_down(VK_LWIN.0)
+                            || is_key_down(VK_RWIN.0)
+                            || is_key_down(VK_CONTROL.0)
+                            || is_alt_pressed();
+                        if is_down && !injected && !mod_block {
+                            let vk = kb.vkCode;
+                            if vk == VK_BACK.0 as u32 || vk == VK_RETURN.0 as u32 || vk == VK_ESCAPE.0 as u32 {
+                                let _ = PostMessageW(
+                                    Some(sleep_hwnd),
+                                    crate::native_sleep::WM_APP_SLEEP_KEY,
+                                    WPARAM(vk as usize),
+                                    LPARAM(0),
+                                );
+                                return LRESULT(1);
+                            }
+                            let shift = is_key_down(VK_SHIFT.0);
+                            let caps = (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0;
+                            if let Some(txt) = translate_vk_to_unicode(vk, kb.scanCode, shift, caps) {
+                                for ch in txt.encode_utf16() {
+                                    if ch >= 0x20 && ch != 0x7F {
+                                        let _ = PostMessageW(
+                                            Some(sleep_hwnd),
+                                            crate::native_sleep::WM_APP_SLEEP_CHAR,
+                                            WPARAM(ch as usize),
+                                            LPARAM(0),
+                                        );
+                                    }
+                                }
+                                return LRESULT(1);
+                            }
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
         let state = app.state::<WallpaperModeState>();
         if !state.attached.load(Ordering::Relaxed)
             || !state.interactive.load(Ordering::Relaxed)
@@ -2497,11 +2646,6 @@ mod win_wallpaper {
 
     pub fn reassert_overlay_topmost(app: &AppHandle, reason: &str) {
         if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
-            return;
-        }
-        if OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
-            && !OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed)
-        {
             return;
         }
         if !OVERLAY_VISIBLE.load(Ordering::Relaxed) || !OVERLAY_HAS_VALID_RECTS.load(Ordering::Relaxed) {
@@ -2767,7 +2911,7 @@ mod win_wallpaper {
         BOOL(1)
     }
 
-    fn spawn_and_find_workerw() -> Option<(HWND, HWND)> {
+    pub(crate) fn spawn_and_find_workerw() -> Option<(HWND, HWND)> {
         unsafe {
             let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok()?;
             if progman.is_invalid() {
@@ -3163,10 +3307,7 @@ mod win_wallpaper {
                     if frame_changed {
                         flags |= SWP_FRAMECHANGED;
                     }
-                    let want_topmost = !OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
-                        || OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
-                    let z_order = if want_topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
-                    let _ = SetWindowPos(hwnd, Some(z_order), 0, 0, 0, 0, flags);
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
                     sync_overlay_hit_test_immediate(window);
                 } else {
                     // Keep invisible until /overlay commits valid widget bounds so no black 1x1 or stale box flashes
@@ -3213,10 +3354,7 @@ mod win_wallpaper {
                     if frame_changed {
                         flags |= SWP_FRAMECHANGED;
                     }
-                    let want_topmost = !OVERLAY_HAS_OPEN_MODALS.load(Ordering::Relaxed)
-                        || OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
-                    let z_order = if want_topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
-                    let _ = SetWindowPos(hwnd, Some(z_order), 0, 0, 0, 0, flags);
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
                     sync_overlay_hit_test_immediate(window);
                 } else {
                     OVERLAY_CLICK_THROUGH.store(true, Ordering::SeqCst);
@@ -3257,6 +3395,31 @@ mod win_wallpaper {
         }
         // Re-evaluate cursor hit-test immediately so empty transparent regions stay click-through
         sync_overlay_hit_test_at_cursor();
+    }
+
+    /// Keep overlay window permanently as an unowned static HWND_TOPMOST toolwindow.
+    pub fn set_overlay_appwindow_style(window: &WebviewWindow, _as_app_window: bool) {
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
+            unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::GWLP_HWNDPARENT;
+                let _ = SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize;
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                let _ = window.set_skip_taskbar(true);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
     }
 
     pub fn resize_overlay_bounds(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
@@ -3428,7 +3591,6 @@ mod win_wallpaper {
     pub static DASHBOARD_READY: AtomicBool = AtomicBool::new(false);
     pub static DASHBOARD_READY_EXPLICIT: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_OPEN_MODALS: AtomicBool = AtomicBool::new(false);
-    pub static OVERLAY_PINNED_TOPMOST: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_POWER_SAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
     pub static OVERLAY_HAS_VALID_RECTS: AtomicBool = AtomicBool::new(false);
     pub static PLAIN_DESKTOP_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -3436,6 +3598,11 @@ mod win_wallpaper {
     pub static WALLPAPER_ATTACHED_FLAG: AtomicBool = AtomicBool::new(false);
     pub static WALLPAPER_INTERACTIVE_FLAG: AtomicBool = AtomicBool::new(true);
     pub static WALLPAPER_OCCLUDED_FLAG: AtomicBool = AtomicBool::new(false);
+    pub static DESKTOP_ICONS_HIDDEN_FLAG: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_desktop_widget_rects_win32(_rects: Vec<OverlayInteractiveRect>) {}
+
+    pub fn set_overlay_appwindow_style(_window: &WebviewWindow, _as_app_window: bool) {}
 
     pub fn init_initial_plain_desktop(_app: &AppHandle) {}
 
@@ -3668,10 +3835,24 @@ fn save_desktop_icons_state(state: DesktopIconsStateDisk) {
 }
 
 #[cfg(target_os = "windows")]
-fn find_desktop_icons_target_hwnd() -> Option<windows::Win32::Foundation::HWND> {
+fn find_desktop_icons_targets() -> Option<(windows::Win32::Foundation::HWND, Option<windows::Win32::Foundation::HWND>)> {
     use windows::core::w;
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW, FindWindowW};
+    use windows::core::BOOL;
+
+    unsafe extern "system" fn find_defview_proc(top_hwnd: HWND, lparam: windows::Win32::Foundation::LPARAM) -> BOOL {
+        if let Ok(dv) = FindWindowExW(Some(top_hwnd), None, w!("SHELLDLL_DefView"), None) {
+            if !dv.0.is_null() {
+                let out = lparam.0 as *mut HWND;
+                if !out.is_null() {
+                    *out = dv;
+                }
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
 
     unsafe {
         let mut def_view = HWND(std::ptr::null_mut());
@@ -3685,33 +3866,24 @@ fn find_desktop_icons_target_hwnd() -> Option<windows::Win32::Foundation::HWND> 
             }
         }
         if def_view.0.is_null() {
-            let mut workerw = HWND(std::ptr::null_mut());
-            loop {
-                let next = FindWindowExW(None, Some(workerw), w!("WorkerW"), None)
-                    .unwrap_or(HWND(std::ptr::null_mut()));
-                if next.0.is_null() {
-                    break;
-                }
-                if let Ok(dv) = FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), None) {
-                    if !dv.0.is_null() {
-                        def_view = dv;
-                        break;
-                    }
-                }
-                workerw = next;
-            }
+            let _ = EnumWindows(
+                Some(find_defview_proc),
+                windows::Win32::Foundation::LPARAM(&mut def_view as *mut HWND as isize),
+            );
         }
         if def_view.0.is_null() {
             return None;
         }
         let listview = FindWindowExW(Some(def_view), None, w!("SysListView32"), None)
-            .unwrap_or(HWND(std::ptr::null_mut()));
-        if !listview.0.is_null() {
-            Some(listview)
-        } else {
-            Some(def_view)
-        }
+            .ok()
+            .filter(|h| !h.0.is_null());
+        Some((def_view, listview))
     }
+}
+
+#[cfg(target_os = "windows")]
+fn find_desktop_icons_target_hwnd() -> Option<windows::Win32::Foundation::HWND> {
+    find_desktop_icons_targets().map(|(def_view, listview)| listview.unwrap_or(def_view))
 }
 
 fn apply_desktop_icons_visibility(app: &AppHandle, enabled: bool) -> DesktopIconsStateDisk {
@@ -3722,34 +3894,58 @@ fn apply_desktop_icons_visibility(app: &AppHandle, enabled: bool) -> DesktopIcon
 
     #[cfg(target_os = "windows")]
     {
+        use windows::Win32::Graphics::Gdi::InvalidateRect;
         use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW};
-        if let Some(target_hwnd) = find_desktop_icons_target_hwnd() {
+        if let Some((def_view, listview)) = find_desktop_icons_targets() {
+            let primary_target = listview.unwrap_or(def_view);
+            let before_visible = unsafe {
+                IsWindowVisible(primary_target).as_bool() && IsWindowVisible(def_view).as_bool()
+            };
             if enabled {
                 if !state.icons_hidden_by_grindboard {
-                    let was_visible = unsafe { IsWindowVisible(target_hwnd).as_bool() };
-                    state.icons_were_visible = was_visible;
-                    state.icons_hidden_by_grindboard = was_visible;
+                    state.icons_were_visible = before_visible;
+                    state.icons_hidden_by_grindboard = true;
                 }
                 state.enabled = true;
                 // Persist crash-safe state BEFORE hiding icons
                 save_desktop_icons_state(state);
-                if state.icons_hidden_by_grindboard {
-                    unsafe {
-                        let _ = ShowWindow(target_hwnd, SW_HIDE);
+                unsafe {
+                    if let Some(lv) = listview {
+                        let _ = ShowWindow(lv, SW_HIDE);
                     }
+                    // Win11 24H2 fallback: also hide SHELLDLL_DefView if SysListView32 stayed visible
+                    if let Some(lv) = listview {
+                        if IsWindowVisible(lv).as_bool() {
+                            let _ = ShowWindow(def_view, SW_HIDE);
+                        }
+                    } else {
+                        let _ = ShowWindow(def_view, SW_HIDE);
+                    }
+                    let _ = InvalidateRect(Some(def_view), None, true);
                 }
             } else {
-                // Only restore if GrindBoard hid them AND the user had them visible beforehand
-                if state.icons_hidden_by_grindboard && state.icons_were_visible {
-                    unsafe {
-                        let _ = ShowWindow(target_hwnd, SW_SHOW);
+                // Explicit user toggle to Show: always restore both SHELLDLL_DefView & SysListView32
+                unsafe {
+                    let _ = ShowWindow(def_view, SW_SHOW);
+                    if let Some(lv) = listview {
+                        let _ = ShowWindow(lv, SW_SHOW);
                     }
+                    let _ = InvalidateRect(Some(def_view), None, true);
                 }
                 state.enabled = false;
                 state.icons_hidden_by_grindboard = false;
                 save_desktop_icons_state(state);
             }
+            let after_visible = unsafe {
+                IsWindowVisible(primary_target).as_bool() && IsWindowVisible(def_view).as_bool()
+            };
+            eprintln!(
+                "[icons] apply enabled={enabled} def_view={:?} lv={:?} visible={before_visible}->{after_visible}",
+                def_view.0,
+                listview.map(|h| h.0)
+            );
         } else {
+            eprintln!("[icons] target SHELLDLL_DefView/SysListView32 not found (enabled={enabled})");
             state.enabled = enabled;
             save_desktop_icons_state(state);
         }
@@ -3771,6 +3967,7 @@ fn apply_desktop_icons_visibility(app: &AppHandle, enabled: bool) -> DesktopIcon
             }
         }
     }
+    win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.store(state.enabled, Ordering::SeqCst);
 
     if let Some(main_win) = app.get_webview_window("main") {
         let js = format!(
@@ -3811,6 +4008,7 @@ fn restore_desktop_icons_on_exit(app: &AppHandle) {
             *g = cleared;
         }
     }
+    win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.store(false, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -4102,70 +4300,2144 @@ async fn close_admin_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_window_pinned(window: WebviewWindow, pinned: bool) -> Result<bool, String> {
-    win_wallpaper::OVERLAY_PINNED_TOPMOST.store(pinned, Ordering::SeqCst);
-    let mut is_actually_topmost = pinned;
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
-            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
-        };
-        if let Ok(raw) = window.hwnd() {
-            let hwnd = HWND(raw.0 as _);
-            let insert_after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(insert_after),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let has_flag = (ex & (WS_EX_TOPMOST.0 as isize)) != 0;
-                if !pinned && has_flag {
-                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_TOPMOST.0 as isize));
-                    let _ = SetWindowPos(
-                        hwnd,
-                        Some(HWND_NOTOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
+fn set_desktop_widget_rects(rects: Vec<OverlayInteractiveRect>) {
+    win_wallpaper::set_desktop_widget_rects_win32(rects);
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FastUnlockVerifierDisk {
+    enabled: bool,
+    salt_hex: String,
+    hash_hex: String,
+    iterations: u32,
+    #[serde(default)]
+    updated_at: u64,
+}
+
+mod fast_unlock {
+    use super::*;
+
+    pub fn verifier_path() -> Option<PathBuf> {
+        Some(grindboard_app_dir()?.join("fast_unlock.json"))
+    }
+
+    pub fn pending_reset_flag_path() -> Option<PathBuf> {
+        Some(grindboard_app_dir()?.join("pending_lock_reset.flag"))
+    }
+
+    pub fn load_verifier() -> Option<FastUnlockVerifierDisk> {
+        let p = verifier_path()?;
+        let raw = std::fs::read_to_string(p).ok()?;
+        let rec: FastUnlockVerifierDisk = serde_json::from_str(&raw).ok()?;
+        if !rec.enabled || rec.salt_hex.is_empty() || rec.hash_hex.is_empty() {
+            return None;
+        }
+        Some(rec)
+    }
+
+    pub fn save_verifier(rec: Option<&FastUnlockVerifierDisk>) {
+        if let Some(p) = verifier_path() {
+            match rec {
+                Some(v) if v.enabled && !v.salt_hex.is_empty() && !v.hash_hex.is_empty() => {
+                    if let Ok(json) = serde_json::to_string(v) {
+                        let _ = atomic_write_bytes(&p, json.as_bytes());
+                    }
                 }
-                let final_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                is_actually_topmost = (final_ex & (WS_EX_TOPMOST.0 as isize)) != 0;
+                _ => {
+                    let _ = std::fs::remove_file(p);
+                }
             }
         }
     }
+
+    fn hex_to_bytes(hex: &str) -> Vec<u8> {
+        let b = hex.trim().as_bytes();
+        let mut out = Vec::with_capacity(b.len() / 2);
+        let mut i = 0;
+        while i + 1 < b.len() {
+            if let Ok(s) = std::str::from_utf8(&b[i..i + 2]) {
+                if let Ok(v) = u8::from_str_radix(s, 16) {
+                    out.push(v);
+                }
+            }
+            i += 2;
+        }
+        out
+    }
+
+    // Standard FIPS 180-4 SHA-256 (zero external crate deps)
+    fn sha256(msg: &[u8]) -> [u8; 32] {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        ];
+        let bit_len = (msg.len() as u64) * 8;
+        let mut data = msg.to_vec();
+        data.push(0x80);
+        while (data.len() % 64) != 56 {
+            data.push(0);
+        }
+        data.extend_from_slice(&bit_len.to_be_bytes());
+
+        for chunk in data.chunks_exact(64) {
+            let mut w = [0u32; 64];
+            for i in 0..16 {
+                w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+            for i in 0..64 {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ ((!e) & g);
+                let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let t2 = s0.wrapping_add(maj);
+                hh = g; g = f; f = e; e = d.wrapping_add(t1);
+                d = c; c = b; b = a; a = t1.wrapping_add(t2);
+            }
+            h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);
+            h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);
+            h[4] = h[4].wrapping_add(e); h[5] = h[5].wrapping_add(f);
+            h[6] = h[6].wrapping_add(g); h[7] = h[7].wrapping_add(hh);
+        }
+        let mut out = [0u8; 32];
+        for (i, word) in h.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+        let mut k_pad = [0u8; 64];
+        if key.len() > 64 {
+            k_pad[..32].copy_from_slice(&sha256(key));
+        } else {
+            k_pad[..key.len()].copy_from_slice(key);
+        }
+        let mut ipad = [0x36u8; 64];
+        let mut opad = [0x5cu8; 64];
+        for i in 0..64 {
+            ipad[i] ^= k_pad[i];
+            opad[i] ^= k_pad[i];
+        }
+        let mut inner = Vec::with_capacity(64 + msg.len());
+        inner.extend_from_slice(&ipad);
+        inner.extend_from_slice(msg);
+        let inner_hash = sha256(&inner);
+        let mut outer = [0u8; 96];
+        outer[..64].copy_from_slice(&opad);
+        outer[64..96].copy_from_slice(&inner_hash);
+        sha256(&outer)
+    }
+
+    pub fn verify_password(password: &str, rec: &FastUnlockVerifierDisk) -> bool {
+        let salt = hex_to_bytes(&rec.salt_hex);
+        let expected = hex_to_bytes(&rec.hash_hex);
+        if salt.is_empty() || expected.len() != 32 {
+            return false;
+        }
+        let iters = rec.iterations.max(100_000);
+        let mut salt_block = Vec::with_capacity(salt.len() + 4);
+        salt_block.extend_from_slice(&salt);
+        salt_block.extend_from_slice(&1u32.to_be_bytes());
+        let mut u = hmac_sha256(password.as_bytes(), &salt_block);
+        let mut t = u;
+        for _ in 1..iters {
+            u = hmac_sha256(password.as_bytes(), &u);
+            for i in 0..32 {
+                t[i] ^= u[i];
+            }
+        }
+        let mut diff = 0u8;
+        for i in 0..32 {
+            diff |= t[i] ^ expected[i];
+        }
+        diff == 0
+    }
+}
+
+#[tauri::command]
+fn sync_fast_unlock_verifier(verifier: Option<FastUnlockVerifierDisk>) -> Result<(), String> {
+    fast_unlock::save_verifier(verifier.as_ref());
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct InstalledAppShortcut {
+    name: String,
+    path: String,
+}
+
+#[cfg(target_os = "windows")]
+fn collect_lnk_files(dir: &std::path::Path, out: &mut Vec<InstalledAppShortcut>, depth: u8) {
+    if depth > 4 || out.len() > 400 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_lnk_files(&path, out, depth + 1);
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if ext.eq_ignore_ascii_case("lnk") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    let lower = stem.to_ascii_lowercase();
+                    if lower.contains("uninstall") || lower.contains("readme") || lower.contains("help") {
+                        continue;
+                    }
+                    out.push(InstalledAppShortcut {
+                        name: stem.to_string(),
+                        path: path.to_string_lossy().to_string(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn list_installed_apps() -> Vec<InstalledAppShortcut> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        for var in ["ProgramData", "APPDATA"] {
+            if let Ok(base) = std::env::var(var) {
+                let start_menu = PathBuf::from(base).join("Microsoft\\Windows\\Start Menu\\Programs");
+                if start_menu.exists() {
+                    collect_lnk_files(&start_menu, &mut out, 0);
+                }
+            }
+        }
+        out.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    }
+    out
+}
+
+#[tauri::command]
+fn pick_local_app_file() -> Option<InstalledAppShortcut> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'Apps & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk'; $f.Title = 'Select Windows App or Shortcut'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }";
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Sta", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if picked.is_empty() {
+            return None;
+        }
+        let p = PathBuf::from(&picked);
+        let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+        if !p.is_file() || (ext != "exe" && ext != "lnk") {
+            return None;
+        }
+        let name = p.file_stem()?.to_str()?.to_string();
+        return Some(InstalledAppShortcut { name, path: picked });
+    }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = window.set_always_on_top(pinned);
+        None
     }
-    Ok(is_actually_topmost)
+}
+
+#[tauri::command]
+fn launch_local_app(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    let p = PathBuf::from(trimmed);
+    if !p.is_file() {
+        return Err("Selected app file does not exist.".to_string());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "exe" && ext != "lnk" {
+        return Err("Only .exe and .lnk files may be launched.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let path_h = HSTRING::from(trimmed);
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(path_h.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err("Failed launching selected app.".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Serializes sleep/unlock WebView teardown & recreation so single-instance callbacks never race.
+static APP_QUITTING: AtomicBool = AtomicBool::new(false);
+static SLEEP_TRANSITION_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+fn sleep_transition_mutex() -> &'static Mutex<()> {
+    SLEEP_TRANSITION_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn wake_from_sleep_to_dashboard(app: &AppHandle) {
+    eprintln!("[sleep] waking from sleep / recovering main window");
+    win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(false, Ordering::SeqCst);
+    native_sleep::close_if_open();
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        recreate_main_after_sleep(&app_clone, false);
+    });
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LockWallpaperConfigDisk {
+    #[serde(default)]
+    custom_path: Option<String>,
+    #[serde(default)]
+    has_custom_wallpaper: bool,
+    #[serde(default)]
+    quotes_enabled: bool,
+    #[serde(default = "default_quote_pos")]
+    quote_position: String,
+}
+
+fn default_quote_pos() -> String {
+    "bottom".to_string()
+}
+
+mod lock_wallpaper {
+    use super::*;
+
+    const DEFAULT_WALLPAPER_BYTES: &[u8] =
+        include_bytes!("../../public/wallpapers/defaultWallpaper2.jpeg");
+
+    pub fn config_path() -> Option<PathBuf> {
+        Some(grindboard_app_dir()?.join("lock_wallpaper.json"))
+    }
+
+    pub fn default_wallpaper_path() -> Option<PathBuf> {
+        let dir = grindboard_app_dir()?;
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("default-lock-wallpaper.jpeg");
+        let needs_write = std::fs::metadata(&p)
+            .map(|m| m.len() != DEFAULT_WALLPAPER_BYTES.len() as u64)
+            .unwrap_or(true);
+        if needs_write {
+            let _ = atomic_write_bytes(&p, DEFAULT_WALLPAPER_BYTES);
+        }
+        if p.is_file() { Some(p) } else { None }
+    }
+
+    pub fn load_config() -> LockWallpaperConfigDisk {
+        config_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| LockWallpaperConfigDisk {
+                quote_position: "bottom".to_string(),
+                ..Default::default()
+            })
+    }
+
+    pub fn save_config(cfg: &LockWallpaperConfigDisk) {
+        if let Some(p) = config_path() {
+            if let Ok(json) = serde_json::to_string(cfg) {
+                let _ = atomic_write_bytes(&p, json.as_bytes());
+            }
+        }
+    }
+
+    pub fn active_wallpaper_path() -> Option<(PathBuf, String)> {
+        let cfg = load_config();
+        if cfg.has_custom_wallpaper {
+            if let Some(raw) = cfg.custom_path {
+                let p = PathBuf::from(&raw);
+                let exists = p.is_file();
+                sleep_log(&format!("[sleep] wallpaper config custom_path={raw} exists={exists}"));
+                if exists {
+                    return Some((p, "custom".to_string()));
+                }
+                sleep_log("[sleep] custom lock wallpaper file missing on disk -> falling back to bundled default");
+            } else {
+                sleep_log("[sleep] hasCustomWallpaper=true but customPath is empty -> falling back to bundled default");
+            }
+        } else {
+            sleep_log("[sleep] no custom lock wallpaper configured -> using bundled default");
+        }
+        default_wallpaper_path().map(|p| (p, "default".to_string()))
+    }
+
+    pub fn remove_old_custom_files() {
+        if let Some(dir) = grindboard_app_dir() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if name.starts_with("lock-wallpaper.") {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+        fn val(b: u8) -> Option<u8> {
+            match b {
+                b'A'..=b'Z' => Some(b - b'A'),
+                b'a'..=b'z' => Some(b - b'a' + 26),
+                b'0'..=b'9' => Some(b - b'0' + 52),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        }
+        let clean: Vec<u8> = input
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        if clean.is_empty() {
+            return Err("Empty image data.".to_string());
+        }
+        let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+        let mut i = 0;
+        while i + 3 < clean.len() {
+            let a = val(clean[i]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
+            let b = val(clean[i + 1]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
+            out.push((a << 2) | (b >> 4));
+            if clean[i + 2] != b'=' {
+                let c = val(clean[i + 2]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
+                out.push(((b & 0x0F) << 4) | (c >> 2));
+                if clean[i + 3] != b'=' {
+                    let d = val(clean[i + 3]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
+                    out.push(((c & 0x03) << 6) | d);
+                }
+            }
+            i += 4;
+        }
+        Ok(out)
+    }
+}
+
+#[tauri::command]
+fn get_lock_wallpaper_status() -> LockWallpaperConfigDisk {
+    lock_wallpaper::load_config()
+}
+
+#[tauri::command]
+fn save_lock_wallpaper(data_base64: String, ext: String) -> Result<String, String> {
+    let bytes = lock_wallpaper::decode_base64(&data_base64)?;
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err("Lock screen wallpaper exceeds 25 MB limit.".to_string());
+    }
+    let clean_ext = match ext.to_ascii_lowercase().as_str() {
+        "png" => "png",
+        "jpg" | "jpeg" => "jpeg",
+        "webp" => "webp",
+        "bmp" => "bmp",
+        _ => "png",
+    };
+    let dir = grindboard_app_dir()
+        .ok_or_else(|| "Could not resolve local app data directory.".to_string())?;
+    let _ = std::fs::create_dir_all(&dir);
+    lock_wallpaper::remove_old_custom_files();
+    let dest = dir.join(format!("lock-wallpaper.{clean_ext}"));
+    atomic_write_bytes(&dest, &bytes)
+        .map_err(|e| format!("Failed saving lock wallpaper: {e}"))?;
+    let mut cfg = lock_wallpaper::load_config();
+    cfg.custom_path = Some(dest.to_string_lossy().to_string());
+    cfg.has_custom_wallpaper = true;
+    lock_wallpaper::save_config(&cfg);
+    sleep_log(&format!("[sleep] saved custom lock wallpaper to {} ({} bytes)", dest.display(), bytes.len()));
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn clear_lock_wallpaper() -> Result<(), String> {
+    lock_wallpaper::remove_old_custom_files();
+    let mut cfg = lock_wallpaper::load_config();
+    cfg.custom_path = None;
+    cfg.has_custom_wallpaper = false;
+    lock_wallpaper::save_config(&cfg);
+    sleep_log("[sleep] cleared custom lock wallpaper (reverted to bundled default)");
+    Ok(())
+}
+
+#[tauri::command]
+fn sync_lock_screen_prefs(quotes_enabled: bool, quote_position: String) -> Result<(), String> {
+    let mut cfg = lock_wallpaper::load_config();
+    cfg.quotes_enabled = quotes_enabled;
+    cfg.quote_position = match quote_position.as_str() {
+        "top" | "center" | "bottom" => quote_position,
+        _ => "bottom".to_string(),
+    };
+    lock_wallpaper::save_config(&cfg);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+mod native_sleep {
+    use super::*;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU8, Ordering};
+    use windows::core::w;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+        GetDeviceCaps, InvalidateRect, ReleaseDC, SelectObject, GetDC, HBITMAP, HDC,
+        LOGPIXELSX, PAINTSTRUCT, SRCCOPY, BeginPaint, EndPaint,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+        GetMessageW, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
+        SetCursor, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        TranslateMessage, GWL_STYLE, HWND_BOTTOM, HWND_TOP, IDC_ARROW, IDC_HAND,
+        IDC_IBEAM, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW, WM_APP,
+        WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+        WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
+    pub const WM_APP_SLEEP_MOVE: u32 = WM_APP + 20;
+    pub const WM_APP_SLEEP_DOWN: u32 = WM_APP + 21;
+    pub const WM_APP_SLEEP_UP: u32 = WM_APP + 22;
+    pub const WM_APP_SLEEP_KEY: u32 = WM_APP + 24;
+    pub const WM_APP_SLEEP_CHAR: u32 = WM_APP + 25;
+
+    pub static NATIVE_SLEEP_HWND: AtomicIsize = AtomicIsize::new(0);
+    pub static NATIVE_CONTROLS_HWND: AtomicIsize = AtomicIsize::new(0);
+    pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
+    static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+    static SLEEP_APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+    static SLEEP_START_INSTANT: std::sync::OnceLock<Mutex<Instant>> = std::sync::OnceLock::new();
+    static SLEEP_ERROR_MSG: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+    static SLEEP_PASS_TEXT: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+    static SLEEP_FORGOT_CONFIRM: AtomicBool = AtomicBool::new(false);
+    static SLEEP_HOVER_ID: AtomicU8 = AtomicU8::new(0);
+    static SLEEP_PRESS_ID: AtomicU8 = AtomicU8::new(0);
+    static SLEEP_DRAG_START_Y: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_DRAG_OFFSET_Y: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_ANIM_PHASE: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_WIN_ORIGIN_X: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_WIN_ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_WIN_W: AtomicI32 = AtomicI32::new(1920);
+    static SLEEP_WIN_H: AtomicI32 = AtomicI32::new(1080);
+    static SLEEP_DPI_SCALE_BITS: std::sync::OnceLock<Mutex<f32>> = std::sync::OnceLock::new();
+    static SLEEP_BG_CACHE: std::sync::OnceLock<Mutex<Option<(isize, isize)>>> =
+        std::sync::OnceLock::new();
+    static SLEEP_UI_RECTS: std::sync::OnceLock<Mutex<SleepUiRects>> = std::sync::OnceLock::new();
+    static SLEEP_QUOTE_TEXT: std::sync::OnceLock<Mutex<Option<(String, String)>>> =
+        std::sync::OnceLock::new();
+    static GDIPLUS_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    const HIT_NONE: u8 = 0;
+    const HIT_ICONS: u8 = 1;
+    const HIT_START: u8 = 2;
+    const HIT_PASS_BOX: u8 = 3;
+    const HIT_PASS_SUBMIT: u8 = 4;
+    const HIT_PASS_CANCEL: u8 = 5;
+    const HIT_PASS_FORGOT: u8 = 6;
+    const HIT_RESET_CONFIRM: u8 = 7;
+    const HIT_RESET_BACK: u8 = 8;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    }
+
+    impl FRect {
+        fn contains(&self, px: i32, py: i32) -> bool {
+            self.w > 0.0
+                && self.h > 0.0
+                && (px as f32) >= self.x
+                && (px as f32) <= self.x + self.w
+                && (py as f32) >= self.y
+                && (py as f32) <= self.y + self.h
+        }
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct SleepUiRects {
+        icons: FRect,
+        start: FRect,
+        pass_card: FRect,
+        pass_box: FRect,
+        pass_cancel: FRect,
+        pass_submit: FRect,
+        pass_forgot: FRect,
+        reset_back: FRect,
+        reset_confirm: FRect,
+    }
+
+    const SLEEP_QUOTES: &[(&str, &str)] = &[
+        ("Discipline is choosing between what you want now and what you want most.", "Abraham Lincoln"),
+        ("Focus is saying no to a hundred good ideas.", "Steve Jobs"),
+        ("Small daily improvements over time lead to stunning results.", "Robin Sharma"),
+        ("The secret of getting ahead is getting started.", "Mark Twain"),
+        ("Amateurs sit and wait for inspiration. The rest of us just get to work.", "Stephen King"),
+    ];
+
+    // Minimal Win32 GetLocalTime FFI (kernel32.dll — zero extra Cargo features)
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(lp_system_time: *mut SystemTime);
+    }
+
+    // Minimal GDI+ flat C-ABI bindings (gdiplus.dll — built into Windows 10/11)
+    #[repr(C)]
+    struct GdiplusStartupInput {
+        gdiplus_version: u32,
+        debug_event_callback: *const c_void,
+        suppress_background_thread: i32,
+        suppress_external_codecs: i32,
+    }
+
+    #[link(name = "gdiplus")]
+    extern "system" {
+        fn GdiplusStartup(token: *mut usize, input: *const GdiplusStartupInput, output: *mut c_void) -> i32;
+        fn GdiplusShutdown(token: usize);
+        fn GdipCreateBitmapFromFile(filename: *const u16, bitmap: *mut *mut c_void) -> i32;
+        fn GdipCreateBitmapFromScan0(width: i32, height: i32, stride: i32, format: i32, scan0: *mut u8, bitmap: *mut *mut c_void) -> i32;
+        fn GdipGetImageGraphicsContext(image: *mut c_void, graphics: *mut *mut c_void) -> i32;
+        fn GdipGraphicsClear(graphics: *mut c_void, color: u32) -> i32;
+        fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+        fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+        fn GdipDisposeImage(image: *mut c_void) -> i32;
+        fn GdipCreateFromHDC(hdc: *mut c_void, graphics: *mut *mut c_void) -> i32;
+        fn GdipDeleteGraphics(graphics: *mut c_void) -> i32;
+        fn GdipSetSmoothingMode(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipSetInterpolationMode(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipSetTextRenderingHint(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipDrawImageRectRect(
+            graphics: *mut c_void,
+            image: *mut c_void,
+            dstx: f32,
+            dsty: f32,
+            dstw: f32,
+            dsth: f32,
+            srcx: f32,
+            srcy: f32,
+            srcw: f32,
+            srch: f32,
+            src_unit: i32,
+            image_attrs: *const c_void,
+            callback: *const c_void,
+            callback_data: *const c_void,
+        ) -> i32;
+        fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
+        fn GdipDeleteBrush(brush: *mut c_void) -> i32;
+        fn GdipFillRectangle(graphics: *mut c_void, brush: *mut c_void, x: f32, y: f32, w: f32, h: f32) -> i32;
+        fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
+        fn GdipDeletePen(pen: *mut c_void) -> i32;
+        fn GdipDrawLine(graphics: *mut c_void, pen: *mut c_void, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
+        fn GdipFillEllipse(graphics: *mut c_void, brush: *mut c_void, x: f32, y: f32, w: f32, h: f32) -> i32;
+        fn GdipCreatePath(fill_mode: i32, path: *mut *mut c_void) -> i32;
+        fn GdipDeletePath(path: *mut c_void) -> i32;
+        fn GdipAddPathArc(path: *mut c_void, x: f32, y: f32, w: f32, h: f32, start_angle: f32, sweep_angle: f32) -> i32;
+        fn GdipClosePathFigure(path: *mut c_void) -> i32;
+        fn GdipFillPath(graphics: *mut c_void, brush: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipCreateFontFamilyFromName(name: *const u16, collection: *const c_void, family: *mut *mut c_void) -> i32;
+        fn GdipDeleteFontFamily(family: *mut c_void) -> i32;
+        fn GdipCreateFont(family: *mut c_void, em_size: f32, style: i32, unit: i32, font: *mut *mut c_void) -> i32;
+        fn GdipDeleteFont(font: *mut c_void) -> i32;
+        fn GdipCreateStringFormat(attrs: i32, lang: u16, format: *mut *mut c_void) -> i32;
+        fn GdipDeleteStringFormat(format: *mut c_void) -> i32;
+        fn GdipSetStringFormatAlign(format: *mut c_void, align: i32) -> i32;
+        fn GdipSetStringFormatLineAlign(format: *mut c_void, align: i32) -> i32;
+        fn GdipDrawString(
+            graphics: *mut c_void,
+            string: *const u16,
+            length: i32,
+            font: *mut c_void,
+            layout_rect: *const FRect,
+            format: *mut c_void,
+            brush: *mut c_void,
+        ) -> i32;
+    }
+
+    fn ensure_gdiplus() {
+        if GDIPLUS_TOKEN.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        let mut token: usize = 0;
+        let input = GdiplusStartupInput {
+            gdiplus_version: 1,
+            debug_event_callback: std::ptr::null(),
+            suppress_background_thread: 0,
+            suppress_external_codecs: 0,
+        };
+        unsafe {
+            if GdiplusStartup(&mut token, &input, std::ptr::null_mut()) == 0 {
+                GDIPLUS_TOKEN.store(token, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn dpi_scale() -> f32 {
+        SLEEP_DPI_SCALE_BITS
+            .get()
+            .and_then(|m| m.lock().ok().map(|v| *v))
+            .unwrap_or(1.0)
+            .clamp(1.0, 2.5)
+    }
+
+    fn ui_rects_store() -> &'static Mutex<SleepUiRects> {
+        SLEEP_UI_RECTS.get_or_init(|| Mutex::new(SleepUiRects::default()))
+    }
+
+    fn pass_text_store() -> &'static Mutex<String> {
+        SLEEP_PASS_TEXT.get_or_init(|| Mutex::new(String::new()))
+    }
+
+    fn error_store() -> &'static Mutex<String> {
+        SLEEP_ERROR_MSG.get_or_init(|| Mutex::new(String::new()))
+    }
+
+    fn bg_cache_store() -> &'static Mutex<Option<(isize, isize)>> {
+        SLEEP_BG_CACHE.get_or_init(|| Mutex::new(None))
+    }
+
+    fn compute_rects(mw: i32, mh: i32, s: f32, drag_y: i32) -> SleepUiRects {
+        let cx = (mw as f32) * 0.5;
+        let start_w = 290.0 * s;
+        let start_h = 56.0 * s;
+        let start_y = (mh as f32) - 118.0 * s + (drag_y as f32);
+        let icons_w = 176.0 * s;
+        let icons_h = 34.0 * s;
+        let icons_y = (mh as f32) - 166.0 * s;
+
+        let card_w = 340.0 * s;
+        let card_h = 196.0 * s;
+        let card_x = cx - card_w * 0.5;
+        let card_y = (mh as f32) * 0.5 + 32.0 * s;
+        let pad = 20.0 * s;
+        let btn_w = (card_w - pad * 2.0 - 10.0 * s) * 0.5;
+
+        SleepUiRects {
+            icons: FRect { x: cx - icons_w * 0.5, y: icons_y, w: icons_w, h: icons_h },
+            start: FRect { x: cx - start_w * 0.5, y: start_y, w: start_w, h: start_h },
+            pass_card: FRect { x: card_x, y: card_y, w: card_w, h: card_h },
+            pass_box: FRect { x: card_x + pad, y: card_y + 46.0 * s, w: card_w - pad * 2.0, h: 38.0 * s },
+            pass_cancel: FRect { x: card_x + pad, y: card_y + 108.0 * s, w: btn_w, h: 36.0 * s },
+            pass_submit: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 108.0 * s, w: btn_w, h: 36.0 * s },
+            pass_forgot: FRect { x: card_x + pad, y: card_y + 154.0 * s, w: card_w - pad * 2.0, h: 28.0 * s },
+            reset_back: FRect { x: card_x + pad, y: card_y + 132.0 * s, w: btn_w, h: 38.0 * s },
+            reset_confirm: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 132.0 * s, w: btn_w, h: 38.0 * s },
+        }
+    }
+
+    fn hit_test_local(lx: i32, ly: i32) -> u8 {
+        let Ok(rects) = ui_rects_store().try_lock() else {
+            return HIT_NONE;
+        };
+        if SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
+            if SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
+                if rects.reset_confirm.contains(lx, ly) { return HIT_RESET_CONFIRM; }
+                if rects.reset_back.contains(lx, ly) { return HIT_RESET_BACK; }
+            } else {
+                if rects.pass_box.contains(lx, ly) { return HIT_PASS_BOX; }
+                if rects.pass_submit.contains(lx, ly) { return HIT_PASS_SUBMIT; }
+                if rects.pass_cancel.contains(lx, ly) { return HIT_PASS_CANCEL; }
+                if rects.pass_forgot.contains(lx, ly) { return HIT_PASS_FORGOT; }
+            }
+        }
+        if rects.icons.contains(lx, ly) { return HIT_ICONS; }
+        if rects.start.contains(lx, ly) { return HIT_START; }
+        HIT_NONE
+    }
+
+    pub fn point_in_any_control(sx: i32, sy: i32) -> bool {
+        let lx = sx - SLEEP_WIN_ORIGIN_X.load(Ordering::Relaxed);
+        let ly = sy - SLEEP_WIN_ORIGIN_Y.load(Ordering::Relaxed);
+        hit_test_local(lx, ly) != HIT_NONE
+    }
+
+    pub fn focus_if_open() -> bool {
+        let raw = NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+        if raw == 0 {
+            return false;
+        }
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        true
+    }
+
+    pub fn close_if_open() {
+        let wall_raw = NATIVE_SLEEP_HWND.swap(0, Ordering::SeqCst);
+        let ctrl_raw = NATIVE_CONTROLS_HWND.swap(0, Ordering::SeqCst);
+        NATIVE_CONTROLS_ULW_OK.store(false, Ordering::SeqCst);
+        SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+        SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_DRAGGING.store(false, Ordering::SeqCst);
+        if ctrl_raw != 0 {
+            let hwnd = HWND(ctrl_raw as *mut c_void);
+            unsafe { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        }
+        if wall_raw != 0 {
+            let hwnd = HWND(wall_raw as *mut c_void);
+            unsafe { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        }
+    }
+
+    unsafe fn free_bg_cache() {
+        if let Ok(mut g) = bg_cache_store().lock() {
+            if let Some((dc_raw, bmp_raw)) = g.take() {
+                let dc = HDC(dc_raw as *mut c_void);
+                let bmp = HBITMAP(bmp_raw as *mut c_void);
+                if !bmp.is_invalid() {
+                    let _ = DeleteObject(bmp.into());
+                }
+                if !dc.is_invalid() {
+                    let _ = DeleteDC(dc);
+                }
+            }
+        }
+    }
+
+    unsafe fn build_bg_cache(hwnd: HWND, mw: i32, mh: i32) {
+        free_bg_cache();
+        ensure_gdiplus();
+        let screen_dc = GetDC(Some(hwnd));
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        let mem_bmp = CreateCompatibleBitmap(screen_dc, mw.max(1), mh.max(1));
+        let _ = SelectObject(mem_dc, mem_bmp.into());
+        let _ = ReleaseDC(Some(hwnd), screen_dc);
+
+        let mut gfx: *mut c_void = std::ptr::null_mut();
+        if GdipCreateFromHDC(mem_dc.0, &mut gfx) == 0 && !gfx.is_null() {
+            let _ = GdipSetInterpolationMode(gfx, 7); // HighQualityBicubic
+            let _ = GdipSetSmoothingMode(gfx, 4); // AntiAlias
+
+            // Deep slate fallback fill
+            let mut base_br: *mut c_void = std::ptr::null_mut();
+            if GdipCreateSolidFill(0xFF0A0F1A, &mut base_br) == 0 && !base_br.is_null() {
+                let _ = GdipFillRectangle(gfx, base_br, 0.0, 0.0, mw as f32, mh as f32);
+                let _ = GdipDeleteBrush(base_br);
+            }
+
+            if let Some((path, source_kind)) = lock_wallpaper::active_wallpaper_path() {
+                let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let wide: Vec<u16> = path
+                    .to_string_lossy()
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let mut img: *mut c_void = std::ptr::null_mut();
+                let mut decoded_ok = false;
+                if GdipCreateBitmapFromFile(wide.as_ptr(), &mut img) == 0 && !img.is_null() {
+                    let mut iw: u32 = 0;
+                    let mut ih: u32 = 0;
+                    let _ = GdipGetImageWidth(img, &mut iw);
+                    let _ = GdipGetImageHeight(img, &mut ih);
+                    if iw > 0 && ih > 0 {
+                        let fw = mw as f32;
+                        let fh = mh as f32;
+                        let siw = iw as f32;
+                        let sih = ih as f32;
+                        let scale = (fw / siw).max(fh / sih);
+                        let crop_w = fw / scale;
+                        let crop_h = fh / scale;
+                        let src_x = (siw - crop_w) * 0.5;
+                        let src_y = (sih - crop_h) * 0.5;
+                        let _ = GdipDrawImageRectRect(
+                            gfx, img, 0.0, 0.0, fw, fh, src_x, src_y, crop_w, crop_h,
+                            2, // UnitPixel
+                            std::ptr::null(), std::ptr::null(), std::ptr::null(),
+                        );
+                        decoded_ok = true;
+                        sleep_log(&format!("[sleep] decoded lock wallpaper ({source_kind}): {} ({iw}x{ih}, {size_bytes}B)", path.display()));
+                    }
+                    let _ = GdipDisposeImage(img);
+                } else {
+                    sleep_log(&format!("[sleep] GDI+ decode failed ({source_kind}): {} ({size_bytes}B)", path.display()));
+                }
+                if !decoded_ok && source_kind == "custom" {
+                    if let Some(def_path) = lock_wallpaper::default_wallpaper_path() {
+                        sleep_log(&format!("[sleep] falling back to bundled default: {}", def_path.display()));
+                        let def_wide: Vec<u16> = def_path
+                            .to_string_lossy()
+                            .encode_utf16()
+                            .chain(std::iter::once(0))
+                            .collect();
+                        let mut def_img: *mut c_void = std::ptr::null_mut();
+                        if GdipCreateBitmapFromFile(def_wide.as_ptr(), &mut def_img) == 0 && !def_img.is_null() {
+                            let mut iw: u32 = 0;
+                            let mut ih: u32 = 0;
+                            let _ = GdipGetImageWidth(def_img, &mut iw);
+                            let _ = GdipGetImageHeight(def_img, &mut ih);
+                            if iw > 0 && ih > 0 {
+                                let fw = mw as f32;
+                                let fh = mh as f32;
+                                let scale = (fw / iw as f32).max(fh / ih as f32);
+                                let crop_w = fw / scale;
+                                let crop_h = fh / scale;
+                                let src_x = (iw as f32 - crop_w) * 0.5;
+                                let src_y = (ih as f32 - crop_h) * 0.5;
+                                let _ = GdipDrawImageRectRect(
+                                    gfx, def_img, 0.0, 0.0, fw, fh, src_x, src_y, crop_w, crop_h,
+                                    2, std::ptr::null(), std::ptr::null(), std::ptr::null(),
+                                );
+                            }
+                            let _ = GdipDisposeImage(def_img);
+                        }
+                    }
+                }
+            } else {
+                sleep_log("[sleep] no lock wallpaper path resolved; using slate fill");
+            }
+
+            // Soft dark scrim so white glass controls remain crisp on any wallpaper
+            let mut scrim_br: *mut c_void = std::ptr::null_mut();
+            if GdipCreateSolidFill(0x78070B14, &mut scrim_br) == 0 && !scrim_br.is_null() {
+                let _ = GdipFillRectangle(gfx, scrim_br, 0.0, 0.0, mw as f32, mh as f32);
+                let _ = GdipDeleteBrush(scrim_br);
+            }
+            let _ = GdipDeleteGraphics(gfx);
+        }
+
+        if let Ok(mut g) = bg_cache_store().lock() {
+            *g = Some((mem_dc.0 as isize, mem_bmp.0 as isize));
+        }
+    }
+
+    unsafe fn draw_rounded_rect(gfx: *mut c_void, r: FRect, radius: f32, fill: u32, border: u32, border_w: f32) {
+        let mut path: *mut c_void = std::ptr::null_mut();
+        if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
+            return;
+        }
+        let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(1.0);
+        let d = rad * 2.0;
+        let _ = GdipAddPathArc(path, r.x, r.y, d, d, 180.0, 90.0);
+        let _ = GdipAddPathArc(path, r.x + r.w - d, r.y, d, d, 270.0, 90.0);
+        let _ = GdipAddPathArc(path, r.x + r.w - d, r.y + r.h - d, d, d, 0.0, 90.0);
+        let _ = GdipAddPathArc(path, r.x, r.y + r.h - d, d, d, 90.0, 90.0);
+        let _ = GdipClosePathFigure(path);
+
+        if (fill >> 24) > 0 {
+            let mut br: *mut c_void = std::ptr::null_mut();
+            if GdipCreateSolidFill(fill, &mut br) == 0 && !br.is_null() {
+                let _ = GdipFillPath(gfx, br, path);
+                let _ = GdipDeleteBrush(br);
+            }
+        }
+        if (border >> 24) > 0 && border_w > 0.0 {
+            let mut pen: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePen1(border, border_w, 2, &mut pen) == 0 && !pen.is_null() {
+                let _ = GdipDrawPath(gfx, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+        }
+        let _ = GdipDeletePath(path);
+    }
+
+    unsafe fn make_font(name: &str, size: f32, bold: bool) -> (*mut c_void, *mut c_void) {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut fam: *mut c_void = std::ptr::null_mut();
+        if GdipCreateFontFamilyFromName(wide.as_ptr(), std::ptr::null(), &mut fam) != 0 || fam.is_null() {
+            let fallback: Vec<u16> = "Segoe UI".encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = GdipCreateFontFamilyFromName(fallback.as_ptr(), std::ptr::null(), &mut fam);
+        }
+        let mut font: *mut c_void = std::ptr::null_mut();
+        if !fam.is_null() {
+            let style = if bold { 1 } else { 0 };
+            let _ = GdipCreateFont(fam, size, style, 2, &mut font); // UnitPixel
+        }
+        (fam, font)
+    }
+
+    unsafe fn draw_text(
+        gfx: *mut c_void,
+        text: &str,
+        rect: FRect,
+        size: f32,
+        bold: bool,
+        color: u32,
+        halign: i32,
+    ) {
+        let (fam, font) = make_font("Segoe UI Variable Display", size, bold);
+        if font.is_null() {
+            if !fam.is_null() { let _ = GdipDeleteFontFamily(fam); }
+            return;
+        }
+        let mut fmt: *mut c_void = std::ptr::null_mut();
+        let mut br: *mut c_void = std::ptr::null_mut();
+        let _ = GdipCreateStringFormat(0, 0, &mut fmt);
+        if !fmt.is_null() {
+            let _ = GdipSetStringFormatAlign(fmt, halign); // 0=Near, 1=Center, 2=Far
+            let _ = GdipSetStringFormatLineAlign(fmt, 1); // Center
+        }
+        let _ = GdipCreateSolidFill(color, &mut br);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        if !wide.is_empty() && !br.is_null() {
+            let _ = GdipDrawString(gfx, wide.as_ptr(), wide.len() as i32, font, &rect, fmt, br);
+        }
+        if !br.is_null() { let _ = GdipDeleteBrush(br); }
+        if !fmt.is_null() { let _ = GdipDeleteStringFormat(fmt); }
+        let _ = GdipDeleteFont(font);
+        if !fam.is_null() { let _ = GdipDeleteFontFamily(fam); }
+    }
+
+    /// Renders Window B directly into a true 32-bit premultiplied BGRA DIB (`PixelFormat32bppPARGB`)
+    /// and pushes it via `UpdateLayeredWindow` (`AC_SRC_ALPHA`, grayscale anti-aliasing — NO ClearType, NO LWA_COLORKEY).
+    unsafe fn render_controls_layered(hwnd: HWND) {
+        use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
+        use windows::Win32::Graphics::Gdi::{
+            CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
+
+        let mw = SLEEP_WIN_W.load(Ordering::Relaxed).max(1);
+        let mh = SLEEP_WIN_H.load(Ordering::Relaxed).max(1);
+        let mx = SLEEP_WIN_ORIGIN_X.load(Ordering::Relaxed);
+        let my = SLEEP_WIN_ORIGIN_Y.load(Ordering::Relaxed);
+        let s = dpi_scale();
+
+        let drag_y = SLEEP_DRAG_OFFSET_Y.load(Ordering::Relaxed);
+        let rects = compute_rects(mw, mh, s, drag_y);
+        if let Ok(mut rg) = ui_rects_store().lock() {
+            *rg = rects;
+        }
+
+        let screen_dc = GetDC(None);
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: mw,
+                biHeight: -mh, // top-down DIB matches GDI+ scan0 row order
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let Ok(dib) = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(mem_dc);
+            let _ = ReleaseDC(None, screen_dc);
+            return;
+        };
+        let old_bmp = SelectObject(mem_dc, dib.into());
+
+        ensure_gdiplus();
+        let mut gdi_bmp: *mut c_void = std::ptr::null_mut();
+        // PixelFormat32bppPARGB = 0x000E200B (11 | (32<<8) | Alpha | PAlpha | GDI)
+        // Previously 0x000E200A was an invalid enum ID -> GdipCreateBitmapFromScan0 returned InvalidParameter (2)!
+        let bmp_status = if !bits.is_null() {
+            GdipCreateBitmapFromScan0(mw, mh, mw * 4, 0x000E200B, bits as *mut u8, &mut gdi_bmp)
+        } else {
+            -1
+        };
+        if bmp_status != 0 || gdi_bmp.is_null() {
+            sleep_log(&format!(
+                "[sleep] GdipCreateBitmapFromScan0 FAILED status={bmp_status} bits_null={} size={mw}x{mh}",
+                bits.is_null()
+            ));
+        }
+        let mut ulw_ok = false;
+        if bmp_status == 0 && !gdi_bmp.is_null() {
+            let mut gfx: *mut c_void = std::ptr::null_mut();
+            let gfx_status = GdipGetImageGraphicsContext(gdi_bmp, &mut gfx);
+            if gfx_status != 0 || gfx.is_null() {
+                sleep_log(&format!("[sleep] GdipGetImageGraphicsContext FAILED status={gfx_status}"));
+            }
+            if gfx_status == 0 && !gfx.is_null() {
+                let _ = GdipGraphicsClear(gfx, 0x00000000); // True transparent background (NO magenta!)
+                let _ = GdipSetSmoothingMode(gfx, 4); // SmoothingModeAntiAlias
+                let _ = GdipSetTextRenderingHint(gfx, 3); // TextRenderingHintAntiAlias (NO ClearType!)
+
+                let hover = SLEEP_HOVER_ID.load(Ordering::Relaxed);
+                let press = SLEEP_PRESS_ID.load(Ordering::Relaxed);
+                let cx = (mw as f32) * 0.5;
+
+                // Top elapsed pill (neutral dark glass + crisp 1px translucent white border)
+                let elapsed = SLEEP_START_INSTANT
+                    .get()
+                    .and_then(|m| m.lock().ok().map(|i| i.elapsed().as_secs()))
+                    .unwrap_or(0);
+                let pill_w = 158.0 * s;
+                let pill_r = FRect { x: cx - pill_w * 0.5, y: 38.0 * s, w: pill_w, h: 32.0 * s };
+                draw_rounded_rect(gfx, pill_r, 16.0 * s, 0xB80F1219, 0x2EFFFFFF, 1.0);
+                let mut dot_br: *mut c_void = std::ptr::null_mut();
+                if GdipCreateSolidFill(0xFF38BDF8, &mut dot_br) == 0 && !dot_br.is_null() {
+                    let _ = GdipFillEllipse(gfx, dot_br, pill_r.x + 14.0 * s, pill_r.y + 12.0 * s, 8.0 * s, 8.0 * s);
+                    let _ = GdipDeleteBrush(dot_br);
+                }
+                let elapsed_txt = format!("Sleep  •  {:02}:{:02}", elapsed / 60, elapsed % 60);
+                draw_text(
+                    gfx,
+                    &elapsed_txt,
+                    FRect { x: pill_r.x + 22.0 * s, y: pill_r.y, w: pill_r.w - 28.0 * s, h: pill_r.h },
+                    13.0 * s,
+                    true,
+                    0xFFF1F5F9,
+                    1,
+                );
+
+                // Soft dark drop shadow behind clock & date for crisp readability over bright clouds
+                let mut st = SystemTime::default();
+                GetLocalTime(&mut st);
+                let clock_txt = format!("{:02}:{:02}", st.hour, st.minute);
+                let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+                let months = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+                let date_txt = format!(
+                    "{}, {} {}",
+                    days.get(st.day_of_week as usize).copied().unwrap_or(""),
+                    months.get(st.month as usize).copied().unwrap_or(""),
+                    st.day
+                );
+                let clock_top = (mh as f32) * 0.5 - 170.0 * s;
+                let clock_r = FRect { x: 0.0, y: clock_top, w: mw as f32, h: 120.0 * s };
+                let date_r = FRect { x: 0.0, y: clock_top + 116.0 * s, w: mw as f32, h: 36.0 * s };
+                draw_text(gfx, &clock_txt, FRect { x: 0.0, y: clock_r.y + 3.0 * s, w: clock_r.w, h: clock_r.h }, 98.0 * s, false, 0x9E000000, 1);
+                draw_text(gfx, &clock_txt, clock_r, 98.0 * s, false, 0xFFFFFFFF, 1);
+                draw_text(gfx, &date_txt, FRect { x: 0.0, y: date_r.y + 2.0 * s, w: date_r.w, h: date_r.h }, 22.0 * s, false, 0x9E000000, 1);
+                draw_text(gfx, &date_txt, date_r, 22.0 * s, false, 0xF2F8FAFC, 1);
+
+                // Optional quote with soft dark backing pill for high contrast over any wallpaper
+                let cfg = lock_wallpaper::load_config();
+                if cfg.quotes_enabled {
+                    if let Some((q_text, q_author)) = SLEEP_QUOTE_TEXT
+                        .get()
+                        .and_then(|m| m.lock().ok().and_then(|g| g.clone()))
+                    {
+                        let qy = match cfg.quote_position.as_str() {
+                            "top" => 92.0 * s,
+                            "center" => clock_top + 162.0 * s,
+                            _ => (mh as f32) - 256.0 * s,
+                        };
+                        let qr = FRect { x: cx - 340.0 * s, y: qy, w: 680.0 * s, h: 68.0 * s };
+                        draw_rounded_rect(gfx, qr, 16.0 * s, 0xA60B0F16, 0x24FFFFFF, 1.0);
+                        let quoted = format!("\u{201C}{q_text}\u{201D}");
+                        draw_text(gfx, &quoted, FRect { x: qr.x + 20.0 * s, y: qr.y + 6.0 * s, w: qr.w - 40.0 * s, h: 34.0 * s }, 14.0 * s, false, 0xF2FFFFFF, 1);
+                        draw_text(gfx, &format!("— {q_author}"), FRect { x: qr.x + 20.0 * s, y: qr.y + 38.0 * s, w: qr.w - 40.0 * s, h: 22.0 * s }, 11.5 * s, true, 0xCCF1F5F9, 1);
+                    }
+                }
+
+                // Desktop Icons toggle pill (neutral dark glass, centered directly above Start grind today)
+                let icons_hidden = win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.load(Ordering::Relaxed);
+                let icons_fill = if press == HIT_ICONS {
+                    0xDE0B0E14
+                } else if hover == HIT_ICONS {
+                    0xCC181C24
+                } else {
+                    0xB80F1219
+                };
+                let icons_border = if hover == HIT_ICONS { 0x5EFFFFFF } else { 0x2EFFFFFF };
+                draw_rounded_rect(gfx, rects.icons, 17.0 * s, icons_fill, icons_border, 1.0);
+                let dot_color = if icons_hidden { 0xFF38BDF8 } else { 0xFF34D399 };
+                let mut idot_br: *mut c_void = std::ptr::null_mut();
+                if GdipCreateSolidFill(dot_color, &mut idot_br) == 0 && !idot_br.is_null() {
+                    let _ = GdipFillEllipse(gfx, idot_br, rects.icons.x + 16.0 * s, rects.icons.y + 13.0 * s, 8.0 * s, 8.0 * s);
+                    let _ = GdipDeleteBrush(idot_br);
+                }
+                draw_text(
+                    gfx,
+                    if icons_hidden { "Icons Hidden" } else { "Icons Shown" },
+                    FRect { x: rects.icons.x + 24.0 * s, y: rects.icons.y, w: rects.icons.w - 32.0 * s, h: rects.icons.h },
+                    12.5 * s,
+                    true,
+                    0xFFF8FAFC,
+                    1,
+                );
+
+                // Start grind today pill (neutral dark glass + crisp anti-aliased animated chevron)
+                let start_fill = if press == HIT_START || SLEEP_DRAGGING.load(Ordering::Relaxed) {
+                    0xE00A0D13
+                } else if hover == HIT_START {
+                    0xCF181C24
+                } else {
+                    0xB80F1219
+                };
+                let start_border = if hover == HIT_START || SLEEP_DRAGGING.load(Ordering::Relaxed) {
+                    0x66FFFFFF
+                } else {
+                    0x2EFFFFFF
+                };
+                draw_rounded_rect(gfx, rects.start, 28.0 * s, start_fill, start_border, 1.1);
+                let phase = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) as f32) * 0.22;
+                let bob = phase.sin() * 2.4 * s;
+                let ch_y = rects.start.y + 14.0 * s + bob;
+                let mut ch_pen: *mut c_void = std::ptr::null_mut();
+                if GdipCreatePen1(0xFFE2E8F0, 1.8 * s, 2, &mut ch_pen) == 0 && !ch_pen.is_null() {
+                    let _ = GdipDrawLine(gfx, ch_pen, cx - 7.0 * s, ch_y + 4.0 * s, cx, ch_y - 2.0 * s);
+                    let _ = GdipDrawLine(gfx, ch_pen, cx, ch_y - 2.0 * s, cx + 7.0 * s, ch_y + 4.0 * s);
+                    let _ = GdipDeletePen(ch_pen);
+                }
+                draw_text(
+                    gfx,
+                    "Swipe up to start grind today",
+                    FRect { x: rects.start.x + 12.0 * s, y: rects.start.y + 18.0 * s, w: rects.start.w - 24.0 * s, h: 30.0 * s },
+                    13.5 * s,
+                    true,
+                    0xFFFFFFFF,
+                    1,
+                );
+
+                // Dark-glass Fast Unlock password card (only when enabled & clicked)
+                if SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
+                    draw_rounded_rect(gfx, rects.pass_card, 18.0 * s, 0xE60F1219, 0x38FFFFFF, 1.0);
+                    if SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
+                        draw_text(gfx, "Reset Local Session?", FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_card.y + 16.0 * s, w: rects.pass_card.w - 32.0 * s, h: 28.0 * s }, 15.0 * s, true, 0xFFFCD34D, 1);
+                        draw_text(gfx, "Clears cached login & Fast Unlock on this PC\nand reopens Sign In. Cloud data stays safe.", FRect { x: rects.pass_card.x + 18.0 * s, y: rects.pass_card.y + 52.0 * s, w: rects.pass_card.w - 36.0 * s, h: 64.0 * s }, 12.0 * s, false, 0xDCE2E8F0, 1);
+                        draw_rounded_rect(gfx, rects.reset_back, 10.0 * s, if hover == HIT_RESET_BACK { 0x40FFFFFF } else { 0x22FFFFFF }, 0x38FFFFFF, 1.0);
+                        draw_text(gfx, "Back", rects.reset_back, 12.5 * s, true, 0xFFF8FAFC, 1);
+                        draw_rounded_rect(gfx, rects.reset_confirm, 10.0 * s, if hover == HIT_RESET_CONFIRM { 0xFFF43F5E } else { 0xFFE11D48 }, 0x00000000, 0.0);
+                        draw_text(gfx, "Reset & Sign in", rects.reset_confirm, 12.5 * s, true, 0xFFFFFFFF, 1);
+                    } else {
+                        draw_text(gfx, "Enter GrindBoard Password", FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_card.y + 12.0 * s, w: rects.pass_card.w - 32.0 * s, h: 26.0 * s }, 13.5 * s, true, 0xFFF1F5F9, 1);
+                        draw_rounded_rect(gfx, rects.pass_box, 10.0 * s, 0xB8171C26, 0x6038BDF8, 1.2);
+                        let pw_len = pass_text_store().lock().map(|t| t.chars().count()).unwrap_or(0);
+                        let caret_on = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) / 10) % 2 == 0;
+                        let mask = if pw_len == 0 {
+                            if caret_on { "Type password...|" } else { "Type password..." }.to_string()
+                        } else {
+                            let dots: String = std::iter::repeat('•').take(pw_len.min(36)).collect();
+                            if caret_on { format!("{dots}|") } else { dots }
+                        };
+                        draw_text(gfx, &mask, FRect { x: rects.pass_box.x + 12.0 * s, y: rects.pass_box.y, w: rects.pass_box.w - 24.0 * s, h: rects.pass_box.h }, 14.0 * s, false, if pw_len == 0 { 0x9994A3B8 } else { 0xFFFFFFFF }, 0);
+                        let err_txt = error_store().lock().map(|e| e.clone()).unwrap_or_default();
+                        if !err_txt.is_empty() {
+                            draw_text(gfx, &err_txt, FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_box.y + 40.0 * s, w: rects.pass_card.w - 32.0 * s, h: 20.0 * s }, 11.0 * s, true, 0xFFFCA5A5, 1);
+                        }
+                        draw_rounded_rect(gfx, rects.pass_cancel, 10.0 * s, if hover == HIT_PASS_CANCEL { 0x40FFFFFF } else { 0x22FFFFFF }, 0x38FFFFFF, 1.0);
+                        draw_text(gfx, "Cancel", rects.pass_cancel, 12.5 * s, true, 0xFFF1F5F9, 1);
+                        draw_rounded_rect(gfx, rects.pass_submit, 10.0 * s, if hover == HIT_PASS_SUBMIT { 0xFF7DD3FC } else { 0xFF38BDF8 }, 0x00000000, 0.0);
+                        draw_text(gfx, "Unlock", rects.pass_submit, 12.5 * s, true, 0xFF0F172A, 1);
+                        draw_text(gfx, "Forgot password? Reset & Sign in", rects.pass_forgot, 11.0 * s, false, if hover == HIT_PASS_FORGOT { 0xFFBAE6FD } else { 0xFF94A3B8 }, 1);
+                    }
+                }
+
+                let _ = GdipDeleteGraphics(gfx);
+            }
+            let _ = GdipDisposeImage(gdi_bmp);
+        }
+
+        let pt_dst = POINT { x: mx, y: my };
+        let sz = SIZE { cx: mw, cy: mh };
+        let pt_src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: 0, // AC_SRC_OVER
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: 1, // AC_SRC_ALPHA
+        };
+        let ulw_res = UpdateLayeredWindow(
+            hwnd,
+            Some(screen_dc),
+            Some(&pt_dst),
+            Some(&sz),
+            Some(mem_dc),
+            Some(&pt_src),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
+        match &ulw_res {
+            Ok(()) => {
+                ulw_ok = bmp_status == 0 && !gdi_bmp.is_null();
+                static ULW_LOGGED: AtomicBool = AtomicBool::new(false);
+                if !ULW_LOGGED.swap(true, Ordering::Relaxed) {
+                    let vis = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+                    let mut rc = RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
+                    sleep_log(&format!(
+                        "[sleep] UpdateLayeredWindow OK size={mw}x{mh} pos=({mx},{my}) visible={vis} rect=({},{},{},{})",
+                        rc.left, rc.top, rc.right, rc.bottom
+                    ));
+                }
+            }
+            Err(err) => {
+                sleep_log(&format!(
+                    "[sleep] UpdateLayeredWindow FAILED err={err:?} gle={:?} size={mw}x{mh} pos=({mx},{my})",
+                    windows::Win32::Foundation::GetLastError()
+                ));
+            }
+        }
+        NATIVE_CONTROLS_ULW_OK.store(ulw_ok, Ordering::SeqCst);
+
+        let _ = SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(dib.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = ReleaseDC(None, screen_dc);
+    }
+
+    unsafe fn refresh_controls(hwnd: HWND) {
+        let ctrl_raw = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+        if ctrl_raw != 0 {
+            render_controls_layered(HWND(ctrl_raw as *mut c_void));
+        } else {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    unsafe fn paint_frame(hwnd: HWND) {
+        let is_controls = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) == (hwnd.0 as isize);
+        if is_controls {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(hwnd, &mut ps);
+            let _ = EndPaint(hwnd, &ps);
+            render_controls_layered(hwnd);
+            return;
+        }
+
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        let mut rc = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rc);
+        let mw = (rc.right - rc.left).max(1);
+        let mh = (rc.bottom - rc.top).max(1);
+        let s = dpi_scale();
+
+        let frame_dc = CreateCompatibleDC(Some(hdc));
+        let frame_bmp = CreateCompatibleBitmap(hdc, mw, mh);
+        let old_bmp = SelectObject(frame_dc, frame_bmp.into());
+
+        if let Ok(bg_guard) = bg_cache_store().lock() {
+            let has_bg = bg_guard.is_some();
+            if let Some((bg_dc_raw, _)) = *bg_guard {
+                let bg_dc = HDC(bg_dc_raw as *mut c_void);
+                let _ = BitBlt(frame_dc, 0, 0, mw, mh, Some(bg_dc), 0, 0, SRCCOPY);
+            }
+            static PAINT_LOGGED: AtomicBool = AtomicBool::new(false);
+            if !PAINT_LOGGED.swap(true, Ordering::Relaxed) {
+                sleep_log(&format!("[sleep] first paint_frame wallpaper {mw}x{mh} dpi={s:.2} has_bg={has_bg}"));
+            }
+        }
+        let _ = BitBlt(hdc, 0, 0, mw, mh, Some(frame_dc), 0, 0, SRCCOPY);
+        let _ = SelectObject(frame_dc, old_bmp);
+        let _ = DeleteObject(frame_bmp.into());
+        let _ = DeleteDC(frame_dc);
+        let _ = EndPaint(hwnd, &ps);
+    }
+
+    fn finish_unlock(hwnd: HWND, reset_to_login: bool) {
+        sleep_log(&format!("[sleep] unlock start (reset={reset_to_login})"));
+        if reset_to_login {
+            fast_unlock::save_verifier(None);
+            if let Some(p) = fast_unlock::pending_reset_flag_path() {
+                let _ = atomic_write_bytes(&p, b"1");
+            }
+        }
+        SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+        SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_DRAGGING.store(false, Ordering::SeqCst);
+        SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
+        if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
+        if let Ok(mut e) = error_store().lock() { e.clear(); }
+        win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(false, Ordering::SeqCst);
+        let wall_raw = NATIVE_SLEEP_HWND.swap(0, Ordering::SeqCst);
+        let ctrl_raw = NATIVE_CONTROLS_HWND.swap(0, Ordering::SeqCst);
+        NATIVE_CONTROLS_ULW_OK.store(false, Ordering::SeqCst);
+
+        sleep_log("[sleep] destroying native sleep wallpaper & controls hwnds");
+        unsafe {
+            if ctrl_raw != 0 && ctrl_raw != hwnd.0 as isize {
+                let _ = DestroyWindow(HWND(ctrl_raw as *mut c_void));
+            }
+            if wall_raw != 0 && wall_raw != hwnd.0 as isize {
+                let _ = DestroyWindow(HWND(wall_raw as *mut c_void));
+            }
+            let _ = DestroyWindow(hwnd);
+        }
+
+        if let Some(app) = SLEEP_APP_HANDLE.get() {
+            let app_clone = app.clone();
+            // Build WebView2 off run_on_main_thread to avoid WebView2 synchronous build deadlock
+            tauri::async_runtime::spawn(async move {
+                recreate_main_after_sleep(&app_clone, reset_to_login);
+            });
+        }
+    }
+
+    fn verify_and_unlock(hwnd: HWND) {
+        let pw = pass_text_store().lock().map(|t| t.clone()).unwrap_or_default();
+        if let Some(rec) = fast_unlock::load_verifier() {
+            if fast_unlock::verify_password(&pw, &rec) {
+                finish_unlock(hwnd, false);
+            } else {
+                if let Ok(mut e) = error_store().lock() {
+                    *e = "Incorrect GrindBoard account password.".to_string();
+                }
+                if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
+                unsafe { refresh_controls(hwnd); }
+            }
+        } else {
+            finish_unlock(hwnd, false);
+        }
+    }
+
+    unsafe fn handle_move(hwnd: HWND, lx: i32, ly: i32) {
+        if SLEEP_DRAGGING.load(Ordering::Relaxed) {
+            let start_y = SLEEP_DRAG_START_Y.load(Ordering::Relaxed);
+            let dy = (ly - start_y).clamp((-(140.0 * dpi_scale())) as i32, 0);
+            SLEEP_DRAG_OFFSET_Y.store(dy, Ordering::SeqCst);
+            refresh_controls(hwnd);
+            return;
+        }
+        let hit = hit_test_local(lx, ly);
+        let prev = SLEEP_HOVER_ID.swap(hit, Ordering::SeqCst);
+        if hit != prev {
+            refresh_controls(hwnd);
+        }
+        let cursor_id = if hit == HIT_PASS_BOX {
+            IDC_IBEAM
+        } else if hit != HIT_NONE {
+            IDC_HAND
+        } else {
+            IDC_ARROW
+        };
+        if let Ok(cur) = LoadCursorW(None, cursor_id) {
+            let _ = SetCursor(Some(cur));
+        }
+    }
+
+    unsafe fn handle_down(hwnd: HWND, lx: i32, ly: i32) {
+        let hit = hit_test_local(lx, ly);
+        if hit == HIT_NONE {
+            return;
+        }
+        eprintln!("[sleep] hit control id={hit} at ({lx},{ly})");
+        SLEEP_PRESS_ID.store(hit, Ordering::SeqCst);
+        if hit == HIT_START {
+            SLEEP_DRAGGING.store(true, Ordering::SeqCst);
+            SLEEP_DRAG_START_Y.store(ly, Ordering::SeqCst);
+            SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
+        }
+        refresh_controls(hwnd);
+    }
+
+    unsafe fn handle_up(hwnd: HWND, lx: i32, ly: i32) {
+        let was_dragging = SLEEP_DRAGGING.swap(false, Ordering::SeqCst);
+        let drag_dy = SLEEP_DRAG_OFFSET_Y.swap(0, Ordering::SeqCst);
+        let pressed = SLEEP_PRESS_ID.swap(HIT_NONE, Ordering::SeqCst);
+        let hit = hit_test_local(lx, ly);
+        let swiped_up = was_dragging && drag_dy <= (-(50.0 * dpi_scale())) as i32;
+
+        if pressed == HIT_ICONS && hit == HIT_ICONS {
+            if let Some(app) = SLEEP_APP_HANDLE.get() {
+                let cur = win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.load(Ordering::Relaxed);
+                let next_state = apply_desktop_icons_visibility(app, !cur);
+                eprintln!("[sleep] toggled desktop icons hidden={}", next_state.enabled);
+            }
+        } else if (pressed == HIT_START && hit == HIT_START) || swiped_up {
+            if fast_unlock::load_verifier().is_some() {
+                SLEEP_PASSWORD_OPEN.store(true, Ordering::SeqCst);
+                SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+                if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
+                if let Ok(mut e) = error_store().lock() { e.clear(); }
+            } else {
+                finish_unlock(hwnd, false);
+                return;
+            }
+        } else if pressed == HIT_PASS_CANCEL && hit == HIT_PASS_CANCEL {
+            SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+            SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+            if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
+            if let Ok(mut e) = error_store().lock() { e.clear(); }
+        } else if pressed == HIT_PASS_SUBMIT && hit == HIT_PASS_SUBMIT {
+            verify_and_unlock(hwnd);
+            return;
+        } else if pressed == HIT_PASS_FORGOT && hit == HIT_PASS_FORGOT {
+            SLEEP_FORGOT_CONFIRM.store(true, Ordering::SeqCst);
+        } else if pressed == HIT_RESET_BACK && hit == HIT_RESET_BACK {
+            SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        } else if pressed == HIT_RESET_CONFIRM && hit == HIT_RESET_CONFIRM {
+            finish_unlock(hwnd, true);
+            return;
+        }
+        refresh_controls(hwnd);
+    }
+
+    fn unpack_pt(lparam: LPARAM) -> (i32, i32) {
+        let sx = (lparam.0 as u32 & 0xFFFF) as i16 as i32;
+        let sy = ((lparam.0 as u32 >> 16) & 0xFFFF) as i16 as i32;
+        (sx, sy)
+    }
+
+    unsafe extern "system" fn sleep_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_TIMER => {
+                if wparam.0 == 1 {
+                    // Win+D / Show Desktop recovery guard (non-topmost, never steals focus)
+                    if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                        let ctrl_raw = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+                        if ctrl_raw != 0 {
+                            let ch = HWND(ctrl_raw as *mut c_void);
+                            let hidden = !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(ch).as_bool()
+                                || windows::Win32::UI::WindowsAndMessaging::IsIconic(ch).as_bool();
+                            if hidden {
+                                let _ = ShowWindow(ch, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+                                sleep_log("[sleep] shell desktop event -> controls restored");
+                            }
+                            render_controls_layered(ch);
+                        }
+                        let wall_raw = NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                        if wall_raw != 0 {
+                            let wh = HWND(wall_raw as *mut c_void);
+                            if !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(wh).as_bool() {
+                                let _ = ShowWindow(wh, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+                                let _ = InvalidateRect(Some(wh), None, false);
+                                sleep_log("[sleep] shell desktop event -> wallpaper restored");
+                            }
+                        }
+                    }
+                } else if wparam.0 == 2 {
+                    let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                    let cls = {
+                        let mut buf = [0u16; 64];
+                        let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(fg, &mut buf);
+                        if len > 0 { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() }
+                    };
+                    let on_desktop = fg == hwnd
+                        || matches!(cls.as_str(), "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32");
+                    if on_desktop {
+                        let next = SLEEP_ANIM_PHASE.fetch_add(1, Ordering::Relaxed) + 1;
+                        if next % 2 == 0 {
+                            refresh_controls(hwnd);
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND => {
+                // Ignore Show Desktop / Minimize attempts while Sleep Mode is active
+                if (wparam.0 & 0xFFF0) == 0xF020 && win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                    sleep_log("[sleep] blocked SC_MINIMIZE on sleep window");
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            WM_SETCURSOR => {
+                let hit = SLEEP_HOVER_ID.load(Ordering::Relaxed);
+                let cur_id = if hit == HIT_PASS_BOX {
+                    IDC_IBEAM
+                } else if hit != HIT_NONE {
+                    IDC_HAND
+                } else {
+                    IDC_ARROW
+                };
+                if let Ok(cur) = LoadCursorW(None, cur_id) {
+                    let _ = SetCursor(Some(cur));
+                }
+                LRESULT(1)
+            }
+            WM_PAINT => {
+                paint_frame(hwnd);
+                LRESULT(0)
+            }
+            WM_APP_SLEEP_MOVE => {
+                let (sx, sy) = unpack_pt(lparam);
+                handle_move(hwnd, sx - SLEEP_WIN_ORIGIN_X.load(Ordering::Relaxed), sy - SLEEP_WIN_ORIGIN_Y.load(Ordering::Relaxed));
+                LRESULT(0)
+            }
+            WM_APP_SLEEP_DOWN => {
+                let (sx, sy) = unpack_pt(lparam);
+                handle_down(hwnd, sx - SLEEP_WIN_ORIGIN_X.load(Ordering::Relaxed), sy - SLEEP_WIN_ORIGIN_Y.load(Ordering::Relaxed));
+                LRESULT(0)
+            }
+            WM_APP_SLEEP_UP => {
+                let (sx, sy) = unpack_pt(lparam);
+                handle_up(hwnd, sx - SLEEP_WIN_ORIGIN_X.load(Ordering::Relaxed), sy - SLEEP_WIN_ORIGIN_Y.load(Ordering::Relaxed));
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE => {
+                let (lx, ly) = unpack_pt(lparam);
+                handle_move(hwnd, lx, ly);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (lx, ly) = unpack_pt(lparam);
+                handle_down(hwnd, lx, ly);
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let (lx, ly) = unpack_pt(lparam);
+                handle_up(hwnd, lx, ly);
+                LRESULT(0)
+            }
+            WM_APP_SLEEP_KEY => {
+                let vk = wparam.0 as u32;
+                if vk == 0x08 {
+                    if let Ok(mut p) = pass_text_store().lock() { p.pop(); }
+                } else if vk == 0x0D {
+                    verify_and_unlock(hwnd);
+                    return LRESULT(0);
+                } else if vk == 0x1B {
+                    SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+                    SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+                }
+                refresh_controls(hwnd);
+                LRESULT(0)
+            }
+            WM_APP_SLEEP_CHAR => {
+                if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                    if let Ok(mut p) = pass_text_store().lock() {
+                        if p.chars().count() < 128 {
+                            p.push(ch);
+                        }
+                    }
+                    if let Ok(mut e) = error_store().lock() { e.clear(); }
+                    refresh_controls(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                let _ = KillTimer(Some(hwnd), 1);
+                let _ = KillTimer(Some(hwnd), 2);
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                let raw = hwnd.0 as isize;
+                if NATIVE_SLEEP_HWND.load(Ordering::Relaxed) == raw {
+                    free_bg_cache();
+                    NATIVE_SLEEP_HWND.store(0, Ordering::SeqCst);
+                }
+                if NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) == raw {
+                    NATIVE_CONTROLS_HWND.store(0, Ordering::SeqCst);
+                }
+                if NATIVE_SLEEP_HWND.load(Ordering::Relaxed) == 0
+                    && NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) == 0
+                {
+                    SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+                    PostQuitMessage(0);
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn open_window(app: &AppHandle) {
+        let _ = SLEEP_APP_HANDLE.set(app.clone());
+        let _ = error_store();
+        let _ = pass_text_store();
+        let _ = ui_rects_store();
+        let start = SLEEP_START_INSTANT.get_or_init(|| Mutex::new(Instant::now()));
+        if let Ok(mut g) = start.lock() {
+            *g = Instant::now();
+        }
+        let q_store = SLEEP_QUOTE_TEXT.get_or_init(|| Mutex::new(None));
+        if let Ok(mut qg) = q_store.lock() {
+            let idx = (Instant::now().elapsed().as_nanos() as usize) % SLEEP_QUOTES.len();
+            let (t, a) = SLEEP_QUOTES[idx];
+            *qg = Some((t.to_string(), a.to_string()));
+        }
+        if focus_if_open() {
+            return;
+        }
+        // Prevent duplicate native sleep windows from React StrictMode / concurrent IPC calls
+        if SLEEP_WINDOW_OPENING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (mx, my, mw, mh) = get_primary_monitor_rect(app);
+        SLEEP_WIN_ORIGIN_X.store(mx, Ordering::SeqCst);
+        SLEEP_WIN_ORIGIN_Y.store(my, Ordering::SeqCst);
+        SLEEP_WIN_W.store(mw, Ordering::SeqCst);
+        SLEEP_WIN_H.store(mh, Ordering::SeqCst);
+
+        std::thread::spawn(move || unsafe {
+            let class_name = w!("GrindBoardNativeSleepWnd");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(sleep_wnd_proc),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            // Strictly desktop wallpaper layer: create HIDDEN first (no popup flash, no foreground hijack)
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class_name,
+                w!("GrindBoard Sleep"),
+                WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                mx,
+                my,
+                mw,
+                mh,
+                None,
+                None,
+                None,
+                None,
+            );
+            let Ok(hwnd) = hwnd else {
+                SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+                sleep_log(&format!("[sleep] Window A CreateWindowExW FAILED err={:?} gle={:?}", hwnd, windows::Win32::Foundation::GetLastError()));
+                return;
+            };
+            sleep_log(&format!("[sleep] Window A CreateWindowExW OK hwnd={:?}", hwnd.0));
+            NATIVE_CONTROLS_ULW_OK.store(false, Ordering::SeqCst);
+
+            let s = {
+                let hdc = GetDC(Some(hwnd));
+                let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+                let _ = ReleaseDC(Some(hwnd), hdc);
+                ((dpi as f32) / 96.0).clamp(1.0, 2.5)
+            };
+            let ds = SLEEP_DPI_SCALE_BITS.get_or_init(|| Mutex::new(1.0));
+            if let Ok(mut g) = ds.lock() { *g = s; }
+
+            // Pre-decode & cache cover-fit wallpaper BEFORE showing so first paint is never black
+            build_bg_cache(hwnd, mw, mh);
+
+            // Attach strictly behind normal apps & icons using GrindBoard's existing WorkerW helper
+            if let Some((progman, workerw)) = win_wallpaper::spawn_and_find_workerw() {
+                let style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
+                let sp_res = SetParent(hwnd, Some(workerw));
+                let mut w_rect = RECT::default();
+                let (lx, ly, tw, th) = if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(workerw, &mut w_rect).is_ok() {
+                    (mx - w_rect.left, my - w_rect.top, (w_rect.right - w_rect.left).max(mw), (w_rect.bottom - w_rect.top).max(mh))
+                } else {
+                    (mx, my, mw, mh)
+                };
+                let swp_res = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    lx,
+                    ly,
+                    tw,
+                    th,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                let vis_a = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+                let mut rc_a = RECT::default();
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc_a);
+                sleep_log(&format!(
+                    "[sleep] Window A WorkerW={:?} Progman={:?} SetParent={sp_res:?} SWP={swp_res:?} vis={vis_a} rect=({},{},{},{}) ({tw}x{th})",
+                    workerw.0, progman.0, rc_a.left, rc_a.top, rc_a.right, rc_a.bottom
+                ));
+            } else {
+                let swp_res = SetWindowPos(
+                    hwnd,
+                    Some(HWND_BOTTOM),
+                    mx,
+                    my,
+                    mw,
+                    mh,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                sleep_log(&format!("[sleep] WorkerW unavailable; Window A HWND_BOTTOM SWP={swp_res:?} gle={:?}", windows::Win32::Foundation::GetLastError()));
+            }
+
+            // Create Window B — separate non-topmost WS_EX_LAYERED controls window ABOVE SHELLDLL_DefView
+            // Owned by Progman/GetShellWindow so Win+D / Show Desktop reveals it instead of minimizing it.
+            // Uses true 32-bit premultiplied ARGB UpdateLayeredWindow (ZERO LWA_COLORKEY / magenta halos).
+            let shell_owner = {
+                let s_win = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+                if !s_win.is_invalid() {
+                    Some(s_win)
+                } else {
+                    windows::Win32::UI::WindowsAndMessaging::FindWindowW(w!("Progman"), None).ok()
+                }
+            };
+            let ctrl_hwnd = CreateWindowExW(
+                windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE,
+                class_name,
+                w!("GrindBoard Sleep Controls"),
+                WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                mx,
+                my,
+                mw,
+                mh,
+                shell_owner,
+                None,
+                None,
+                None,
+            );
+            let ctrl_ok = match ctrl_hwnd {
+                Ok(ch) => {
+                    NATIVE_CONTROLS_HWND.store(ch.0 as isize, Ordering::SeqCst);
+                    let swp_b = SetWindowPos(
+                        ch,
+                        Some(HWND_TOP),
+                        mx,
+                        my,
+                        mw,
+                        mh,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    );
+                    render_controls_layered(ch);
+                    let show_b = ShowWindow(ch, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+                    let vis_b = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(ch).as_bool();
+                    let mut rc_b = RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(ch, &mut rc_b);
+                    let ulw_ok = NATIVE_CONTROLS_ULW_OK.load(Ordering::Relaxed);
+                    sleep_log(&format!(
+                        "[sleep] Window B hwnd={:?} owner={:?} SWP={swp_b:?} show={show_b:?} vis={vis_b} ulw_ok={ulw_ok} rect=({},{},{},{})",
+                        ch.0, shell_owner.map(|h| h.0), rc_b.left, rc_b.top, rc_b.right, rc_b.bottom
+                    ));
+                    vis_b && ulw_ok
+                }
+                Err(err) => {
+                    sleep_log(&format!("[sleep] Window B CreateWindowExW FAILED: {err:?} gle={:?}", windows::Win32::Foundation::GetLastError()));
+                    false
+                }
+            };
+
+            NATIVE_SLEEP_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+            SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+            let show_a = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNA);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+            let vis_a_final = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+            sleep_log(&format!("[sleep] Window A hwnd={:?} ready show={show_a:?} vis={vis_a_final} (controls_ok={ctrl_ok})", hwnd.0));
+            let timer_target = if ctrl_ok {
+                HWND(NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) as *mut c_void)
+            } else {
+                hwnd
+            };
+            let _ = SetTimer(Some(timer_target), 1, 1000, None);
+            let _ = SetTimer(Some(timer_target), 2, 45, None);
+
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+                let _ = GdiplusShutdown;
+            // keep GDI+ token alive for future sleep cycles
+        });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod native_sleep {
+    use super::*;
+    pub const WM_APP_SLEEP_MOVE: u32 = 0;
+    pub const WM_APP_SLEEP_DOWN: u32 = 0;
+    pub const WM_APP_SLEEP_UP: u32 = 0;
+    pub const WM_APP_SLEEP_KEY: u32 = 0;
+    pub const WM_APP_SLEEP_CHAR: u32 = 0;
+    pub static NATIVE_SLEEP_HWND: AtomicIsize = AtomicIsize::new(0);
+    pub static NATIVE_CONTROLS_HWND: AtomicIsize = AtomicIsize::new(0);
+    pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
+    static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
+    pub fn point_in_any_control(_sx: i32, _sy: i32) -> bool { false }
+    pub fn focus_if_open() -> bool { false }
+    pub fn close_if_open() {}
+    pub fn open_window(_app: &AppHandle) {}
+}
+
+fn recreate_main_after_sleep(app: &AppHandle, reset_to_login: bool) {
+    let Ok(_guard) = sleep_transition_mutex().lock() else {
+        return;
+    };
+    if let Some(existing) = app.get_webview_window("main") {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+    let mut target_url = resolve_target_url_handle(app);
+    if reset_to_login {
+        if let Ok(mut parsed) = tauri::Url::parse(target_url.as_str()) {
+            parsed.set_path("/");
+            parsed.set_query(None);
+            target_url = parsed;
+        }
+    }
+    let data_dir = resolve_webview_data_dir_handle(app);
+    let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(app);
+    let init_script = if reset_to_login {
+        format!(
+            "{NO_CONTEXTMENU_SCRIPT}try{{localStorage.removeItem('dashboard_sync_token');localStorage.removeItem('token');localStorage.removeItem('dashboard_username');localStorage.removeItem('grindboard_fast_unlock_v1');sessionStorage.clear();window.__GB_SKIP_STARTUP_LOCK_ONCE=true;sessionStorage.setItem('gb_skip_startup_lock_once','1');}}catch(e){{}}"
+        )
+    } else {
+        format!(
+            "{NO_CONTEXTMENU_SCRIPT}try{{window.__GB_SKIP_STARTUP_LOCK_ONCE=true;sessionStorage.setItem('gb_skip_startup_lock_once','1');}}catch(e){{}}"
+        )
+    };
+
+    let want_wallpaper_mode = app
+        .state::<WallpaperModeState>()
+        .attached
+        .load(Ordering::Relaxed);
+
+    match WebviewWindowBuilder::new(
+        app,
+        "main",
+        WebviewUrl::External(target_url),
+    )
+    .title("GrindBoard Wallpaper")
+    .decorations(false)
+    .resizable(false)
+    .shadow(false)
+    .skip_taskbar(want_wallpaper_mode)
+    .focused(!want_wallpaper_mode)
+    .visible(true)
+    .data_directory(data_dir)
+    .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+    .initialization_script(&init_script)
+    .build()
+    {
+        Ok(main_window) => {
+            win_wallpaper::configure_webview_defaults(&main_window, false);
+            let _ = main_window.set_position(PhysicalPosition::new(mon_x, mon_y));
+            let _ = main_window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
+            if want_wallpaper_mode {
+                if let Err(err) = win_wallpaper::attach_window_to_workerw(app, &main_window) {
+                    eprintln!("[sleep] WorkerW reattach failed: {err}");
+                }
+            }
+            // Re-apply active Desktop Interactivity & Desktop Icons state after Sleep -> Unlock
+            let interactive = app
+                .state::<WallpaperModeState>()
+                .interactive
+                .load(Ordering::Relaxed);
+            win_wallpaper::WALLPAPER_INTERACTIVE_FLAG.store(interactive, Ordering::SeqCst);
+            let icons_enabled = app
+                .try_state::<DesktopIconsManagerState>()
+                .and_then(|s| s.disk.lock().ok().map(|g| g.enabled))
+                .unwrap_or(false);
+            if icons_enabled {
+                let _ = apply_desktop_icons_visibility(app, true);
+            }
+            if !reset_to_login {
+                let _ = reconcile_overlay_window(app, true);
+            }
+            eprintln!("[sleep] dashboard recreated (reset={reset_to_login}, wallpaper={want_wallpaper_mode})");
+        }
+        Err(err) => {
+            eprintln!("[sleep] dashboard recreate FAILED: {err}");
+        }
+    }
+}
+
+/// Capped diagnostic logger for release `.exe` sleep lifecycle visibility (`app_data_dir()/sleep-debug.log`).
+fn sleep_log(line: &str) {
+    eprintln!("{line}");
+    let Some(dir) = grindboard_app_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("sleep-debug.log");
+    let capped = if std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false) {
+        std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path)
+    } else {
+        std::fs::OpenOptions::new().create(true).append(true).open(&path)
+    };
+    if let Ok(mut f) = capped {
+        use std::io::Write;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {line}");
+    }
+}
+
+mod app_icons {
+    use super::*;
+
+    fn icons_dir() -> Option<PathBuf> {
+        let dir = grindboard_app_dir()?.join("app-icons");
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
+    }
+
+    fn fnv1a_hex(s: &str) -> String {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in s.to_ascii_lowercase().bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        format!("{h:016x}")
+    }
+
+    pub fn cache_path_for(path: &str) -> Option<PathBuf> {
+        Some(icons_dir()?.join(format!("{}.png", fnv1a_hex(path.trim()))))
+    }
+
+    fn bytes_to_base64(input: &[u8]) -> String {
+        const LUT: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+        let mut i = 0;
+        while i < input.len() {
+            let b0 = input[i] as u32;
+            let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
+            let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(LUT[((triple >> 18) & 0x3F) as usize] as char);
+            out.push(LUT[((triple >> 12) & 0x3F) as usize] as char);
+            out.push(if i + 1 < input.len() { LUT[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
+            out.push(if i + 2 < input.len() { LUT[(triple & 0x3F) as usize] as char } else { '=' });
+            i += 3;
+        }
+        out
+    }
+
+    pub fn get_or_extract_data_uri(app_path: &str) -> Option<String> {
+        let cache = cache_path_for(app_path)?;
+        if cache.is_file() {
+            if let Ok(bytes) = std::fs::read(&cache) {
+                if !bytes.is_empty() {
+                    return Some(format!("data:image/png;base64,{}", bytes_to_base64(&bytes)));
+                }
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(icon_img) = windows_icons::get_icon_by_path(app_path.trim()) {
+                if icon_img.save(&cache).is_ok() {
+                    if let Ok(png_bytes) = std::fs::read(&cache) {
+                        if !png_bytes.is_empty() {
+                            return Some(format!("data:image/png;base64,{}", bytes_to_base64(&png_bytes)));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn delete_cached(app_path: &str) {
+        if let Some(cache) = cache_path_for(app_path) {
+            let _ = std::fs::remove_file(cache);
+        }
+    }
+}
+
+#[tauri::command]
+async fn get_app_icon_cached(path: String) -> Option<String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    tauri::async_runtime::spawn_blocking(move || app_icons::get_or_extract_data_uri(&trimmed))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+fn delete_app_icon_cache(path: String) {
+    app_icons::delete_cached(&path);
 }
 
 #[tauri::command]
 fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
+    let _guard = sleep_transition_mutex().lock().map_err(|e| e.to_string())?;
+    sleep_log(&format!("[sleep] enter active={active}"));
     win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(active, Ordering::SeqCst);
+    sleep_log(&format!("[sleep] flag set SLEEP_POWER_SAVE_ACTIVE={active}"));
     if active {
         native_alarm_audio::stop_alarm(&app);
-        if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-            win_wallpaper::set_overlay_visible(&ov_win, false);
-            let _ = ov_win.hide();
-        }
-        if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
-            let _ = idle_win.hide();
-        }
-        win_wallpaper::clear_idle_overlay_tracking();
+        win_wallpaper::DASHBOARD_READY.store(false, Ordering::SeqCst);
+        win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
+        // Create & show BOTH Window A (WorkerW wallpaper) and Window B (layered controls)
+        // BEFORE destroying any WebView2 window so the process never becomes headless.
+        native_sleep::open_window(&app);
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            let mut both_ready = false;
+            for _ in 0..35 {
+                std::thread::sleep(Duration::from_millis(60));
+                if native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed) != 0
+                    && native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) != 0
+                    && native_sleep::NATIVE_CONTROLS_ULW_OK.load(Ordering::Relaxed)
+                {
+                    both_ready = true;
+                    break;
+                }
+            }
+            if !both_ready {
+                sleep_log("[sleep] abort: native sleep window(s) failed to become ready; keeping dashboard alive");
+                win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(false, Ordering::SeqCst);
+                let _ = reconcile_overlay_window(&app_clone, true);
+                return;
+            }
+            if let Ok(_g) = sleep_transition_mutex().lock() {
+                if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                    if let Some(ov_win) = app_clone.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                        win_wallpaper::set_overlay_visible(&ov_win, false);
+                        let _ = ov_win.destroy();
+                    }
+                    if let Some(idle_win) = app_clone.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+                        let _ = idle_win.hide();
+                        let _ = idle_win.destroy();
+                    }
+                    if let Some(notes_win) = app_clone.get_webview_window(NOTES_WINDOW_LABEL) {
+                        let _ = notes_win.destroy();
+                    }
+                    win_wallpaper::clear_overlay_tracking();
+                    win_wallpaper::clear_idle_overlay_tracking();
+                    if let Some(main_win) = app_clone.get_webview_window("main") {
+                        let _ = main_win.destroy();
+                    }
+                    sleep_log("[sleep] webviews closed");
+                }
+            }
+        });
     } else {
-        let _ = reconcile_overlay_window(&app, false);
+        native_sleep::close_if_open();
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            recreate_main_after_sleep(&app_clone, false);
+        });
     }
     Ok(())
 }
@@ -4173,8 +6445,13 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://localhost:")) {
-        return Err("Only HTTPS or localhost URLs may be opened externally.".to_string());
+    let allowed = trimmed.starts_with("https://")
+        || trimmed.starts_with("http://localhost:")
+        || trimmed.starts_with("vscode://")
+        || trimmed.starts_with("whatsapp://")
+        || trimmed.starts_with("tg://");
+    if !allowed {
+        return Err(format!("Disallowed URL scheme: {trimmed}"));
     }
     #[cfg(target_os = "windows")]
     {
@@ -4194,7 +6471,7 @@ fn open_external_url(url: String) -> Result<(), String> {
             )
         };
         if (res.0 as isize) <= 32 {
-            return Err("Failed opening system browser.".to_string());
+            return Err(format!("Failed opening external URL ({}): code {}", trimmed, res.0 as isize));
         }
     }
     Ok(())
@@ -4358,16 +6635,88 @@ async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), 
 async fn set_overlay_modals_open(app: AppHandle, open: bool) -> Result<(), String> {
     win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(open, Ordering::SeqCst);
     let _ = reconcile_overlay_window(&app, false);
+    // Keep "overlay" permanently as an unowned static HWND_TOPMOST toolwindow so Focus Pill,
+    // Companion, NotesModal, and RoadmapNotesModal stay consistently topmost.
     if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        if open {
-            // Unpinned modals behave like normal Windows apps (HWND_NOTOPMOST)
-            let is_pinned = win_wallpaper::OVERLAY_PINNED_TOPMOST.load(Ordering::Relaxed);
-            let _ = set_window_pinned(ov_win, is_pinned);
-        } else {
-            // Restore Focus Pill / Companion topmost overlay without leaving user pin flag stuck true
-            let _ = set_window_pinned(ov_win, true);
-            win_wallpaper::OVERLAY_PINNED_TOPMOST.store(false, Ordering::SeqCst);
+        win_wallpaper::set_overlay_appwindow_style(&ov_win, false);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_notes_window(app: AppHandle) -> Result<(), String> {
+    let (wx, wy, ww, wh) = get_primary_work_area(&app);
+    if let Some(existing) = app.get_webview_window(NOTES_WINDOW_LABEL) {
+        let _ = existing.set_skip_taskbar(true);
+        // Clamp bounds to visible monitor work area so Notes never stays off-screen
+        if let (Ok(pos), Ok(size)) = (existing.outer_position(), existing.outer_size()) {
+            let max_x = wx + (ww - size.width as i32).max(0);
+            let max_y = wy + (wh - size.height as i32).max(0);
+            let nx = pos.x.clamp(wx, max_x);
+            let ny = pos.y.clamp(wy, max_y);
+            if nx != pos.x || ny != pos.y {
+                let _ = existing.set_position(PhysicalPosition::new(nx, ny));
+            }
         }
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let url = resolve_notes_url(&app);
+    let data_dir = resolve_webview_data_dir_handle(&app);
+    let w = (ww as f64 * 0.68).clamp(480.0, 960.0);
+    let h = (wh as f64 * 0.78).clamp(380.0, 720.0);
+    let win = WebviewWindowBuilder::new(&app, NOTES_WINDOW_LABEL, WebviewUrl::External(url))
+        .title("GrindBoard Notes")
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .always_on_top(false)
+        .skip_taskbar(true) // Dropped Alt+Tab standalone mode — clean minimize-to-side-bubble only
+        .resizable(true)
+        .center()
+        .inner_size(w, h)
+        .data_directory(data_dir)
+        .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+        .initialization_script(OVERLAY_INIT_SCRIPT)
+        .build()
+        .map_err(|e| format!("Failed creating notes window: {e}"))?;
+    win_wallpaper::configure_webview_defaults(&win, true);
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        };
+        if let Ok(raw) = win.hwnd() {
+            let hwnd = HWND(raw.0 as _);
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next_ex = (ex & !(WS_EX_APPWINDOW.0 as isize)) | (WS_EX_TOOLWINDOW.0 as isize);
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+                let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+        }
+    }
+    let _ = win.set_skip_taskbar(true);
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_notes_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_overlay_notes_minimized(app: AppHandle, _minimized: bool) -> Result<(), String> {
+    // Keep Notes excluded from Alt+Tab & taskbar at all times (no SW_HIDE / WS_EX_APPWINDOW juggling)
+    if let Some(win) = app.get_webview_window(NOTES_WINDOW_LABEL) {
+        let _ = win.set_skip_taskbar(true);
     }
     Ok(())
 }
@@ -4494,6 +6843,13 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             eprintln!("[SingleInstance] Secondary launch blocked; focusing existing instance.");
+            // Serialize against sleep teardown so WM_COPYDATA never races WebviewWindow::destroy()
+            if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                || app.get_webview_window("main").is_none()
+            {
+                wake_from_sleep_to_dashboard(app);
+                return;
+            }
             let attached = app
                 .state::<WallpaperModeState>()
                 .attached
@@ -4514,6 +6870,8 @@ pub fn run() {
             let _ = reconcile_overlay_window(app, true);
             win_wallpaper::reassert_overlay_topmost(app, "single-instance");
         }))
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
@@ -4560,10 +6918,23 @@ pub fn run() {
             open_admin_window,
             close_admin_window,
             open_external_url,
-            set_window_pinned,
             set_sleep_power_save,
             get_hide_desktop_icons,
             set_hide_desktop_icons,
+            set_desktop_widget_rects,
+            sync_fast_unlock_verifier,
+            save_lock_wallpaper,
+            clear_lock_wallpaper,
+            get_lock_wallpaper_status,
+            sync_lock_screen_prefs,
+            list_installed_apps,
+            pick_local_app_file,
+            launch_local_app,
+            get_app_icon_cached,
+            delete_app_icon_cache,
+            open_notes_window,
+            close_notes_window,
+            set_overlay_notes_minimized,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -4728,7 +7099,10 @@ pub fn run() {
             .checked(autostart_enabled)
             .build(app)?;
 
+            // Explicitly apply default-ON Desktop Interactivity state at startup (not only on toggle)
+            win_wallpaper::WALLPAPER_INTERACTIVE_FLAG.store(true, Ordering::SeqCst);
             let initial_hide_icons = load_desktop_icons_state();
+            win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.store(initial_hide_icons.enabled, Ordering::SeqCst);
             let hide_icons_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
                 "toggle_hide_icons",
                 "Hide Windows Desktop Icons",
@@ -4783,6 +7157,12 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "toggle_wallpaper_run" => {
+                        if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                            || app.get_webview_window("main").is_none()
+                        {
+                            wake_from_sleep_to_dashboard(app);
+                            return;
+                        }
                         let currently_running = app
                             .state::<WallpaperModeState>()
                             .running
@@ -4790,6 +7170,12 @@ pub fn run() {
                         let _ = set_wallpaper_running(app, !currently_running);
                     }
                     "open_settings" => {
+                        if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                            || app.get_webview_window("main").is_none()
+                        {
+                            wake_from_sleep_to_dashboard(app);
+                            return;
+                        }
                         let ready = win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed);
                         if !ready {
                             if let Some(main_win) = app.get_webview_window("main") {
@@ -4895,6 +7281,12 @@ pub fn run() {
                         let _ = apply_desktop_icons_visibility(app, !currently_enabled);
                     }
                     "reload" => {
+                        if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                            || app.get_webview_window("main").is_none()
+                        {
+                            wake_from_sleep_to_dashboard(app);
+                            return;
+                        }
                         let _ = set_wallpaper_running(app, true);
                         let app_owned = app.clone();
                         tauri::async_runtime::spawn(async move {
@@ -4902,6 +7294,9 @@ pub fn run() {
                         });
                     }
                     "quit" => {
+                        APP_QUITTING.store(true, Ordering::SeqCst);
+                        win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(false, Ordering::SeqCst);
+                        native_sleep::close_if_open();
                         restore_desktop_icons_on_exit(app);
                         native_alarm_audio::stop_alarm(app);
                         close_all_overlay_windows(app);
@@ -4921,10 +7316,23 @@ pub fn run() {
         .expect("error while building GrindBoard Wallpaper application");
 
     app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            restore_desktop_icons_on_exit(app_handle);
-            native_alarm_audio::stop_alarm(app_handle);
-            close_all_overlay_windows(app_handle);
+        match event {
+            RunEvent::ExitRequested { api, .. } => {
+                // Keep process alive during true zero-WebView Sleep / Lock mode (never block explicit Quit)
+                if !APP_QUITTING.load(Ordering::Relaxed)
+                    && win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                {
+                    sleep_log("[sleep] exit_requested prevented");
+                    api.prevent_exit();
+                }
+            }
+            RunEvent::Exit => {
+                native_sleep::close_if_open();
+                restore_desktop_icons_on_exit(app_handle);
+                native_alarm_audio::stop_alarm(app_handle);
+                close_all_overlay_windows(app_handle);
+            }
+            _ => {}
         }
     });
 }

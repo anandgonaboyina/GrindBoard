@@ -56,9 +56,9 @@ const TOUR_STEPS: TourStep[] = [
     id: 'desktop-icons-toggle',
     selector: '[data-tour="desktop-icons-toggle"]',
     title: 'Hide / Show Windows Desktop Icons',
-    description: 'Desktop app shortcut! Click this mini toggle right above the wallpaper switcher to cleanly hide or restore your Windows desktop icons anytime (also synced with Settings and the System Tray).',
+    description: 'Desktop app shortcut! Click this toggle bottom-center right above the dock area to cleanly hide or restore your Windows desktop icons anytime (also synced with Settings, Lock Screen, and the System Tray).',
     icon: Eye,
-    positionHint: 'right',
+    positionHint: 'top',
   },
   {
     id: 'grindbot-toggle',
@@ -848,8 +848,9 @@ export default function GuidedTour() {
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <a
-                    href="/downloads/GrindBoard-Wallpaper-Setup.exe"
-                    download="GrindBoard-Wallpaper-Setup.exe"
+                    href={process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL || 'https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/GrindBoard-Setup.exe'}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[10px] font-black bg-sky-500 hover:bg-sky-400 text-slate-950 px-2 py-0.5 rounded-full transition-colors cursor-pointer"
                   >
                     <Download size={10} /> Download .exe

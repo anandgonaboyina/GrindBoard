@@ -132,10 +132,16 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
     dockStateRef.current = next;
     setDockStateRaw(next);
     saveDockState(next, storageKey);
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
-      });
+    if (typeof window !== 'undefined') {
+      const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: any) => Promise<any> } }).__TAURI_INTERNALS__;
+      if (tauri?.invoke && (window.location.pathname.startsWith('/overlay') || window.location.pathname.startsWith('/notes'))) {
+        void tauri.invoke('set_overlay_notes_minimized', { minimized: next !== null }).catch(() => {});
+      }
+      if (window.location.pathname.startsWith('/overlay')) {
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('grindboard-overlay-rects-dirty'));
+        });
+      }
     }
   };
 
@@ -156,7 +162,19 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
   windowRectRef.current = windowRect;
 
   const interactionRef = useRef<{
-    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br';
+    mode:
+      | 'drag'
+      | 'resize-n'
+      | 'resize-s'
+      | 'resize-e'
+      | 'resize-w'
+      | 'resize-ne'
+      | 'resize-nw'
+      | 'resize-se'
+      | 'resize-sw'
+      | 'resize-r'
+      | 'resize-b'
+      | 'resize-br';
     startScreenX: number;
     startScreenY: number;
     startClientX: number;
@@ -304,13 +322,17 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
         const { w: boundsW } = getBoundsContainer();
         const nextX = s.x + dx;
         const nextY = s.y + dy;
+        const dragDist = Math.hypot(dx, dy);
+        // Require active drag >= 6px before snap/maximize preview can ever trigger
         let nextSnap: NotesSnapHint = null;
-        if (curY <= 44 || (nextY <= 10 && dy <= -24)) {
-          nextSnap = 'maximize';
-        } else if (curX <= 48 || (nextX <= 10 && dx <= -24)) {
-          nextSnap = 'snap-left';
-        } else if (curX >= boundsW - 48 || (nextX + s.width >= boundsW - 10 && dx >= 24)) {
-          nextSnap = 'snap-right';
+        if (dragDist >= 6) {
+          if (curY <= 44 || (nextY <= 10 && dy <= -24)) {
+            nextSnap = 'maximize';
+          } else if (curX <= 48 || (nextX <= 10 && dx <= -24)) {
+            nextSnap = 'snap-left';
+          } else if (curX >= boundsW - 48 || (nextX + s.width >= boundsW - 10 && dx >= 24)) {
+            nextSnap = 'snap-right';
+          }
         }
         if (snapHintRef.current !== nextSnap) {
           snapHintRef.current = nextSnap;
@@ -318,9 +340,32 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
         }
         applyFloatingRect({ ...s, x: nextX, y: nextY }, false, false);
       } else {
-        const nextW = act.mode === 'resize-b' ? s.width : s.width + dx;
-        const nextH = act.mode === 'resize-r' ? s.height : s.height + dy;
-        applyFloatingRect({ ...s, width: nextW, height: nextH }, false, false);
+        const { w: boundsW, h: boundsH } = getBoundsContainer();
+        const maxW = Math.max(MIN_NOTES_WIDTH, boundsW - 16);
+        const maxH = Math.max(MIN_NOTES_HEIGHT, boundsH - 16);
+        const m = act.mode;
+        let nextX = s.x;
+        let nextY = s.y;
+        let nextW = s.width;
+        let nextH = s.height;
+
+        if (m === 'resize-e' || m === 'resize-r' || m === 'resize-ne' || m === 'resize-se' || m === 'resize-br') {
+          nextW = Math.min(maxW, Math.max(MIN_NOTES_WIDTH, s.width + dx));
+        }
+        if (m === 'resize-w' || m === 'resize-nw' || m === 'resize-sw') {
+          const rightEdge = s.x + s.width;
+          nextW = Math.min(maxW, Math.max(MIN_NOTES_WIDTH, s.width - dx));
+          nextX = Math.max(8, rightEdge - nextW);
+        }
+        if (m === 'resize-s' || m === 'resize-b' || m === 'resize-se' || m === 'resize-sw' || m === 'resize-br') {
+          nextH = Math.min(maxH, Math.max(MIN_NOTES_HEIGHT, s.height + dy));
+        }
+        if (m === 'resize-n' || m === 'resize-nw' || m === 'resize-ne') {
+          const bottomEdge = s.y + s.height;
+          nextH = Math.min(maxH, Math.max(MIN_NOTES_HEIGHT, s.height - dy));
+          nextY = Math.max(8, bottomEdge - nextH);
+        }
+        applyFloatingRect({ x: nextX, y: nextY, width: nextW, height: nextH }, false, false);
       }
     };
     const onPointerUp = () => {
@@ -388,7 +433,19 @@ export function useFloatingNotesWindow(storageKey: string, isStandaloneWindow = 
   }, [isStandaloneWindow, storageKey]);
 
   const startWindowInteraction = (
-    mode: 'drag' | 'resize-r' | 'resize-b' | 'resize-br',
+    mode:
+      | 'drag'
+      | 'resize-n'
+      | 'resize-s'
+      | 'resize-e'
+      | 'resize-w'
+      | 'resize-ne'
+      | 'resize-nw'
+      | 'resize-se'
+      | 'resize-sw'
+      | 'resize-r'
+      | 'resize-b'
+      | 'resize-br',
     e: React.PointerEvent<HTMLElement>,
   ) => {
     if (isMobileModal) return;

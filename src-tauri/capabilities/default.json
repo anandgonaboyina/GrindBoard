@@ -23,6 +23,17 @@
     "core:window:allow-inner-size",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled"
+    "autostart:allow-is-enabled",
+    "updater:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://*" },
+        { "url": "http://localhost:*" },
+        { "url": "vscode:*" },
+        { "url": "whatsapp:*" },
+        { "url": "tg:*" }
+      ]
+    }
   ]
 }

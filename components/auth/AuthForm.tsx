@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { User as UserIcon, Loader2, Eye, EyeOff, KeyRound, Mail, Lock, ArrowLeft } from 'lucide-react';
 import { clearDemoSessionStorage } from '@/lib/demoSession';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import { isFastUnlockEnabled, saveFastUnlockVerifier } from '@/lib/fastUnlock';
 
 interface AuthFormProps {
   initialMode?: 'login' | 'register';
@@ -192,6 +193,11 @@ export default function AuthForm({ initialMode = 'login', variant = 'card' }: Au
           localStorage.setItem('dashboard_token', data.token);
           localStorage.setItem('dashboard_sync_token', data.token);
           localStorage.setItem('dashboard_username', data.username || username);
+
+          // Cache PBKDF2 Fast Unlock verifier from account sign-in password (local only)
+          try {
+            await saveFastUnlockVerifier(password, isFastUnlockEnabled());
+          } catch {}
 
           if (data.role === 'admin') {
             localStorage.setItem('dashboard_role', 'admin');

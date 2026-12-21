@@ -261,6 +261,68 @@ function areValuesEqual(a: any, b: any): boolean {
   }
 }
 
+const ROUTINE_EXCLUDED_CONFLICT_KEYS = new Set([
+  'wallpaper',
+  'currentBgSrc',
+  'currentBgType',
+  'activeDesktopCustomIndex',
+  'activeMobileCustomIndex',
+  'isSlideshowEnabled',
+  'slideshowIntervalMins',
+  'grindBotSkin',
+  'grindBotLocked',
+  'grindBotDesktopPos',
+  'grindBotMobilePos',
+  'grindBotDesktopSize',
+  'grindBotMobileSize',
+  'grindBotClickMode',
+  'clockOffset',
+  'dockOffset',
+  'rightWidgetsOffset',
+  'widgetPositions',
+  'widgetZIndices',
+  'lockedWidgets',
+  'dashboardScale',
+  'mobileDashboardScale',
+  'dockScale',
+  'clockScale',
+  'hideDesktopIcons',
+  'startupLockEnabled',
+  'startupLockQuotesEnabled',
+  'startupLockQuotePosition',
+  'lastModified',
+]);
+
+/**
+ * Full-wipe conflict threshold:
+ * - Routine single-field edits (wallpaper switches, Companion x/y position moves,
+ *   layout/scale tweaks, offsets, desktop-icon prefs) ALWAYS auto-merge silently.
+ * - Show the conflict widget ONLY when:
+ *   1. >= 2 populated fields would be reverted to empty/default (`wipeRiskCount >= 2`), OR
+ *   2. >= 3 distinct core (non-excluded) setting sections would be overwritten simultaneously.
+ */
+export const FULL_WIPE_RISK_MIN_FIELDS = 2;
+export const FULL_WIPE_CORE_SECTIONS_MIN = 3;
+
+export function isFullWipeConflict(diffs: ConflictFieldDiff[]): boolean {
+  if (diffs.length === 0) return false;
+  const nonRoutine = diffs.filter((d) => {
+    const base = d.key
+      .replace(/^generalSettings\./, '')
+      .replace(/^displaySettings\./, '');
+    return !ROUTINE_EXCLUDED_CONFLICT_KEYS.has(base) && !base.startsWith('widgetPositions.');
+  });
+  if (nonRoutine.length === 0) return false;
+
+  const wipeRiskCount = nonRoutine.filter((d) => d.reason === 'overwrite_risk').length;
+  if (wipeRiskCount >= FULL_WIPE_RISK_MIN_FIELDS) return true;
+
+  const coreSections = new Set(
+    nonRoutine.map((d) => d.key.split('.')[0] || d.key),
+  );
+  return nonRoutine.length >= FULL_WIPE_CORE_SECTIONS_MIN && coreSections.size >= 2;
+}
+
 export function buildSettingsConflictSnapshot(
   cloudData: Record<string, any> | null,
   cloudLastModified: number,
@@ -293,7 +355,8 @@ export function buildSettingsConflictSnapshot(
     }
   }
 
-  if (diffs.length === 0) return null;
+  // Silently auto-merge routine/frequent edits (wallpaper switch, Companion pos, single-field tweaks)
+  if (!isFullWipeConflict(diffs)) return null;
 
   return {
     id: `conflict_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,

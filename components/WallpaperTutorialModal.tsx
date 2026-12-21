@@ -22,8 +22,11 @@ export interface WallpaperTutorialStep {
   description: string;
 }
 
-export const DESKTOP_INSTALLER_EXE_URL = '/downloads/GrindBoard-Wallpaper-Setup.exe';
-export const DESKTOP_INSTALLER_MSI_URL = '/downloads/GrindBoard-Wallpaper-Setup.msi';
+export const DESKTOP_INSTALLER_EXE_URL =
+  process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL ||
+  'https://github.com/anandgonaboyina/GrindBoard/releases/latest/download/GrindBoard-Setup.exe';
+export const DESKTOP_INSTALLER_MSI_URL =
+  'https://github.com/anandgonaboyina/GrindBoard/releases/latest';
 
 export const WALLPAPER_TUTORIAL_STEPS: WallpaperTutorialStep[] = [
   {
@@ -32,7 +35,7 @@ export const WALLPAPER_TUTORIAL_STEPS: WallpaperTutorialStep[] = [
     image: '/icon-512x512.png',
     badge: 'Step 1 of 3',
     description:
-      'Click "Download .exe" below and run GrindBoard-Wallpaper-Setup.exe (or .msi). No third-party wallpaper host is needed—GrindBoard embeds directly into your Windows 10/11 desktop behind your icons and starts automatically with Windows.',
+      'Click "Download .exe" below and run GrindBoard-Setup.exe (or pick the installer from GitHub Releases). No third-party wallpaper host is needed—GrindBoard embeds directly into your Windows 10/11 desktop behind your icons and starts automatically with Windows.',
   },
   {
     step: 2,
@@ -167,7 +170,8 @@ export default function WallpaperTutorialModal({
           <div className="flex items-center gap-2">
             <a
               href={DESKTOP_INSTALLER_EXE_URL}
-              download="GrindBoard-Wallpaper-Setup.exe"
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white rounded-xl text-xs font-black shadow-lg shadow-sky-500/25 active:scale-95 transition-all cursor-pointer"
             >
               <Download size={14} />
@@ -175,12 +179,13 @@ export default function WallpaperTutorialModal({
             </a>
             <a
               href={DESKTOP_INSTALLER_MSI_URL}
-              download="GrindBoard-Wallpaper-Setup.msi"
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center gap-1 px-2.5 py-2 bg-white/5 hover:bg-white/10 border border-white/15 text-sky-200 hover:text-white rounded-xl text-[11px] font-bold transition-all cursor-pointer"
-              title="Alternative Windows Installer (.msi)"
+              title="All Windows Releases on GitHub"
             >
               <Download size={12} />
-              <span>.msi</span>
+              <span>Releases</span>
             </a>
           </div>
 

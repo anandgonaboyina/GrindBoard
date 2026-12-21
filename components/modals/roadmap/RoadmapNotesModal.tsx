@@ -6,10 +6,9 @@ import {
   Bold, Italic, Strikethrough, Code, Code2, Heading2, Quote, Link2, Minus, Table2,
   ListChecks, Indent, Outdent, Sigma, Sun, Moon, ClipboardCopy, Hand, PenLine,
   PanelLeftClose, PanelLeftOpen, Menu, ChevronDown, ChevronRight, FileText, Layers,
-  Maximize2, Minimize2, Pin, PinOff
+  Maximize2, Minimize2
 } from 'lucide-react';
 import { RoadmapItem, useDashboardStore } from '@/store/dashboardStore';
-import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import {
   copyText,
@@ -145,15 +144,7 @@ export default function RoadmapNotesModal({
     saveCurrentRect,
   } = useFloatingNotesWindow(ROADMAP_NOTES_RECT_STORAGE_KEY, false);
   const roadmapCardRef = useRef<HTMLDivElement>(null);
-  const [isTauriRuntime, setIsTauriRuntime] = useState(false);
   const [isNarrowModal, setIsNarrowModal] = useState(false);
-  const [isPinned, setIsPinned] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try { return localStorage.getItem('grindboard_roadmap_notes_pinned') === '1'; } catch { return false; }
-  });
-  useEffect(() => {
-    setIsTauriRuntime(isTauriDesktop());
-  }, []);
   useEffect(() => {
     const el = roadmapCardRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -168,34 +159,6 @@ export default function RoadmapNotesModal({
     ro.observe(el);
     return () => ro.disconnect();
   }, [dockState, isMobileModal]);
-  const widgetZIndices = useDashboardStore((s) => s.widgetZIndices);
-  const roadmapNotesZIndex = isPinned ? 9995 : Math.max(80, Number(widgetZIndices?.roadmapNotes || 125));
-  const bringRoadmapNotesToFront = () => {
-    if (isPinned) return;
-    const st = useDashboardStore.getState();
-    const cur = st.widgetZIndices || {};
-    const maxZ = Math.max(125, ...Object.values(cur).map((v) => Number(v) || 0));
-    if ((cur.roadmapNotes || 0) < maxZ) {
-      useDashboardStore.setState({ widgetZIndices: { ...cur, roadmapNotes: maxZ + 1 } });
-    }
-  };
-  const togglePinToTop = () => {
-    const next = !isPinned;
-    setIsPinned(next);
-    try { localStorage.setItem('grindboard_roadmap_notes_pinned', next ? '1' : '0'); } catch {}
-    if (isTauriDesktop()) {
-      void tauriInvoke<boolean>('set_window_pinned', { pinned: next }).then((actual) => {
-        if (typeof actual === 'boolean') setIsPinned(actual);
-      });
-    }
-  };
-  useEffect(() => {
-    if (isTauriDesktop()) {
-      void tauriInvoke<boolean>('set_window_pinned', { pinned: isPinned }).then((actual) => {
-        if (typeof actual === 'boolean') setIsPinned(actual);
-      });
-    }
-  }, []);
   const [exportTarget, setExportTarget] = useState<{ title: string; content: string } | null>(null);
   const [noteTheme, setNoteTheme] = useState<'dark' | 'light'>('dark');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
@@ -968,8 +931,7 @@ export default function RoadmapNotesModal({
 
   return (
     <div
-      style={{ zIndex: roadmapNotesZIndex }}
-      onPointerDownCapture={bringRoadmapNotesToFront}
+      style={{ zIndex: 125 }}
       className={
         isMobileModal
           ? 'fixed inset-0 bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto animate-in fade-in duration-200'
@@ -1032,8 +994,14 @@ export default function RoadmapNotesModal({
         {/* Top Hover Handle Bar (drag to move / top-maximize / side-snap + hover window controls) */}
         {!isMobileModal && (
           <div
-            onPointerDown={(e) => startWindowInteraction('drag', e)}
-            onDoubleClick={() => setIsFullscreen((f) => !f)}
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('[data-no-drag="true"], button')) return;
+              startWindowInteraction('drag', e);
+            }}
+            onDoubleClick={(e) => {
+              if ((e.target as HTMLElement | null)?.closest('[data-no-drag="true"], button')) return;
+              setIsFullscreen((f) => !f);
+            }}
             title={
               isFullscreen
                 ? 'Drag down to restore floating window (or double-click)'
@@ -1064,31 +1032,19 @@ export default function RoadmapNotesModal({
             </div>
             <div
               data-no-drag="true"
+              onMouseDown={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center justify-end gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+              onDoubleClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex items-center justify-end gap-0.5 shrink-0 opacity-55 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
             >
-              {isTauriRuntime && (
-                <button
-                  type="button"
-                  data-no-drag="true"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={togglePinToTop}
-                  title={isPinned ? 'Unpin from Top' : 'Pin to Top'}
-                  aria-label={isPinned ? 'Unpin Roadmap Notes from top' : 'Pin Roadmap Notes to top'}
-                  className={`p-1 rounded-md transition-colors cursor-pointer ${
-                    isPinned
-                      ? isLight ? 'bg-amber-100 text-amber-700' : 'bg-amber-500/25 text-amber-300'
-                      : isLight ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-slate-700 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
-                </button>
-              )}
               <button
                 type="button"
                 data-no-drag="true"
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
                   flushAutoSave();
                   minimizeToDock('right');
                 }}
@@ -1103,8 +1059,10 @@ export default function RoadmapNotesModal({
               <button
                 type="button"
                 data-no-drag="true"
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setIsFullscreen((f) => !f)}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => { e.stopPropagation(); setIsFullscreen((f) => !f); }}
                 title={isFullscreen ? 'Restore' : 'Maximize'}
                 aria-label={isFullscreen ? 'Restore Roadmap Notes' : 'Maximize Roadmap Notes'}
                 className={`p-1 rounded-md transition-colors cursor-pointer ${
@@ -1118,8 +1076,11 @@ export default function RoadmapNotesModal({
               <button
                 type="button"
                 data-no-drag="true"
+                onMouseDown={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => {
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
                   flushAutoSave();
                   saveCurrentRect();
                   onClose();
@@ -1639,21 +1600,54 @@ export default function RoadmapNotesModal({
         </div>
         </div>
 
-        {/* Interactive Resize Handles (Right, Bottom, Bottom-Right Corner — desktop / overlay only) */}
+        {/* All 8 Resize Handles (4 edges + 4 corners — desktop / overlay only) */}
         {!isFullscreen && !isMobileModal && (
           <>
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-r', e)}
-              title="Drag to resize width"
-              className="block absolute top-10 bottom-5 right-0 w-2.5 cursor-ew-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-n', e)}
+              title="Drag top edge to resize height"
+              className="block absolute top-0 left-5 right-5 h-1.5 cursor-ns-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
             />
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-b', e)}
-              title="Drag to resize height"
-              className="block absolute left-4 right-5 bottom-0 h-2.5 cursor-ns-resize z-30 touch-none hover:bg-blue-400/35 transition-colors"
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-s', e)}
+              title="Drag bottom edge to resize height"
+              className="block absolute left-5 right-5 bottom-0 h-2 cursor-ns-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
             />
             <div
-              onPointerDown={(e) => startWindowInteraction('resize-br', e)}
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-w', e)}
+              title="Drag left edge to resize width"
+              className="block absolute top-5 bottom-5 left-0 w-2 cursor-ew-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-e', e)}
+              title="Drag right edge to resize width"
+              className="block absolute top-5 bottom-5 right-0 w-2 cursor-ew-resize z-20 touch-none hover:bg-blue-400/35 transition-colors"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-nw', e)}
+              title="Drag corner to resize"
+              className="block absolute top-0 left-0 w-4 h-4 cursor-nwse-resize z-30 touch-none"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-ne', e)}
+              title="Drag corner to resize"
+              className="block absolute top-0 right-0 w-4 h-4 cursor-nesw-resize z-30 touch-none"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-sw', e)}
+              title="Drag corner to resize"
+              className="block absolute bottom-0 left-0 w-4 h-4 cursor-nesw-resize z-30 touch-none"
+            />
+            <div
+              data-no-drag="true"
+              onPointerDown={(e) => startWindowInteraction('resize-se', e)}
               title="Drag corner to resize Roadmap Notes"
               className="flex items-end justify-end p-1 absolute right-0 bottom-0 w-6 h-6 cursor-nwse-resize z-40 touch-none group"
             >

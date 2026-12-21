@@ -191,7 +191,19 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const payload = await request.json();
+    const rawPayload = await request.text();
+    if (!rawPayload || !rawPayload.trim()) {
+      return NextResponse.json({ error: 'Empty request body' }, { status: 400 });
+    }
+    let payload: any;
+    try {
+      payload = JSON.parse(rawPayload);
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
+    if (!payload || typeof payload !== 'object') {
+      return NextResponse.json({ error: 'Invalid request payload' }, { status: 400 });
+    }
     const {
       data: body,
       lastModified: incomingLastModified,
