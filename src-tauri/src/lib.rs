@@ -5148,8 +5148,13 @@ mod native_sleep {
         }
     }
 
+    static SLEEP_WP_PAINT_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static SLEEP_WP_ERASE_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
     unsafe fn build_bg_cache(hwnd: HWND, mw: i32, mh: i32) {
         free_bg_cache();
+        SLEEP_WP_PAINT_LOG_COUNT.store(0, Ordering::Relaxed);
+        SLEEP_WP_ERASE_LOG_COUNT.store(0, Ordering::Relaxed);
         ensure_gdiplus();
         let screen_dc = GetDC(Some(hwnd));
         let mem_dc = CreateCompatibleDC(Some(screen_dc));
@@ -5193,13 +5198,17 @@ mod native_sleep {
                         let crop_h = fh / scale;
                         let src_x = (siw - crop_w) * 0.5;
                         let src_y = (sih - crop_h) * 0.5;
-                        let _ = GdipDrawImageRectRect(
+                        let draw_status = GdipDrawImageRectRect(
                             gfx, img, 0.0, 0.0, fw, fh, src_x, src_y, crop_w, crop_h,
                             2, // UnitPixel
                             std::ptr::null(), std::ptr::null(), std::ptr::null(),
                         );
-                        decoded_ok = true;
-                        sleep_log(&format!("[sleep] decoded lock wallpaper ({source_kind}): {} ({iw}x{ih}, {size_bytes}B)", path.display()));
+                        if draw_status == 0 {
+                            decoded_ok = true;
+                            sleep_log(&format!("[sleep] decoded lock wallpaper ({source_kind}): {} ({iw}x{ih}, {size_bytes}B)", path.display()));
+                        } else {
+                            sleep_log(&format!("[sleep-wp] GdipDrawImageRectRect FAILED status={draw_status} ({source_kind}): {}", path.display()));
+                        }
                     }
                     let _ = GdipDisposeImage(img);
                 } else {
@@ -5248,10 +5257,19 @@ mod native_sleep {
             }
             let _ = GdipDeleteGraphics(gfx);
         }
+        let _ = windows::Win32::Graphics::Gdi::GdiFlush();
 
         if let Ok(mut g) = bg_cache_store().lock() {
             *g = Some((mem_dc.0 as isize, mem_bmp.0 as isize));
         }
+        sleep_log(&format!(
+            "[sleep-wp] hbitmap ready {}x{} bmp={:?} dc={:?} valid={}",
+            mw.max(1),
+            mh.max(1),
+            mem_bmp.0,
+            mem_dc.0,
+            !mem_bmp.is_invalid() && !mem_dc.is_invalid()
+        ));
     }
 
     unsafe fn draw_rounded_rect(gfx: *mut c_void, r: FRect, radius: f32, fill: u32, border: u32, border_w: f32) {
@@ -5650,13 +5668,28 @@ mod native_sleep {
 
         if let Ok(bg_guard) = bg_cache_store().lock() {
             let has_bg = bg_guard.is_some();
-            if let Some((bg_dc_raw, _)) = *bg_guard {
+            let mut blitted_ok = false;
+            if let Some((bg_dc_raw, bg_bmp_raw)) = *bg_guard {
                 let bg_dc = HDC(bg_dc_raw as *mut c_void);
-                let _ = BitBlt(frame_dc, 0, 0, mw, mh, Some(bg_dc), 0, 0, SRCCOPY);
+                let bg_bmp = HBITMAP(bg_bmp_raw as *mut c_void);
+                blitted_ok = BitBlt(frame_dc, 0, 0, mw, mh, Some(bg_dc), 0, 0, SRCCOPY).is_ok();
+                if !blitted_ok && bg_dc_raw == 0 && !bg_bmp.is_invalid() {
+                    // Fallback: select persistent cached HBITMAP into a temp DC only when no bg_dc holds it
+                    let tmp_dc = CreateCompatibleDC(Some(hdc));
+                    let prev_tmp = SelectObject(tmp_dc, bg_bmp.into());
+                    blitted_ok = BitBlt(frame_dc, 0, 0, mw, mh, Some(tmp_dc), 0, 0, SRCCOPY).is_ok();
+                    let _ = SelectObject(tmp_dc, prev_tmp);
+                    let _ = DeleteDC(tmp_dc);
+                }
+                if !blitted_ok {
+                    sleep_log(&format!("[sleep-wp] BitBlt FAILED gle={:?}", windows::Win32::Foundation::GetLastError()));
+                }
             }
-            static PAINT_LOGGED: AtomicBool = AtomicBool::new(false);
-            if !PAINT_LOGGED.swap(true, Ordering::Relaxed) {
-                sleep_log(&format!("[sleep] first paint_frame wallpaper {mw}x{mh} dpi={s:.2} has_bg={has_bg}"));
+            let cnt = SLEEP_WP_PAINT_LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+            if cnt < 5 {
+                sleep_log(&format!("[sleep-wp] WM_PAINT blitted #{cnt} {mw}x{mh} dpi={s:.2} has_bg={has_bg} ok={blitted_ok}"));
+            } else if !has_bg || !blitted_ok {
+                sleep_log(&format!("[sleep-wp] WM_PAINT issue {mw}x{mh} has_bg={has_bg} ok={blitted_ok}"));
             }
         }
         let _ = BitBlt(hdc, 0, 0, mw, mh, Some(frame_dc), 0, 0, SRCCOPY);
@@ -5868,7 +5901,15 @@ mod native_sleep {
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
-            WM_ERASEBKGND => LRESULT(1),
+            WM_ERASEBKGND => {
+                if NATIVE_SLEEP_HWND.load(Ordering::Relaxed) == (hwnd.0 as isize) {
+                    let cnt = SLEEP_WP_ERASE_LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+                    if cnt < 5 {
+                        sleep_log(&format!("[sleep-wp] WM_ERASEBKGND skipped #{cnt}"));
+                    }
+                }
+                LRESULT(1)
+            }
             WM_SETCURSOR => {
                 let hit = SLEEP_HOVER_ID.load(Ordering::Relaxed);
                 let cur_id = if hit == HIT_PASS_BOX {

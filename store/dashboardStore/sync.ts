@@ -4,6 +4,7 @@ import { getSyncToken, getSyncLastModified, setSyncLastModified, mergeDailyTimes
 import { DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 import {
   applyDotUpdatesToObject,
+  detectRefreshWipeConflict,
   flattenQueuedUpdates,
   isSettingsSyncFrozen,
   readSettingsOfflineQueue,
@@ -888,6 +889,20 @@ export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
       try { localState = JSON.parse(localStr).state || {}; } catch {}
     }
 
+    // Block silent full-wipe overwrites on boot-recovery reconcile too
+    const refreshConflict = detectRefreshWipeConflict(
+      localState,
+      cloudState,
+      Number(json.lastModified || 0),
+    );
+    if (refreshConflict) {
+      lastSavedValue = localStr;
+      lastSyncedPayloadHash = computeStablePayloadHash(localStr);
+      hasHydratedFromCloud = true;
+      hasCloudStoreSynced = true;
+      return false;
+    }
+
     setSyncingFromCloud(true);
     try {
       const currentState = useDashboardStore.getState();
@@ -1185,6 +1200,19 @@ export const fileStorage = createJSONStorage(() => ({
               if (localDataStr) { try { localState = JSON.parse(localDataStr).state || {}; } catch (e) { } }
 
               const cloudState = json.data.state;
+              // Block silent wipe-to-default overwrites on page/app refresh (shows 10s non-blocking widget)
+              const refreshConflict = detectRefreshWipeConflict(
+                localState,
+                cloudState,
+                Number(json.lastModified || 0),
+              );
+              if (refreshConflict) {
+                lastSavedValue = localDataStr;
+                lastSyncedPayloadHash = computeStablePayloadHash(localDataStr);
+                hasCloudStoreSynced = true;
+                hasHydratedFromCloud = true;
+                return localDataStr;
+              }
               const hasExistingUserActivity =
                 Object.keys(cloudState.history || {}).length > 0 ||
                 Object.keys(cloudState.dailyTimes || {}).length > 0 ||

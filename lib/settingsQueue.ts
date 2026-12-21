@@ -46,15 +46,19 @@ let syncFrozen = false;
 let pendingConflict: SettingsConflictSnapshot | null = null;
 const conflictListeners = new Set<(c: SettingsConflictSnapshot | null) => void>();
 
-let applyLocalResolvedHandler: ((updates: Record<string, any>, lastModified: number) => void) | null = null;
-let applyCloudResolvedHandler: ((cloudData: Record<string, any>, lastModified: number) => void) | null = null;
+const applyLocalResolvedHandlers: Array<(updates: Record<string, any>, lastModified: number) => void> = [];
+const applyCloudResolvedHandlers: Array<(cloudData: Record<string, any>, lastModified: number) => void> = [];
 
 export function registerConflictResolutionHandlers(handlers: {
   applyLocal?: (updates: Record<string, any>, lastModified: number) => void;
   applyCloud?: (cloudData: Record<string, any>, lastModified: number) => void;
 }) {
-  if (handlers.applyLocal) applyLocalResolvedHandler = handlers.applyLocal;
-  if (handlers.applyCloud) applyCloudResolvedHandler = handlers.applyCloud;
+  if (handlers.applyLocal && !applyLocalResolvedHandlers.includes(handlers.applyLocal)) {
+    applyLocalResolvedHandlers.push(handlers.applyLocal);
+  }
+  if (handlers.applyCloud && !applyCloudResolvedHandlers.includes(handlers.applyCloud)) {
+    applyCloudResolvedHandlers.push(handlers.applyCloud);
+  }
 }
 
 export function isSettingsSyncFrozen(): boolean {
@@ -203,6 +207,138 @@ function isEmptyLike(val: any): boolean {
   return false;
 }
 
+const KNOWN_SETTING_DEFAULTS: Record<string, any> = {
+  wallpaper: '/wallpapers/naruto.webp',
+  theme: 'dark',
+  clockStyle: 'default',
+  fontFamily: 'Inter',
+  activeTheme: 'default',
+  panicShortcutKey: 'ctrl+z',
+  focusShortcutKey: 'ctrl+h',
+  idleThresholdMins: 15,
+  idleCooldownMins: 5,
+  quoteDisplayDurationSecs: 0,
+  idleQuoteSource: 'both',
+  useDefaultQuotes: true,
+  useCustomQuotes: false,
+  enableAlarmSound: true,
+  enableAlarmVibration: false,
+  idleOverlayEnabled: false,
+  timerCompleteQuoteEnabled: false,
+  intervalQuoteEnabled: false,
+  alarmVolume: 1,
+  soundEffectVolume: 0.5,
+  dashboardScale: 1,
+  mobileDashboardScale: 1,
+  dockScale: 1,
+};
+
+const NESTED_COMPARE_SECTIONS = new Set([
+  'generalSettings',
+  'displaySettings',
+  'hideConfig',
+  'mobileHideConfig',
+  'clockOffsets',
+  'widgetOffsets',
+  'lockedWidgets',
+]);
+
+const TRANSIENT_COMPARE_KEYS = new Set([
+  '_hasHydrated',
+  'lastModified',
+  'timerEndAt',
+  'timerPausedLeft',
+  'timerInitialMins',
+  'timerDeviceId',
+  'timerLastSavedChunks',
+  'timerLastAlertedChunks',
+  'timerLastUpdated',
+  'stopwatchStartTime',
+  'stopwatchDeviceId',
+  'stopwatchLastSavedChunks',
+  'activeTaskId',
+  'activeTaskTitle',
+  'history',
+  'dailyTimes',
+  'countdowns',
+  'deadlines',
+  'syntheticDeadlines',
+  'tasks',
+  'tomorrowTasks',
+  'notes',
+  'roadmaps',
+  'timetableGrid',
+  'timetableColors',
+  'weekdayTimes',
+  'weekendTimes',
+  'isQuotePopupOpen',
+  'currentQuote',
+  'awayFromFocusStartedAt',
+  'snoozedUntil',
+  'isTaskManagerOpen',
+  'isStatsOpen',
+  'isTasksModalOpen',
+  'isTimetableModalOpen',
+  'isLeaderboardModalOpen',
+  'timerTrigger',
+  'isNotesOpen',
+  'isPlansOpen',
+  'isTimetableOpen',
+  'isDayStartModalOpen',
+  'isVideoMuted',
+  'isVideoPlaying',
+  'isSettingsOpen',
+  'isStopwatchOpen',
+  'isAlarmPlaying',
+  'isTimerIntervalRinging',
+  'isStopwatchIntervalRinging',
+  'timerDeadmanActive',
+  'stopwatchDeadmanActive',
+  'isTourOpen',
+  'isNewsOpen',
+  'isGrindBotOpen',
+  'settingsActiveTab',
+  'connectInitialTab',
+  'isHidden',
+  'isPanicHidden',
+  'isDemoMode',
+  'demoDisplayName',
+  'demoExpiresAt',
+  'userGroups',
+  'selectedGroupId',
+  'viewingFriend',
+]);
+
+function isDefaultOrEmptyValue(key: string, val: any): boolean {
+  if (isEmptyLike(val)) return true;
+  const base = key
+    .replace(/^generalSettings\./, '')
+    .replace(/^displaySettings\./, '');
+  if (base in KNOWN_SETTING_DEFAULTS) {
+    return areValuesEqual(val, KNOWN_SETTING_DEFAULTS[base]);
+  }
+  return false;
+}
+
+function flattenSettingsForCompare(
+  obj: Record<string, any> | null | undefined,
+): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, v] of Object.entries(obj)) {
+    if (TRANSIENT_COMPARE_KEYS.has(k) || typeof v === 'function') continue;
+    if (NESTED_COMPARE_SECTIONS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [subK, subV] of Object.entries(v)) {
+        if (typeof subV === 'function' || TRANSIENT_COMPARE_KEYS.has(subK)) continue;
+        out[`${k}.${subK}`] = subV;
+      }
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function humanizeSettingKey(dotKey: string): string {
   const stripped = dotKey
     .replace(/^generalSettings\./, '')
@@ -343,7 +479,12 @@ export function buildSettingsConflictSnapshot(
     const cloudValue = getNestedValue(cloudData, key);
     if (areValuesEqual(localValue, cloudValue)) continue;
 
-    const overwriteRisk = !isEmptyLike(cloudValue) && isEmptyLike(localValue);
+    // Bi-directional wipe detection (defaults or empty wiping populated settings in either direction)
+    const localWipingCloud =
+      !isDefaultOrEmptyValue(key, cloudValue) && isDefaultOrEmptyValue(key, localValue);
+    const cloudWipingLocal =
+      !isDefaultOrEmptyValue(key, localValue) && isDefaultOrEmptyValue(key, cloudValue);
+    const overwriteRisk = localWipingCloud || cloudWipingLocal;
     if (cloudMovedSinceLocalEdit || overwriteRisk) {
       diffs.push({
         key,
@@ -368,6 +509,72 @@ export function buildSettingsConflictSnapshot(
     sentSerialized,
     notice: notice || null,
   };
+}
+
+/**
+ * Guards page/app refresh & startup cloud hydration against silent full-wipe overwrites
+ * (e.g., Cloud defaults/empty overwriting populated Local settings OR vice versa).
+ * Uses the exact same `isFullWipeConflict` threshold so routine edits stay silent.
+ */
+export function detectRefreshWipeConflict(
+  localState: Record<string, any> | null | undefined,
+  cloudState: Record<string, any> | null | undefined,
+  cloudLastModified: number,
+  notice?: string | null,
+): SettingsConflictSnapshot | null {
+  if (typeof window === 'undefined' || isDemoSessionActive()) return null;
+  if (!localState || !cloudState) return null;
+
+  const flatLocal = flattenSettingsForCompare(localState);
+  const flatCloud = flattenSettingsForCompare(cloudState);
+  const allKeys = new Set([...Object.keys(flatLocal), ...Object.keys(flatCloud)]);
+  const diffs: ConflictFieldDiff[] = [];
+  const localUpdates: Record<string, any> = {};
+
+  for (const key of allKeys) {
+    const base = key
+      .replace(/^generalSettings\./, '')
+      .replace(/^displaySettings\./, '');
+    if (ROUTINE_EXCLUDED_CONFLICT_KEYS.has(base) || base.startsWith('widgetPositions.')) continue;
+
+    const hasLocal = key in flatLocal;
+    const hasCloud = key in flatCloud;
+    const localValue = hasLocal ? flatLocal[key] : undefined;
+    const cloudValue = hasCloud ? flatCloud[key] : undefined;
+    if (areValuesEqual(localValue, cloudValue)) continue;
+
+    // Only flag fields where cloud would revert a populated/customized local setting to default/empty
+    // (never treat a brand-new empty local device adopting populated cloud settings as a wipe!).
+    const cloudWipingLocal =
+      !isDefaultOrEmptyValue(key, localValue) && isDefaultOrEmptyValue(key, cloudValue);
+    if (cloudWipingLocal) {
+      diffs.push({
+        key,
+        label: humanizeSettingKey(key),
+        localValue,
+        cloudValue,
+        reason: 'overwrite_risk',
+      });
+      localUpdates[key] = localValue;
+    }
+  }
+
+  if (!isFullWipeConflict(diffs)) return null;
+
+  const snapshot: SettingsConflictSnapshot = {
+    id: `refresh_conflict_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    diffs,
+    cloudLastModified: Number.isFinite(cloudLastModified) ? cloudLastModified : 0,
+    localUpdatedAt: Number(localState.lastModified || Date.now()),
+    cloudData: cloudState,
+    localUpdates,
+    sentSerialized: [],
+    notice:
+      notice ||
+      'Refresh blocked a potential reset to defaults. Review your local vs. cloud settings before applying.',
+  };
+  emitConflict(snapshot);
+  return snapshot;
 }
 
 function savePreConflictBackup(payload: Record<string, any>) {
@@ -430,7 +637,7 @@ export async function commitSettingsConflictChoice(
     });
     pruneAcknowledgedItems(snapshot.sentSerialized);
     localStorage.setItem('dashboard_last_modified', String(snapshot.cloudLastModified));
-    applyCloudResolvedHandler?.(snapshot.cloudData, snapshot.cloudLastModified);
+    applyCloudResolvedHandlers.forEach((fn) => fn(snapshot.cloudData, snapshot.cloudLastModified));
     emitConflict(null);
     return { ok: true };
   }
@@ -493,7 +700,7 @@ export async function commitSettingsConflictChoice(
     const newLm = Number(json?.lastModified || Date.now());
     localStorage.setItem('dashboard_last_modified', String(newLm));
     pruneAcknowledgedItems(snapshot.sentSerialized);
-    applyLocalResolvedHandler?.(snapshot.localUpdates, newLm);
+    applyLocalResolvedHandlers.forEach((fn) => fn(snapshot.localUpdates, newLm));
     emitConflict(null);
     return { ok: true };
   } catch {

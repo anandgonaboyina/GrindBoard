@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { createDemoAwareStorage, DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 import {
     appendSettingsDelta,
+    detectRefreshWipeConflict,
     flushSettingsOfflineQueue,
     isSettingsSyncFrozen,
     readSettingsOfflineQueue,
@@ -198,6 +199,20 @@ export const useSettingsStore = create<SettingsState>()(
                             if (json.success && json.data) {
                                 const cloudModified = Number(json.data.lastModified || 0);
                                 const localModified = Number(get().lastModified || 0);
+                                const localSnapshot = {
+                                    wallpaper: get().wallpaper,
+                                    theme: get().theme,
+                                    hideConfig: get().hideConfig,
+                                    lastModified: localModified,
+                                };
+                                const blockedByWipeGuard = detectRefreshWipeConflict(
+                                    localSnapshot,
+                                    json.data,
+                                    cloudModified,
+                                );
+                                if (blockedByWipeGuard) {
+                                    return;
+                                }
 
                                 if (!hasPendingQueue && !hasUserMutatedSettings) {
                                     applyCloudSettings(json.data);
