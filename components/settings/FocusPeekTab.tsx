@@ -116,14 +116,6 @@ export default React.memo(function FocusPeekTab({ setInfoModalKey, showAlertModa
             <strong className="text-blue-300">Mobile Triggers:</strong> Tap the <strong className="text-white font-bold">Eye Icon</strong> on the right edge of your screen! To exit, tap the <strong className="text-white font-bold">Lock Icon</strong> at the bottom (or use the PC shortcut again).
           </p>
         </div>
-        <div className="w-full h-px bg-blue-500/20 my-0.5" />
-        <div className="flex gap-2 items-start">
-          <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
-          <p className="text-[9px] md:text-[10px] text-orange-200/90 leading-relaxed break-words">
-            <strong className="text-orange-300">Desktop Warning:</strong> <strong>Alt + F4</strong> to shutdown <strong>does not work</strong> directly while focused on the desktop wallpaper layer. <br />
-            <span className="text-white/70 italic mt-0.5 inline-block">Tip: Click the Windows button first, then press Alt + F4.</span>
-          </p>
-        </div>
       </div>
 
       {/* SECTION 1: VISIBILITY SHORTCUTS & PEEK MODE */}

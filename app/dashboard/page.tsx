@@ -380,7 +380,7 @@ export default function Dashboard() {
             title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
             aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
             style={{ bottom: isMobile ? '152px' : '226px' }}
-            className={`fixed left-1/2 -translate-x-1/2 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-xl transition-all cursor-pointer pointer-events-auto text-[11px] font-semibold ${
+            className={`fixed left-1/2 -translate-x-1/2 z-[40] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-xl transition-all cursor-pointer pointer-events-auto text-[11px] font-semibold ${
               hideDesktopIcons
                 ? 'bg-sky-500/25 border-sky-400/50 text-sky-100 hover:bg-sky-500/35'
                 : 'bg-black/55 border-white/20 text-white/90 hover:bg-black/75'

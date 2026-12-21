@@ -4639,10 +4639,6 @@ fn wake_from_sleep_to_dashboard(app: &AppHandle) {
 #[serde(rename_all = "camelCase")]
 struct LockWallpaperConfigDisk {
     #[serde(default)]
-    custom_path: Option<String>,
-    #[serde(default)]
-    has_custom_wallpaper: bool,
-    #[serde(default)]
     quotes_enabled: bool,
     #[serde(default = "default_quote_pos")]
     quote_position: String,
@@ -4694,118 +4690,8 @@ mod lock_wallpaper {
     }
 
     pub fn active_wallpaper_path() -> Option<(PathBuf, String)> {
-        let cfg = load_config();
-        if cfg.has_custom_wallpaper {
-            if let Some(raw) = cfg.custom_path {
-                let p = PathBuf::from(&raw);
-                let exists = p.is_file();
-                sleep_log(&format!("[sleep] wallpaper config custom_path={raw} exists={exists}"));
-                if exists {
-                    return Some((p, "custom".to_string()));
-                }
-                sleep_log("[sleep] custom lock wallpaper file missing on disk -> falling back to bundled default");
-            } else {
-                sleep_log("[sleep] hasCustomWallpaper=true but customPath is empty -> falling back to bundled default");
-            }
-        } else {
-            sleep_log("[sleep] no custom lock wallpaper configured -> using bundled default");
-        }
         default_wallpaper_path().map(|p| (p, "default".to_string()))
     }
-
-    pub fn remove_old_custom_files() {
-        if let Some(dir) = grindboard_app_dir() {
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    if name.starts_with("lock-wallpaper.") {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-        fn val(b: u8) -> Option<u8> {
-            match b {
-                b'A'..=b'Z' => Some(b - b'A'),
-                b'a'..=b'z' => Some(b - b'a' + 26),
-                b'0'..=b'9' => Some(b - b'0' + 52),
-                b'+' => Some(62),
-                b'/' => Some(63),
-                _ => None,
-            }
-        }
-        let clean: Vec<u8> = input
-            .bytes()
-            .filter(|b| !b.is_ascii_whitespace())
-            .collect();
-        if clean.is_empty() {
-            return Err("Empty image data.".to_string());
-        }
-        let mut out = Vec::with_capacity((clean.len() * 3) / 4);
-        let mut i = 0;
-        while i + 3 < clean.len() {
-            let a = val(clean[i]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
-            let b = val(clean[i + 1]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
-            out.push((a << 2) | (b >> 4));
-            if clean[i + 2] != b'=' {
-                let c = val(clean[i + 2]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
-                out.push(((b & 0x0F) << 4) | (c >> 2));
-                if clean[i + 3] != b'=' {
-                    let d = val(clean[i + 3]).ok_or_else(|| "Invalid base64 image data.".to_string())?;
-                    out.push(((c & 0x03) << 6) | d);
-                }
-            }
-            i += 4;
-        }
-        Ok(out)
-    }
-}
-
-#[tauri::command]
-fn get_lock_wallpaper_status() -> LockWallpaperConfigDisk {
-    lock_wallpaper::load_config()
-}
-
-#[tauri::command]
-fn save_lock_wallpaper(data_base64: String, ext: String) -> Result<String, String> {
-    let bytes = lock_wallpaper::decode_base64(&data_base64)?;
-    if bytes.len() > 25 * 1024 * 1024 {
-        return Err("Lock screen wallpaper exceeds 25 MB limit.".to_string());
-    }
-    let clean_ext = match ext.to_ascii_lowercase().as_str() {
-        "png" => "png",
-        "jpg" | "jpeg" => "jpeg",
-        "webp" => "webp",
-        "bmp" => "bmp",
-        _ => "png",
-    };
-    let dir = grindboard_app_dir()
-        .ok_or_else(|| "Could not resolve local app data directory.".to_string())?;
-    let _ = std::fs::create_dir_all(&dir);
-    lock_wallpaper::remove_old_custom_files();
-    let dest = dir.join(format!("lock-wallpaper.{clean_ext}"));
-    atomic_write_bytes(&dest, &bytes)
-        .map_err(|e| format!("Failed saving lock wallpaper: {e}"))?;
-    let mut cfg = lock_wallpaper::load_config();
-    cfg.custom_path = Some(dest.to_string_lossy().to_string());
-    cfg.has_custom_wallpaper = true;
-    lock_wallpaper::save_config(&cfg);
-    sleep_log(&format!("[sleep] saved custom lock wallpaper to {} ({} bytes)", dest.display(), bytes.len()));
-    Ok(dest.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-fn clear_lock_wallpaper() -> Result<(), String> {
-    lock_wallpaper::remove_old_custom_files();
-    let mut cfg = lock_wallpaper::load_config();
-    cfg.custom_path = None;
-    cfg.has_custom_wallpaper = false;
-    lock_wallpaper::save_config(&cfg);
-    sleep_log("[sleep] cleared custom lock wallpaper (reverted to bundled default)");
-    Ok(())
 }
 
 #[tauri::command]
@@ -7075,9 +6961,6 @@ pub fn run() {
             set_hide_desktop_icons,
             set_desktop_widget_rects,
             sync_fast_unlock_verifier,
-            save_lock_wallpaper,
-            clear_lock_wallpaper,
-            get_lock_wallpaper_status,
             sync_lock_screen_prefs,
             list_installed_apps,
             pick_local_app_file,

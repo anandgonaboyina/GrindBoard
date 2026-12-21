@@ -608,7 +608,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                   </div>
 
                   <p className="text-[8.5px] text-white/45 pt-1 border-t border-white/10">
-                    Lock Screen Wallpaper has moved to <span className="text-sky-300 font-semibold">Wallpaper</span> settings. Fast Unlock (account password) is managed in <span className="text-sky-300 font-semibold">Account → Profile</span>.
+                    Fast Unlock (account password) is managed in <span className="text-sky-300 font-semibold">Account → Profile</span>.
                   </p>
                 </div>
               )}

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, AppWindow, X, FolderOpen, Search, RotateCcw, Check } from 'lucide-react';
 import Tooltip from './Tooltip';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
@@ -80,6 +81,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     const [loadingApps, setLoadingApps] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [toastMsg, setToastMsg] = useState<string | null>(null);
+    const [portalReady, setPortalReady] = useState(false);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const iconRequestedRef = useRef<Set<string>>(new Set());
 
@@ -91,6 +93,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     };
 
     useEffect(() => {
+        setPortalReady(true);
         const desktop = isTauriDesktop();
         setIsTauri(desktop);
         setHiddenDefaults(readHiddenDefaultApps());
@@ -98,6 +101,58 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
             setCustomApps(readCustomDockApps());
         }
     }, []);
+
+    // Preload installed apps + ALL cached Windows icons on Tauri startup (non-blocking batches)
+    // so both the App Picker and Navbar display real icons immediately without requiring a refresh.
+    useEffect(() => {
+        if (!isTauri) return;
+        let cancelled = false;
+        const preloadIcons = async (apps: InstalledAppShortcut[]) => {
+            const pending = apps.filter((a) => a.path && !iconRequestedRef.current.has(a.path));
+            const batchSize = 6;
+            for (let i = 0; i < pending.length && !cancelled; i += batchSize) {
+                const slice = pending.slice(i, i + batchSize);
+                slice.forEach((a) => iconRequestedRef.current.add(a.path));
+                const results = await Promise.all(
+                    slice.map(async (app) => {
+                        try {
+                            const uri = await tauriInvoke<string | null>('get_app_icon_cached', { path: app.path });
+                            return [app.path, uri || null] as const;
+                        } catch {
+                            return [app.path, null] as const;
+                        }
+                    }),
+                );
+                if (cancelled) return;
+                setIconMap((prev) => {
+                    const next = { ...prev };
+                    for (const [p, uri] of results) {
+                        next[p] = uri;
+                    }
+                    return next;
+                });
+            }
+        };
+
+        void (async () => {
+            const saved = readCustomDockApps();
+            if (saved.length > 0) {
+                await preloadIcons(saved);
+            }
+            try {
+                const list = await tauriInvoke<InstalledAppShortcut[]>('list_installed_apps');
+                if (cancelled || !Array.isArray(list)) return;
+                setInstalledApps(list);
+                await preloadIcons(list);
+            } catch (err) {
+                console.warn('[Dock] startup list_installed_apps preload failed:', err);
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [isTauri]);
 
     // Notify desktop hit-test sync immediately when picker opens/closes & focus search input cleanly
     useEffect(() => {
@@ -206,6 +261,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     const handleOpenPicker = async () => {
         setPickerOpen(true);
         setSearchQuery('');
+        if (installedApps.length > 0) return;
         setLoadingApps(true);
         try {
             const list = await tauriInvoke<InstalledAppShortcut[]>('list_installed_apps');
@@ -224,6 +280,12 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
             return;
         }
         saveCustomApps([...customApps, app]);
+        if (isTauriDesktop() && !(app.path in iconMap)) {
+            iconRequestedRef.current.add(app.path);
+            void tauriInvoke<string | null>('get_app_icon_cached', { path: app.path })
+                .then((uri) => setIconMap((prev) => ({ ...prev, [app.path]: uri || null })))
+                .catch(() => setIconMap((prev) => ({ ...prev, [app.path]: null })));
+        }
         setPickerOpen(false);
     };
 
@@ -496,10 +558,10 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                 )}
             </div>
 
-            {/* Installed Windows Apps Picker Modal (Tauri Only — Icon-First + Desktop Icons Safe) */}
-            {isTauri && pickerOpen && (
+            {/* Installed Windows Apps Picker Modal (Portaled above Desktop Icons toggle & widgets) */}
+            {isTauri && pickerOpen && portalReady && createPortal(
                 <div
-                    className="fixed inset-0 z-[99990] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 pointer-events-auto"
+                    className="fixed inset-0 z-[99995] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 pointer-events-auto"
                     data-desktop-interactive="true"
                     onClick={() => setPickerOpen(false)}
                     onKeyDown={(e) => {
@@ -646,7 +708,8 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                             </div>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body,
             )}
         </>
     );

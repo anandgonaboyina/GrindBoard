@@ -1,6 +1,6 @@
 [package]
 name = "grindboard-wallpaper"
-version = "2.3.0"
+version = "4.1.0"
 description = "GrindBoard Standalone Windows Desktop Wallpaper App"
 authors = ["Anand"]
 edition = "2021"

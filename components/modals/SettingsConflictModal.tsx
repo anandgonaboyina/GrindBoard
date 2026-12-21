@@ -146,12 +146,17 @@ export default function SettingsConflictModal() {
     : 0;
 
   return createPortal(
-    // Non-blocking floating side widget: pointer-events-none outside the card so dashboard stays clickable
-    <div className="fixed bottom-4 right-4 z-[99999] pointer-events-none flex flex-col items-end">
+    // Centered overlay modal (keeps action buttons safely above Windows taskbar and clickable when Desktop Icons are ON)
+    <div
+      data-desktop-interactive="true"
+      className="fixed inset-0 z-[99999] pointer-events-auto flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+    >
       <div
-        role="region"
+        role="dialog"
+        aria-modal="true"
         aria-labelledby="settings-conflict-title"
-        className="pointer-events-auto w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl border border-amber-500/45 bg-zinc-950/95 backdrop-blur-xl text-zinc-100 shadow-2xl overflow-hidden"
+        data-desktop-interactive="true"
+        className="pointer-events-auto w-full max-w-md max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-amber-500/45 bg-zinc-950/95 backdrop-blur-xl text-zinc-100 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-2.5 border-b border-zinc-800 px-3.5 py-2.5 bg-amber-500/10">
           <div className="flex items-start gap-2 min-w-0">
