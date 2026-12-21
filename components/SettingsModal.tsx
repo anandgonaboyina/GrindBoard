@@ -5,7 +5,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import {
   Menu, X, Settings as SettingsIcon, Sliders, MonitorPlay,
   RefreshCw, MessageSquare, Bell, EyeOff, Database, Globe,
-  BookOpen, Info, Newspaper, Loader2, Crown, Sparkles
+  BookOpen, Info, Newspaper, Loader2, Crown, Sparkles, Download
 } from 'lucide-react';
 import { useBillingStore } from '@/store/billingStore';
 import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
@@ -28,6 +28,8 @@ import WallpaperTab from './settings/WallpaperTab';
 import DataBackupTab from './settings/DataBackupTab';
 import QuotesTab from './settings/QuotesTab';
 import AboutTab from './settings/AboutTab';
+import { getInstalledAppVersion, type UpdateCheckDetail } from './StartupUpdateChecker';
+import pkgJson from '@/package.json';
 
 const TAB_LABELS: Record<string, string> = {
   preferences: 'Preferences',
@@ -38,6 +40,7 @@ const TAB_LABELS: Record<string, string> = {
   focus: 'Focus / Peek',
   data: 'Data & Backup',
   connect: 'Connect & Ranks',
+  update: 'Update App',
   about: 'About Developer',
 };
 
@@ -67,6 +70,25 @@ export default function SettingsModal() {
   const [isUserManualOpen, setIsUserManualOpen] = useState(false);
   const [infoModalKey, setInfoModalKey] = useState<string | null>(null);
   const [isRedirectingToRegister, setIsRedirectingToRegister] = useState(false);
+  const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [appVersion, setAppVersion] = useState(pkgJson.version);
+  const [updateCheckState, setUpdateCheckState] = useState<UpdateCheckDetail | null>(null);
+  useEffect(() => {
+    const dt = isTauriDesktop();
+    setIsDesktopApp(dt);
+    if (dt) {
+      void getInstalledAppVersion().then(setAppVersion);
+    }
+    const onResult = (ev: Event) => {
+      const detail = (ev as CustomEvent<UpdateCheckDetail>).detail;
+      if (detail) {
+        setUpdateCheckState(detail);
+        if (detail.currentVersion) setAppVersion(detail.currentVersion);
+      }
+    };
+    window.addEventListener('grindboard-update-check-result', onResult);
+    return () => window.removeEventListener('grindboard-update-check-result', onResult);
+  }, []);
   const isDemoUser = useDashboardStore((s) => s.isDemoMode);
   const billingEntitlement = useBillingStore((s) => s.userEntitlement);
   const fetchBillingPlans = useBillingStore((s) => s.fetchBillingPlans);
@@ -461,6 +483,24 @@ export default function SettingsModal() {
 
           <div className="my-1.5 border-t border-slate-800" />
 
+          {isDesktopApp && (
+            <button
+              type="button"
+              onClick={() => handleTabClick('update')}
+              className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
+                settingsActiveTab === 'update'
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40 shadow-sm'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Download className={`w-4 h-4 shrink-0 ${updateCheckState?.status === 'available' ? 'text-emerald-400 animate-bounce' : 'text-sky-400'}`} />
+                Update App
+              </span>
+              <span className="text-[10px] font-mono text-white/50">v{appVersion}</span>
+            </button>
+          )}
+
           <button
             onClick={() => handleTabClick('about')}
             className={`relative overflow-hidden group flex flex-row w-full items-center gap-2.5 px-2.5 py-2 rounded-xl transition-all ${
@@ -677,6 +717,55 @@ export default function SettingsModal() {
           <div className="relative flex-1 overflow-hidden flex flex-col min-h-0">
             <ScrollableWithArrows className="flex-1 p-3 sm:p-5 pb-10 h-full custom-scrollbar">
               {settingsActiveTab === 'connect' && <ConnectTab />}
+              {settingsActiveTab === 'update' && isDesktopApp && (
+                <div className="flex flex-col gap-4 max-w-xl">
+                  <div className="rounded-2xl border border-sky-400/30 bg-sky-500/10 p-5 flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300">
+                          <Download className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-base font-extrabold text-white">Desktop App Updates</h3>
+                          <p className="text-xs text-white/60">Installed version: <span className="font-mono text-sky-200">v{appVersion}</span></p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={updateCheckState?.status === 'checking'}
+                        onClick={() => window.dispatchEvent(new CustomEvent('grindboard-check-for-updates'))}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-4 py-2 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${updateCheckState?.status === 'checking' ? 'animate-spin' : ''}`} />
+                        <span>{updateCheckState?.status === 'checking' ? 'Checking…' : 'Check for Updates'}</span>
+                      </button>
+                    </div>
+
+                    {updateCheckState?.status === 'up-to-date' && (
+                      <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                        You&apos;re up to date on <strong>v{appVersion}</strong>.
+                      </div>
+                    )}
+                    {updateCheckState?.status === 'available' && (
+                      <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-100">
+                        <span>New version <strong>v{updateCheckState.version}</strong> is available!</span>
+                        <button
+                          type="button"
+                          onClick={() => window.dispatchEvent(new CustomEvent('grindboard-install-update'))}
+                          className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold px-3 py-1.5 cursor-pointer shrink-0"
+                        >
+                          Download &amp; Install
+                        </button>
+                      </div>
+                    )}
+                    {updateCheckState?.status === 'error' && (
+                      <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 break-words">
+                        Could not check right now: {updateCheckState.message || 'Offline or unreachable'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               {settingsActiveTab === 'preferences' && (
                 <PreferencesTab
                   setInfoModalKey={setInfoModalKey}

@@ -328,9 +328,12 @@ function flattenSettingsForCompare(
   for (const [k, v] of Object.entries(obj)) {
     if (TRANSIENT_COMPARE_KEYS.has(k) || typeof v === 'function') continue;
     if (NESTED_COMPARE_SECTIONS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) {
+      const isSettingsEnvelope = k === 'generalSettings' || k === 'displaySettings';
       for (const [subK, subV] of Object.entries(v)) {
         if (typeof subV === 'function' || TRANSIENT_COMPARE_KEYS.has(subK)) continue;
-        out[`${k}.${subK}`] = subV;
+        // Normalize generalSettings.*/displaySettings.* to base key so flat dashboard-storage
+        // matches nested GET /api/settings documents without false overwrite conflicts.
+        out[isSettingsEnvelope ? subK : `${k}.${subK}`] = subV;
       }
     } else {
       out[k] = v;
@@ -543,19 +546,28 @@ export function detectRefreshWipeConflict(
     const cloudValue = hasCloud ? flatCloud[key] : undefined;
     if (areValuesEqual(localValue, cloudValue)) continue;
 
-    // Only flag fields where cloud would revert a populated/customized local setting to default/empty
-    // (never treat a brand-new empty local device adopting populated cloud settings as a wipe!).
+    // Only flag fields where cloud EXPLICITLY holds a default/empty value overwriting a customized local value.
+    // Missing/undefined keys on the cloud doc are uninitialized fields (never a wipe!) — skipping them
+    // prevents false conflicts that freeze background DB saves.
+    if (!hasCloud || cloudValue === undefined) continue;
     const cloudWipingLocal =
       !isDefaultOrEmptyValue(key, localValue) && isDefaultOrEmptyValue(key, cloudValue);
+    // Keep the exact cloud path when writing back to PATCH /api/settings so Settings doc updates cleanly
+    const writeKey =
+      cloudState.generalSettings && key in cloudState.generalSettings
+        ? `generalSettings.${key}`
+        : cloudState.displaySettings && key in cloudState.displaySettings
+          ? `displaySettings.${key}`
+          : key;
     if (cloudWipingLocal) {
       diffs.push({
-        key,
+        key: writeKey,
         label: humanizeSettingKey(key),
         localValue,
         cloudValue,
         reason: 'overwrite_risk',
       });
-      localUpdates[key] = localValue;
+      localUpdates[writeKey] = localValue;
     }
   }
 
@@ -702,6 +714,7 @@ export async function commitSettingsConflictChoice(
     pruneAcknowledgedItems(snapshot.sentSerialized);
     applyLocalResolvedHandlers.forEach((fn) => fn(snapshot.localUpdates, newLm));
     emitConflict(null);
+    window.dispatchEvent(new CustomEvent('app_sync_now'));
     return { ok: true };
   } catch {
     return { ok: false, error: 'Network error while saving. Local edits and queue were kept safe.' };

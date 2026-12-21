@@ -2,33 +2,18 @@
 
 import React, { useEffect, useState, memo } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { BadgeCheck, Send, Briefcase, Heart, Sparkles, Coffee, Music2, Mail, RefreshCw } from 'lucide-react';
+import { BadgeCheck, Send, Briefcase, Heart, Sparkles, Coffee, Music2, Mail } from 'lucide-react';
 import { GRINDBOARD_UPI_ID } from '@/lib/billingClient';
-import { isTauriDesktop } from '@/lib/desktopOverlay';
+import { getInstalledAppVersion } from '@/components/StartupUpdateChecker';
 import pkgJson from '@/package.json';
 
 export default memo(function AboutTab() {
   const upiId = GRINDBOARD_UPI_ID;
   const [donationAmount, setDonationAmount] = useState<number | null>(100);
-  const [isDesktop, setIsDesktop] = useState(false);
-  const [updateCheckStatus, setUpdateCheckStatus] = useState<string>('');
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [appVersion, setAppVersion] = useState(pkgJson.version);
 
   useEffect(() => {
-    setIsDesktop(isTauriDesktop());
-    const onResult = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ status?: string; version?: string; message?: string }>).detail || {};
-      setCheckingUpdate(false);
-      if (detail.status === 'available') {
-        setUpdateCheckStatus(`Update v${detail.version} found!`);
-      } else if (detail.status === 'up-to-date') {
-        setUpdateCheckStatus(`Up to date (v${detail.version || pkgJson.version})`);
-      } else {
-        setUpdateCheckStatus('Offline or unreachable');
-      }
-    };
-    window.addEventListener('grindboard-update-check-result', onResult);
-    return () => window.removeEventListener('grindboard-update-check-result', onResult);
+    void getInstalledAppVersion().then(setAppVersion);
   }, []);
 
 
@@ -89,28 +74,9 @@ export default memo(function AboutTab() {
           <div className="absolute -top-20 -right-20 w-64 h-64 bg-blue-500/20 blur-[60px] rounded-full pointer-events-none" />
           <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-purple-500/20 blur-[60px] rounded-full pointer-events-none" />
 
-          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-20">
-            {isDesktop && (
-              <button
-                type="button"
-                disabled={checkingUpdate}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCheckingUpdate(true);
-                  setUpdateCheckStatus('Checking…');
-                  window.dispatchEvent(new CustomEvent('grindboard-check-for-updates'));
-                }}
-                className="inline-flex items-center gap-1 bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 rounded-full px-2 py-0.5 text-[7.5px] md:text-[8.5px] font-bold text-sky-200 uppercase tracking-wider cursor-pointer disabled:opacity-50"
-                title={updateCheckStatus || 'Check for desktop app updates'}
-              >
-                <RefreshCw className={`w-2.5 h-2.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                <span>{checkingUpdate ? 'Checking' : updateCheckStatus || 'Check for Updates'}</span>
-              </button>
-            )}
-            <div className="flex items-center gap-1.5 bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-2 py-0.5 shadow-sm">
-              <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse shadow-[0_0_5px_rgba(52,211,153,0.8)]" />
-              <span className="text-[7.5px] md:text-[8.5px] font-bold text-white/80 uppercase tracking-widest">v{pkgJson.version}</span>
-            </div>
+          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-2 py-0.5 z-20 shadow-sm">
+            <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse shadow-[0_0_5px_rgba(52,211,153,0.8)]" />
+            <span className="text-[7.5px] md:text-[8.5px] font-bold text-white/80 uppercase tracking-widest">v{appVersion}</span>
           </div>
 
           <div className="p-3 md:p-4 flex flex-col z-10">
