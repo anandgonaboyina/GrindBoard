@@ -18,6 +18,12 @@ import {
   tauriInvoke,
   useCompanionOverlayLayout,
 } from '@/lib/desktopOverlay';
+import {
+  readStartupLockPrefs,
+  writeStartupLockPrefs,
+  type StartupLockPrefs,
+  type StartupLockQuotePos,
+} from '@/components/PreStartLockScreen';
 import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette, Download } from 'lucide-react';
 
 interface PreferencesTabProps {
@@ -29,12 +35,23 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
   const [showThemeNotice, setShowThemeNotice] = useState(false);
   const [isCompanionPickerOpen, setIsCompanionPickerOpen] = useState(false);
   const [isDesktopMode, setIsDesktopMode] = useState(false);
+  const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
+  const [startupLockPrefs, setStartupLockPrefs] = useState<StartupLockPrefs>(() => readStartupLockPrefs());
   const [overlayWidgets, setOverlayWidgets] = useState<OverlayWidgetsConfig>(DEFAULT_OVERLAY_WIDGETS);
 
   useEffect(() => {
     const desktop = isTauriDesktop();
     setIsDesktopMode(desktop);
     if (!desktop) return;
+
+    void tauriInvoke<boolean>('get_hide_desktop_icons').then((val) => {
+      if (typeof val === 'boolean') setHideDesktopIcons(val);
+    });
+    const onIconsChanged = (e: Event) => {
+      const enabled = Boolean((e as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
+      setHideDesktopIcons(enabled);
+    };
+    window.addEventListener('grindboard-desktop-icons-changed', onIconsChanged);
 
     setOverlayWidgets(readOverlayWidgetsConfig());
     tauriInvoke<OverlayWidgetsConfig>('get_overlay_widgets').then((cfg) => {
@@ -64,6 +81,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     }
 
     return () => {
+      window.removeEventListener('grindboard-desktop-icons-changed', onIconsChanged);
       window.removeEventListener('grindboard-overlay-config', onCustom);
       channel?.close();
     };
@@ -94,6 +112,7 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
     showTimer, showCountdowns, showVideoControls, showClock, showTasks, showCalendar, showTodayWork, showStats, showPlans, showNotes, showTimetable, showDock, showDeadlineAlerts, showBgSwitcher, showStopwatch, toggleVisibility,
     showGrindBot, setShowGrindBot, grindBotSkin,
     grindBotDesktopSize, setGrindBotDesktopSize, grindBotMobileSize, setGrindBotMobileSize,
+    grindBotClickMode, setGrindBotClickMode,
     setGrindBotDesktopPos, setGrindBotLocked,
     startTour, toggleSettings
   } = useDashboardStore();
@@ -173,8 +192,11 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
           </div>
         </div>
 
-        {/* GrindBot Companion Toggle & Skin Switcher */}
+        {/* Dedicated Companion Settings Section */}
         <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-gradient-to-r from-sky-900/25 to-indigo-900/15 border border-sky-400/25 shadow-sm">
+          <h4 className="text-[10px] md:text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5 px-1 pb-1 border-b border-white/10">
+            <Sparkles className="w-3.5 h-3.5" /> Companion
+          </h4>
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
               <div className="p-1.5 rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/25 shrink-0">
@@ -289,6 +311,40 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
               >
                 Open Quote Settings
               </button>
+            </div>
+          )}
+          {showGrindBot && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/10">
+              <div className="flex flex-col min-w-0">
+                <span className="text-[10px] text-white/80 font-bold">Click Behavior Mapping</span>
+                <span className="text-[8.5px] text-white/45">
+                  Swap what Left-Click and Right-Click open on the Companion (dragging never triggers either).
+                </span>
+              </div>
+              <div className="flex items-center gap-1 bg-black/30 p-0.5 rounded-lg border border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setGrindBotClickMode('default')}
+                  className={`px-2 py-1 rounded-md text-[9.5px] font-bold transition-colors cursor-pointer ${
+                    (grindBotClickMode ?? 'default') === 'default'
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
+                      : 'text-white/55 hover:text-white border border-transparent'
+                  }`}
+                >
+                  L: System · R: Menu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGrindBotClickMode('swapped')}
+                  className={`px-2 py-1 rounded-md text-[9.5px] font-bold transition-colors cursor-pointer ${
+                    grindBotClickMode === 'swapped'
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
+                      : 'text-white/55 hover:text-white border border-transparent'
+                  }`}
+                >
+                  L: Menu · R: System
+                </button>
+              </div>
             </div>
           )}
           {showGrindBot && (
@@ -651,6 +707,86 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                   </div>
                 );
               })}
+            </div>
+            <div className="flex items-center justify-between p-2 md:p-2.5 rounded-lg border bg-black/40 border-white/10 mt-1">
+              <div className="flex flex-col min-w-0 pr-2">
+                <span className="text-[10px] md:text-xs font-bold text-white/90">Hide Windows Desktop Icons</span>
+                <span className="text-[8.5px] text-white/50">
+                  Hides Explorer icons while GrindBoard runs and auto-restores on exit/uninstall (never forces manually hidden icons back on).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !hideDesktopIcons;
+                  setHideDesktopIcons(next);
+                  void tauriInvoke('set_hide_desktop_icons', { enabled: next });
+                }}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${hideDesktopIcons ? 'bg-sky-500' : 'bg-white/20'}`}
+              >
+                <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${hideDesktopIcons ? 'translate-x-4.5' : 'translate-x-1'}`} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2 p-2 md:p-2.5 rounded-lg border bg-black/40 border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[10px] md:text-xs font-bold text-white/90">Startup Lock Screen</span>
+                  <span className="text-[8.5px] text-white/50">
+                    Lightweight Windows-style screen on app launch (pauses heavy widgets/polling until entered).
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = { ...startupLockPrefs, enabled: !startupLockPrefs.enabled };
+                    setStartupLockPrefs(next);
+                    writeStartupLockPrefs(next);
+                  }}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${startupLockPrefs.enabled ? 'bg-sky-500' : 'bg-white/20'}`}
+                >
+                  <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${startupLockPrefs.enabled ? 'translate-x-4.5' : 'translate-x-1'}`} />
+                </button>
+              </div>
+              {startupLockPrefs.enabled && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                  <label className="inline-flex items-center gap-1.5 text-[9.5px] font-bold text-white/75 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={startupLockPrefs.quotesEnabled}
+                      onChange={(e) => {
+                        const next = { ...startupLockPrefs, quotesEnabled: e.target.checked };
+                        setStartupLockPrefs(next);
+                        writeStartupLockPrefs(next);
+                      }}
+                      className="accent-sky-400"
+                    />
+                    <span>Show quotes on lock screen</span>
+                  </label>
+                  {startupLockPrefs.quotesEnabled && (
+                    <div className="flex items-center gap-1 bg-black/50 p-0.5 rounded-md border border-white/10">
+                      {(['top', 'center', 'bottom'] as StartupLockQuotePos[]).map((pos) => (
+                        <button
+                          key={pos}
+                          type="button"
+                          onClick={() => {
+                            const next = { ...startupLockPrefs, quotePosition: pos };
+                            setStartupLockPrefs(next);
+                            writeStartupLockPrefs(next);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold capitalize cursor-pointer ${
+                            startupLockPrefs.quotePosition === pos
+                              ? 'bg-sky-500/30 text-sky-200'
+                              : 'text-white/50 hover:text-white'
+                          }`}
+                        >
+                          {pos}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

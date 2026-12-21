@@ -130,10 +130,11 @@ export default function PersistentTimerAudioManager() {
       } catch {}
     }
 
+    const safeAlarmSecs = Math.max(5, Number(st.alarmDurationSecs) || 60);
     alarmTimeoutRef.current = setTimeout(() => {
       alarmTimeoutRef.current = null;
       useDashboardStore.getState().setIsAlarmPlaying(false);
-    }, (st.alarmDurationSecs || 60) * 1000);
+    }, safeAlarmSecs * 1000);
   };
 
   const triggerTimerIntervalChimeNow = () => {
@@ -469,10 +470,13 @@ export default function PersistentTimerAudioManager() {
       timerLastIntervalEnabledRef.current = false;
       timerDeadmanTriggeredAtRef.current = null;
       timerLastTickRef.current = Date.now();
-      startTimerSession(timerTrigger.mins * 60, {
-        isTask: !!timerTrigger.taskId,
-        closeMobileDrawer: true,
-      });
+      const safeMins = Number(timerTrigger.mins);
+      if (Number.isFinite(safeMins) && safeMins > 0) {
+        startTimerSession(safeMins * 60, {
+          isTask: !!timerTrigger.taskId,
+          closeMobileDrawer: true,
+        });
+      }
     }
 
     useDashboardStore.setState({ timerTrigger: null });
@@ -492,13 +496,14 @@ export default function PersistentTimerAudioManager() {
       timerLastTickRef.current = now;
 
       const st = useDashboardStore.getState();
-      if (!st.timerEndAt) {
+      if (!st.timerEndAt || !Number.isFinite(st.timerEndAt)) {
         clearInterval(interval);
         return;
       }
 
       const remaining = Math.floor((st.timerEndAt - now) / 1000);
-      const isOwner = st.timerDeviceId === getDeviceId();
+      if (!Number.isFinite(remaining)) return;
+      const isOwner = !st.timerDeviceId || st.timerDeviceId === getDeviceId();
 
       if (wasSleeping) {
         const actvMins = st.activeTaskId ? st.taskIntervalAlertMins : st.timerIntervalMins;
@@ -598,7 +603,7 @@ export default function PersistentTimerAudioManager() {
         }
       }
 
-      localStorage.setItem('timer_last_active', now.toString());
+      try { localStorage.setItem('timer_last_active', now.toString()); } catch {}
     }, 250);
 
     return () => clearInterval(interval);

@@ -3591,8 +3591,217 @@ struct InstallerPrefs {
     overlay_widgets: bool,
     #[serde(default)]
     idle_quote_overlay: bool,
+    #[serde(default = "default_true")]
+    hide_desktop_icons: bool,
     #[serde(default)]
     applied: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopIconsStateDisk {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    icons_hidden_by_grindboard: bool,
+    #[serde(default = "default_true")]
+    icons_were_visible: bool,
+}
+
+impl Default for DesktopIconsStateDisk {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            icons_hidden_by_grindboard: false,
+            icons_were_visible: true,
+        }
+    }
+}
+
+struct DesktopIconsManagerState {
+    disk: Mutex<DesktopIconsStateDisk>,
+    tray_item: Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
+}
+
+fn desktop_icons_state_path() -> Option<PathBuf> {
+    local_app_data_base_dir()
+        .map(|base| base.join("GrindBoardWallpaper").join("desktop_icons_state.json"))
+}
+
+fn load_desktop_icons_state() -> DesktopIconsStateDisk {
+    let Some(path) = desktop_icons_state_path() else {
+        return DesktopIconsStateDisk::default();
+    };
+    read_string_with_backup(&path)
+        .and_then(|raw| serde_json::from_str::<DesktopIconsStateDisk>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_desktop_icons_state(state: DesktopIconsStateDisk) {
+    if let Some(path) = desktop_icons_state_path() {
+        if let Ok(json) = serde_json::to_string(&state) {
+            let _ = atomic_write_bytes(&path, json.as_bytes());
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn find_desktop_icons_target_hwnd() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::core::w;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW};
+
+    unsafe {
+        let mut def_view = HWND(std::ptr::null_mut());
+        if let Ok(progman) = FindWindowW(w!("Progman"), None) {
+            if !progman.0.is_null() {
+                if let Ok(dv) = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None) {
+                    if !dv.0.is_null() {
+                        def_view = dv;
+                    }
+                }
+            }
+        }
+        if def_view.0.is_null() {
+            let mut workerw = HWND(std::ptr::null_mut());
+            loop {
+                let next = FindWindowExW(None, Some(workerw), w!("WorkerW"), None)
+                    .unwrap_or(HWND(std::ptr::null_mut()));
+                if next.0.is_null() {
+                    break;
+                }
+                if let Ok(dv) = FindWindowExW(Some(next), None, w!("SHELLDLL_DefView"), None) {
+                    if !dv.0.is_null() {
+                        def_view = dv;
+                        break;
+                    }
+                }
+                workerw = next;
+            }
+        }
+        if def_view.0.is_null() {
+            return None;
+        }
+        let listview = FindWindowExW(Some(def_view), None, w!("SysListView32"), None)
+            .unwrap_or(HWND(std::ptr::null_mut()));
+        if !listview.0.is_null() {
+            Some(listview)
+        } else {
+            Some(def_view)
+        }
+    }
+}
+
+fn apply_desktop_icons_visibility(app: &AppHandle, enabled: bool) -> DesktopIconsStateDisk {
+    let mut state = app
+        .try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| *g))
+        .unwrap_or_else(load_desktop_icons_state);
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOW};
+        if let Some(target_hwnd) = find_desktop_icons_target_hwnd() {
+            if enabled {
+                if !state.icons_hidden_by_grindboard {
+                    let was_visible = unsafe { IsWindowVisible(target_hwnd).as_bool() };
+                    state.icons_were_visible = was_visible;
+                    state.icons_hidden_by_grindboard = was_visible;
+                }
+                state.enabled = true;
+                // Persist crash-safe state BEFORE hiding icons
+                save_desktop_icons_state(state);
+                if state.icons_hidden_by_grindboard {
+                    unsafe {
+                        let _ = ShowWindow(target_hwnd, SW_HIDE);
+                    }
+                }
+            } else {
+                // Only restore if GrindBoard hid them AND the user had them visible beforehand
+                if state.icons_hidden_by_grindboard && state.icons_were_visible {
+                    unsafe {
+                        let _ = ShowWindow(target_hwnd, SW_SHOW);
+                    }
+                }
+                state.enabled = false;
+                state.icons_hidden_by_grindboard = false;
+                save_desktop_icons_state(state);
+            }
+        } else {
+            state.enabled = enabled;
+            save_desktop_icons_state(state);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        state.enabled = enabled;
+        save_desktop_icons_state(state);
+    }
+
+    if let Some(mgr) = app.try_state::<DesktopIconsManagerState>() {
+        if let Ok(mut g) = mgr.disk.lock() {
+            *g = state;
+        }
+        if let Ok(item_g) = mgr.tray_item.lock() {
+            if let Some(item) = item_g.as_ref() {
+                let _ = item.set_checked(state.enabled);
+            }
+        }
+    }
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let js = format!(
+            "try{{window.dispatchEvent(new CustomEvent('grindboard-desktop-icons-changed',{{detail:{{enabled:{}}}}})}}catch(e){{}}",
+            if state.enabled { "true" } else { "false" }
+        );
+        let _ = main_win.eval(&js);
+    }
+
+    state
+}
+
+fn restore_desktop_icons_on_exit(app: &AppHandle) {
+    let state = app
+        .try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| *g))
+        .unwrap_or_else(load_desktop_icons_state);
+    if !state.icons_hidden_by_grindboard || !state.icons_were_visible {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+        if let Some(target_hwnd) = find_desktop_icons_target_hwnd() {
+            unsafe {
+                let _ = ShowWindow(target_hwnd, SW_SHOW);
+            }
+        }
+    }
+    let cleared = DesktopIconsStateDisk {
+        enabled: state.enabled,
+        icons_hidden_by_grindboard: false,
+        icons_were_visible: state.icons_were_visible,
+    };
+    save_desktop_icons_state(cleared);
+    if let Some(mgr) = app.try_state::<DesktopIconsManagerState>() {
+        if let Ok(mut g) = mgr.disk.lock() {
+            *g = cleared;
+        }
+    }
+}
+
+#[tauri::command]
+fn get_hide_desktop_icons(app: AppHandle) -> bool {
+    app.try_state::<DesktopIconsManagerState>()
+        .and_then(|s| s.disk.lock().ok().map(|g| g.enabled))
+        .unwrap_or_else(|| load_desktop_icons_state().enabled)
+}
+
+#[tauri::command]
+fn set_hide_desktop_icons(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let next = apply_desktop_icons_visibility(&app, enabled);
+    Ok(next.enabled)
 }
 
 struct InstallerPrefsState(Mutex<Option<InstallerPrefs>>);
@@ -3866,6 +4075,37 @@ async fn open_admin_window(app: AppHandle) -> Result<(), String> {
 async fn close_admin_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(ADMIN_WINDOW_LABEL) {
         let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_window_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        if let Ok(raw) = window.hwnd() {
+            let hwnd = HWND(raw.0 as _);
+            let insert_after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(insert_after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.set_always_on_top(pinned);
     }
     Ok(())
 }
@@ -4238,6 +4478,9 @@ pub fn run() {
             open_admin_window,
             close_admin_window,
             open_external_url,
+            set_window_pinned,
+            get_hide_desktop_icons,
+            set_hide_desktop_icons,
         ])
         .setup(|app| {
             let app_handle = app.handle();
@@ -4402,6 +4645,25 @@ pub fn run() {
             .checked(autostart_enabled)
             .build(app)?;
 
+            let initial_hide_icons = load_desktop_icons_state();
+            let hide_icons_item: CheckMenuItem<tauri::Wry> = CheckMenuItemBuilder::with_id(
+                "toggle_hide_icons",
+                "Hide Windows Desktop Icons",
+            )
+            .checked(initial_hide_icons.enabled)
+            .build(app)?;
+
+            app.manage(DesktopIconsManagerState {
+                disk: Mutex::new(initial_hide_icons),
+                tray_item: Mutex::new(Some(hide_icons_item.clone())),
+            });
+            // Apply saved preference or crash-recover icons left hidden when disabled
+            if initial_hide_icons.enabled {
+                let _ = apply_desktop_icons_visibility(app.handle(), true);
+            } else if initial_hide_icons.icons_hidden_by_grindboard {
+                restore_desktop_icons_on_exit(app.handle());
+            }
+
             let reload_item = MenuItemBuilder::with_id("reload", "Reload Wallpaper").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
@@ -4411,6 +4673,7 @@ pub fn run() {
                 .item(&open_settings_item)
                 .item(&companion_visibility_item)
                 .item(&floating_widgets_item)
+                .item(&hide_icons_item)
                 .item(&interactive_item)
                 .item(&reload_item)
                 .item(&autostart_item)
@@ -4541,6 +4804,13 @@ pub fn run() {
                             let _ = autostart_item_handle.set_checked(is_enabled);
                         }
                     }
+                    "toggle_hide_icons" => {
+                        let currently_enabled = app
+                            .try_state::<DesktopIconsManagerState>()
+                            .and_then(|s| s.disk.lock().ok().map(|g| g.enabled))
+                            .unwrap_or(false);
+                        let _ = apply_desktop_icons_visibility(app, !currently_enabled);
+                    }
                     "reload" => {
                         let _ = set_wallpaper_running(app, true);
                         let app_owned = app.clone();
@@ -4549,6 +4819,7 @@ pub fn run() {
                         });
                     }
                     "quit" => {
+                        restore_desktop_icons_on_exit(app);
                         native_alarm_audio::stop_alarm(app);
                         close_all_overlay_windows(app);
                         if let Some(main_win) = app.get_webview_window("main") {
@@ -4568,6 +4839,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            restore_desktop_icons_on_exit(app_handle);
             native_alarm_audio::stop_alarm(app_handle);
             close_all_overlay_windows(app_handle);
         }

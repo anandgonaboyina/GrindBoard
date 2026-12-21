@@ -10,8 +10,9 @@ import {
   ListChecks, Indent, Outdent, Sigma, Download, ChevronLeft,
   ChevronRight, Calendar, Upload, GripVertical, CheckCircle2,
   Copy, Edit3, Eye, Sparkles, ClipboardCopy, PanelLeftClose, PanelLeftOpen,
-  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff
+  Hand, PenLine, Maximize2, Minimize2, Cloud, CloudOff, Pin, PinOff
 } from 'lucide-react';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
 import ConfirmationModal from './ConfirmationModal';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
@@ -667,12 +668,46 @@ function NotepadModal({
     snapMaximizeHint,
     dockState,
     setDockState,
+    restoreFromDock,
+    minimizeToDock,
     windowRect,
     startWindowInteraction,
     startBubbleInteraction,
     applyQuickSize,
     saveCurrentRect,
   } = useFloatingNotesWindow(NOTES_RECT_STORAGE_KEY, isStandaloneWindow);
+
+  // Dynamic click-to-front Z-index + explicit Pin-to-Top state (no hardcoded alwaysOnTop)
+  const [isPinned, setIsPinned] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try { return localStorage.getItem('grindboard_notes_pinned') === '1'; } catch { return false; }
+  });
+  const widgetZIndices = useDashboardStore((s) => s.widgetZIndices);
+  const notesZIndex = isPinned ? 9995 : Math.max(80, Number(widgetZIndices?.notes || 120));
+  const bringNotesToFront = () => {
+    if (isPinned) return;
+    const st = useDashboardStore.getState();
+    const cur = st.widgetZIndices || {};
+    const maxZ = Math.max(120, ...Object.values(cur).map((v) => Number(v) || 0));
+    if ((cur.notes || 0) < maxZ) {
+      useDashboardStore.setState({ widgetZIndices: { ...cur, notes: maxZ + 1 } });
+    }
+  };
+  const togglePinToTop = () => {
+    setIsPinned((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('grindboard_notes_pinned', next ? '1' : '0'); } catch {}
+      if (isTauriDesktop()) {
+        void tauriInvoke('set_window_pinned', { pinned: next });
+      }
+      return next;
+    });
+  };
+  useEffect(() => {
+    if (isTauriDesktop() && isPinned) {
+      void tauriInvoke('set_window_pinned', { pinned: true });
+    }
+  }, []);
 
   // Write / Read / Visual Edit / Scroll Mode states
   const [view, setView] = useState<'write' | 'read'>('read');
@@ -1307,12 +1342,14 @@ function NotepadModal({
   return (
     /* Transparent pointer-events-none outer wrapper on desktop/overlay; centered normal modal overlay on mobile */
     <div
+      style={isStandaloneWindow ? undefined : { zIndex: notesZIndex }}
+      onPointerDownCapture={bringNotesToFront}
       className={
         isStandaloneWindow
           ? 'w-screen h-screen bg-transparent overflow-hidden'
           : isMobileModal
-            ? 'fixed inset-0 z-[9999] bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto'
-            : 'fixed inset-0 z-[9999] pointer-events-none'
+            ? 'fixed inset-0 bg-transparent p-2 sm:p-4 flex items-center justify-center pointer-events-auto'
+            : 'fixed inset-0 pointer-events-none'
       }
     >
       <style>{`
@@ -1335,7 +1372,7 @@ function NotepadModal({
           kind="notes"
           isLight={isLight}
           onBubblePointerDown={startBubbleInteraction}
-          onExpand={() => setDockState(null)}
+          onExpand={restoreFromDock}
           onClose={() => {
             if (typeof window !== 'undefined' && activeNote?.id) {
               localStorage.setItem('grindboard_last_active_note_id', activeNote.id);
@@ -1583,6 +1620,41 @@ function NotepadModal({
                     </button>
                   ))}
                 </div>
+
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={togglePinToTop}
+                  title={isPinned ? 'Unpin from Top' : 'Pin to Top'}
+                  aria-label={isPinned ? 'Unpin Notes from top' : 'Pin Notes to top'}
+                  className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
+                    isPinned
+                      ? isLight ? 'bg-amber-100 text-amber-700' : 'bg-amber-500/20 text-amber-300'
+                      : isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                </button>
+
+                {!isMobileModal && !isStandaloneWindow && (
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      flushAllEditors();
+                      minimizeToDock('right');
+                    }}
+                    title="Minimize Notes to Side Tab"
+                    aria-label="Minimize Notes"
+                    className={`hidden md:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                )}
 
                 <button
                   type="button"

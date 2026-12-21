@@ -39,6 +39,10 @@ import PersistentTimerAudioManager from "@/components/PersistentTimerAudioManage
 import IdleOverlayController from "@/components/IdleOverlayController";
 import BurnoutRadar from '@/components/modals/BurnoutRadar';
 import DemoSessionBar from '@/components/modals/DemoSessionBar';
+import SettingsConflictModal from '@/components/modals/SettingsConflictModal';
+import PreStartLockScreen, { readStartupLockPrefs } from '@/components/PreStartLockScreen';
+
+let hasDismissedPreStartThisLaunch = false;
 import UpgradeModal from '@/components/billing/UpgradeModal';
 import OfferSpotlightModal from '@/components/billing/OfferSpotlightModal';
 import FloatingOfferWidget from '@/components/billing/FloatingOfferWidget';
@@ -66,10 +70,18 @@ export default function Dashboard() {
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
   const isWallpaperOccluded = useWallpaperOccluded();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [showPreStartLock, setShowPreStartLock] = useState(false);
   const isSharedTimetableOpen = useDashboardStore((s) => s.isTimetableModalOpen);
 
   useEffect(() => {
-    setIsDesktopApp(isTauriDesktop());
+    const dt = isTauriDesktop();
+    setIsDesktopApp(dt);
+    if (dt && !hasDismissedPreStartThisLaunch && !isDemoSessionActive()) {
+      const prefs = readStartupLockPrefs();
+      if (prefs.enabled) {
+        setShowPreStartLock(true);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -113,10 +125,10 @@ export default function Dashboard() {
   const _hasHydrated = _hasHydratedDashboard && _hasHydratedTask && _hasHydratedTimetable && _hasHydratedNote && _hasHydratedSettings;
 
   useEffect(() => {
-    if (_hasHydrated && !isDemoSessionActive() && !useDashboardStore.getState().isDemoMode) {
+    if (!showPreStartLock && _hasHydrated && !isDemoSessionActive() && !useDashboardStore.getState().isDemoMode) {
       void useBillingStore.getState().fetchBillingPlans();
     }
-  }, [_hasHydrated]);
+  }, [_hasHydrated, showPreStartLock]);
 
   // Inject decoupled background logic
   const { cycleWallpaper, handleCalendarExpand } = useDashboardLogic(isMobile, _hasHydrated);
@@ -204,7 +216,7 @@ export default function Dashboard() {
   const bottomRightZ = Math.max(50, widgetZIndices.tasks || 50, widgetZIndices.stopwatch || 50, widgetZIndices.timer || 50, widgetZIndices.toolbar || 50);
 
   useEffect(() => {
-      if (isDemoSessionActive()) return;
+      if (isDemoSessionActive() || showPreStartLock) return;
       const fetchCountdowns = async () => {
         const token = localStorage.getItem('dashboard_sync_token') || localStorage.getItem('token');
         if (!token) return;
@@ -233,7 +245,18 @@ export default function Dashboard() {
       };
 
       fetchCountdowns();
-    }, []);
+    }, [showPreStartLock]);
+
+  if (showPreStartLock && isDesktopApp) {
+    return (
+      <PreStartLockScreen
+        onEnter={() => {
+          hasDismissedPreStartThisLaunch = true;
+          setShowPreStartLock(false);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -243,6 +266,7 @@ export default function Dashboard() {
       <main className="relative overflow-hidden overscroll-none w-full h-dvh max-h-dvh flex-1" style={{ zoom: activeDashboardScale }}>
         {!isOverlayVisible && <IdleOverlayController />}
         <ConnectionStatusToast />
+      <SettingsConflictModal />
         <VideoBackground />
 
         {/* Background Switcher Controls */}

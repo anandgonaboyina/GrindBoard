@@ -14,16 +14,19 @@ Var GbChkAutoStart
 Var GbChkWallpaper
 Var GbChkOverlay
 Var GbChkIdleQuote
+Var GbChkHideIcons
 
 Var GbOptAutoStart
 Var GbOptWallpaper
 Var GbOptOverlay
 Var GbOptIdleQuote
+Var GbOptHideIcons
 
 Var GbJsonAuto
 Var GbJsonWall
 Var GbJsonOverlay
 Var GbJsonIdle
+Var GbJsonHideIcons
 
 !macro NSIS_HOOK_ONINIT
   ; Default checkbox states if running silently or before Welcome page renders
@@ -31,6 +34,7 @@ Var GbJsonIdle
   StrCpy $GbOptWallpaper "1"
   StrCpy $GbOptOverlay "1"
   StrCpy $GbOptIdleQuote "0"
+  StrCpy $GbOptHideIcons "1"
 !macroend
 
 Function GbOpenGithubProfile
@@ -122,8 +126,17 @@ Function GrindBoardWelcomeShow
     SendMessage $GbChkIdleQuote ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
 
+  ${NSD_CreateCheckbox} 120u 162u 195u 13u "Hide Windows desktop icons while running (auto-restores)"
+  Pop $GbChkHideIcons
+  SendMessage $GbChkHideIcons ${WM_SETFONT} $GbWelcomeFontSmall 0
+  ${If} $GbOptHideIcons == "1"
+    SendMessage $GbChkHideIcons ${BM_SETCHECK} ${BST_CHECKED} 0
+  ${Else}
+    SendMessage $GbChkHideIcons ${BM_SETCHECK} ${BST_UNCHECKED} 0
+  ${EndIf}
+
   ; 6. Per-user install destination note
-  ${NSD_CreateLabel} 120u 165u 195u 22u "Installs silently to AppData for the current user — no Admin prompt required."
+  ${NSD_CreateLabel} 120u 177u 195u 18u "Installs silently to AppData for the current user — no Admin prompt required."
   Pop $GbWelcomePathLbl
   SetCtlColors $GbWelcomePathLbl 0x334155 0xFFFFFF
   SendMessage $GbWelcomePathLbl ${WM_SETFONT} $GbWelcomeFontSmall 0
@@ -158,6 +171,13 @@ Function GrindBoardWelcomeLeave
   ${Else}
     StrCpy $GbOptIdleQuote "0"
   ${EndIf}
+
+  ${NSD_GetState} $GbChkHideIcons $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $GbOptHideIcons "1"
+  ${Else}
+    StrCpy $GbOptHideIcons "0"
+  ${EndIf}
 FunctionEnd
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -186,9 +206,13 @@ FunctionEnd
   Call GbBoolFromFlag
   Pop $GbJsonIdle
 
+  Push $GbOptHideIcons
+  Call GbBoolFromFlag
+  Pop $GbJsonHideIcons
+
   CreateDirectory "$LOCALAPPDATA\GrindBoard Wallpaper"
   FileOpen $0 "$LOCALAPPDATA\GrindBoard Wallpaper\installer-prefs.json" w
-  FileWrite $0 '{"autoStart":$GbJsonAuto,"wallpaperMode":$GbJsonWall,"overlayWidgets":$GbJsonOverlay,"idleQuoteOverlay":$GbJsonIdle,"applied":false}'
+  FileWrite $0 '{"autoStart":$GbJsonAuto,"wallpaperMode":$GbJsonWall,"overlayWidgets":$GbJsonOverlay,"idleQuoteOverlay":$GbJsonIdle,"hideDesktopIcons":$GbJsonHideIcons,"applied":false}'
   FileClose $0
 
   ; Pre-seed runtime overlay_widgets.json so overlay configuration matches right away
@@ -196,9 +220,18 @@ FunctionEnd
   FileOpen $0 "$LOCALAPPDATA\GrindBoardWallpaper\overlay_widgets.json" w
   FileWrite $0 '{"topPill":$GbJsonOverlay,"companion":$GbJsonOverlay,"quickToggles":false}'
   FileClose $0
+
+  ; Pre-seed crash-safe desktop icon visibility state
+  FileOpen $0 "$LOCALAPPDATA\GrindBoardWallpaper\desktop_icons_state.json" w
+  FileWrite $0 '{"enabled":$GbJsonHideIcons,"iconsHiddenByGrindboard":false,"iconsWereVisible":true}'
+  FileClose $0
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Restore Windows desktop icons only if GrindBoard previously hid them
+  nsExec::ExecToStack 'powershell -NoProfile -WindowStyle Hidden -Command "try { $$p = Join-Path $$env:LOCALAPPDATA ''GrindBoardWallpaper\desktop_icons_state.json''; if (Test-Path $$p) { $$s = Get-Content $$p -Raw | ConvertFrom-Json; if ($$s.iconsHiddenByGrindboard -and $$s.iconsWereVisible) { Add-Type -Name U -Namespace W -MemberDefinition ''[DllImport(\"user32.dll\")] public static extern IntPtr FindWindow(string c, string n); [DllImport(\"user32.dll\")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string n); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int cmd);''; $$pm = [W.U]::FindWindow(''Progman'', $$null); $$dv = [W.U]::FindWindowEx($$pm, [IntPtr]::Zero, ''SHELLDLL_DefView'', $$null); if ($$dv -eq [IntPtr]::Zero) { $$w = [IntPtr]::Zero; do { $$w = [W.U]::FindWindowEx([IntPtr]::Zero, $$w, ''WorkerW'', $$null); if ($$w -ne [IntPtr]::Zero) { $$dv = [W.U]::FindWindowEx($$w, [IntPtr]::Zero, ''SHELLDLL_DefView'', $$null); } } while ($$w -ne [IntPtr]::Zero -and $$dv -eq [IntPtr]::Zero); } if ($$dv -ne [IntPtr]::Zero) { $$lv = [W.U]::FindWindowEx($$dv, [IntPtr]::Zero, ''SysListView32'', $$null); if ($$lv -ne [IntPtr]::Zero) { [W.U]::ShowWindow($$lv, 5) | Out-Null; } else { [W.U]::ShowWindow($$dv, 5) | Out-Null; } } } Remove-Item $$p -Force -ErrorAction SilentlyContinue } } catch {}"'
+  Pop $0
+  Pop $1
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GrindBoardWallpaper"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
 !macroend

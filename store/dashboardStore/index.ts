@@ -7,10 +7,16 @@ import { completeTargetOnDate, undoTargetOnDate, isTargetCompletedOn } from '@/l
 import { useTaskStore } from '@/store/taskStore';
 import { unlockAlarmAudio } from '@/lib/alarmAudio';
 import { markIdleActivity } from '@/lib/idleState';
-import { isTauriDesktop, saveOverlayWidgetsConfig, tauriInvoke } from '@/lib/desktopOverlay';
+import { broadcastOverlayMessage, isTauriDesktop, saveOverlayWidgetsConfig, tauriInvoke } from '@/lib/desktopOverlay';
 import { getDemoSessionMeta, isDemoSessionActive, updateDemoSessionMeta } from '@/lib/demoSession';
 import { SETTING_ARRAY_KEYS } from '@/lib/syncKeys';
-import { flushSettingsOfflineQueue } from '@/lib/settingsQueue';
+import {
+    appendSettingsDelta,
+    applyDotUpdatesToObject,
+    flushSettingsOfflineQueue,
+    isSettingsSyncFrozen,
+    registerConflictResolutionHandlers,
+} from '@/lib/settingsQueue';
 
 import {
   getSyncToken, getSyncLastModified, setSyncLastModified,
@@ -93,17 +99,35 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
     if (typeof window === 'undefined' || isDemoSessionActive() || isOverlaySyncDisabled()) return;
     if (!useDashboardStore.getState()._hasHydrated) return;
     markUserMutated();
-    let queue: any[] = [];
-    try { const qs = localStorage.getItem('settings_offline_queue'); if (qs) queue = JSON.parse(qs); } catch (e) {}
-    if (queue.length > 0 && queue[queue.length - 1].type === 'UPDATE_SETTINGS') {
-        queue[queue.length - 1].updates = { ...queue[queue.length - 1].updates, ...updates };
-    } else queue.push({ type: 'UPDATE_SETTINGS', updates });
-    localStorage.setItem('settings_offline_queue', JSON.stringify(queue));
-    if (navigator.onLine && hasHydratedFromCloud) {
+    appendSettingsDelta(updates, getSyncLastModified());
+    if (navigator.onLine && hasHydratedFromCloud && !isSettingsSyncFrozen()) {
         if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
         syncSettingsTimeout = setTimeout(syncSettingsQueue, 3000);
     }
 };
+
+registerConflictResolutionHandlers({
+    applyCloud: (cloudData, lm) => {
+        setSyncLastModified(lm);
+        setSyncingFromCloud(true);
+        try {
+            useDashboardStore.setState({ ...(cloudData as any), lastModified: lm });
+        } finally {
+            setTimeout(() => setSyncingFromCloud(false), 300);
+        }
+    },
+    applyLocal: (updates, lm) => {
+        setSyncLastModified(lm);
+        const cur = useDashboardStore.getState() as unknown as Record<string, any>;
+        const patched = applyDotUpdatesToObject(cur, updates);
+        setSyncingFromCloud(true);
+        try {
+            useDashboardStore.setState({ ...(patched as any), lastModified: lm });
+        } finally {
+            setTimeout(() => setSyncingFromCloud(false), 300);
+        }
+    },
+});
 
 export const queueSetting = (key: string, value: any) => {
    if (SETTING_ARRAY_KEYS.includes(key)) queueSettingsAction({ [key]: value });
@@ -361,6 +385,11 @@ export const useDashboardStore = create<DashboardState>()(
         queueSetting('idleOverlayEnabled', enabled);
         return { grindBotIdleNudgeEnabled: enabled, idleOverlayEnabled: enabled };
       }),
+      grindBotClickMode: 'default',
+      setGrindBotClickMode: (mode) => set(() => {
+        queueSetting('grindBotClickMode', mode);
+        return { grindBotClickMode: mode };
+      }),
       grindBotIdleNudgeMins: 15,
       setGrindBotIdleNudgeMins: (mins) => set(() => {
         const safe = Math.max(1, Math.min(180, Math.round(Number(mins) || 15)));
@@ -594,18 +623,26 @@ export const useDashboardStore = create<DashboardState>()(
       startTour: () => set({ isTourOpen: true }),
       timerTrigger: null,
 
-      triggerTimer: (mins, taskId, taskTitle) => set((state) => {
-        if (typeof window !== 'undefined' && (state.enableAlarmSound ?? true)) {
-          unlockAlarmAudio(state.alarmSound);
+      triggerTimer: (mins, taskId, taskTitle) => {
+        const safeMins = Math.max(1, Number(mins) || 25);
+        // Inside /overlay, PersistentTimerAudioManager is NOT mounted; relay to main dashboard window
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay')) {
+          broadcastOverlayMessage({ type: 'START_TASK_TIMER', mins: safeMins, taskId, taskTitle });
+          return;
         }
-        const currentZ = state.widgetZIndices || {};
-        const maxZ = Object.values(currentZ).length > 0 ? Math.max(...Object.values(currentZ)) : 50;
-        return {
-          timerTrigger: { mins, ts: Date.now(), taskId, taskTitle }, showTimer: true, isTimerOpen: true, isHidden: false,
-          hideConfig: { ...state.hideConfig, timer: false }, mobileHideConfig: { ...state.mobileHideConfig, timer: false },
-          widgetZIndices: { ...currentZ, timer: maxZ + 1 }
-        };
-      }),
+        set((state) => {
+          if (typeof window !== 'undefined' && (state.enableAlarmSound ?? true)) {
+            unlockAlarmAudio(state.alarmSound);
+          }
+          const currentZ = state.widgetZIndices || {};
+          const maxZ = Object.values(currentZ).length > 0 ? Math.max(...Object.values(currentZ)) : 50;
+          return {
+            timerTrigger: { mins: safeMins, ts: Date.now(), taskId, taskTitle }, showTimer: true, isTimerOpen: true, isHidden: false,
+            hideConfig: { ...state.hideConfig, timer: false }, mobileHideConfig: { ...state.mobileHideConfig, timer: false },
+            widgetZIndices: { ...currentZ, timer: maxZ + 1 }
+          };
+        });
+      },
 
       activeTaskId: null,
       activeTaskTitle: null,

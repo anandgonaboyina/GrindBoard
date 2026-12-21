@@ -84,7 +84,7 @@ If you want to change **X**, start in **Y**:
 | `lib/` | Core shared engines: `mongodb.ts`, `authServer.ts`, `documentSync.ts`, `demoSession.ts`, `desktopOverlay.ts`, `grindBotEngine.ts`, `grindBotCharacters.ts`, `latexWasmEngine.ts`, `latexCache.ts`, `alarmAudio.ts`, `indexedDB.ts`, `idleState.ts`, `dedupFetch.ts`, `userCleanup.ts`, `cloudinary.ts`, `billing.ts` |
 | `models/` | Mongoose schemas (`NoteDoc`, `RoadmapDoc`, `Tasks`, `Timetable`, `PlanConfig`, `Coupon`, `PaymentOrder`) |
 | `worker/index.ts` | Custom Service Worker fetch interceptor for offline HTML fallback and byte-range cached media playback |
-| `src-tauri/src/lib.rs` | Native Windows shell: `WorkerW` embedding, CDP input hooks, foreground occlusion watcher, WinRT/rodio audio, tray menu, and 22 `#[tauri::command]` IPC handlers |
+| `src-tauri/src/lib.rs` | Native Windows shell: `WorkerW` embedding, CDP input hooks, foreground occlusion watcher, WinRT/rodio audio, tray menu, crash-safe desktop icon visibility, and 25 `#[tauri::command]` IPC handlers |
 | `src-tauri/windows/` | Custom 3-screen NSIS installer templates and hooks |
 
 ---
@@ -116,7 +116,7 @@ sequenceDiagram
 
 Every UI mutation updates Zustand and persists locally first (`localStorage` + `.bak` recovery snapshot, or `sessionStorage` in Demo Mode). Background sync pushes only deltas (`store/dashboardStore/sync.ts`) or coalesced offline queues (`settings_offline_queue`).
 
-To stop a cold-booting or stale device from silently overwriting newer cloud settings, `/api/settings` enforces a **fail-closed `409 Conflict` check** requiring `clientBootSynced: true` and `baseLastModified >= cloudLastModified`.
+To stop a cold-booting or stale device from silently overwriting newer cloud settings, `/api/settings` enforces a **fail-closed `409 Conflict` check** requiring `clientBootSynced: true` and `baseLastModified >= cloudLastModified` (plus `expectedCloudLastModified` when committing a conflict-modal choice). Boot hydration merges pending `settings_offline_queue` deltas on top of cloud state instead of wiping offline edits across restarts; genuine conflicts or overwrite-wipe risks pause background sync and open `SettingsConflictModal` with a 5-second countdown, Cancel/Swap controls, and a `settings-storage.preconflict.bak` backup.
 
 ```mermaid
 sequenceDiagram

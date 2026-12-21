@@ -131,6 +131,8 @@ export interface DashboardState {
   setGrindBotIdleNudgeEnabled: (enabled: boolean) => void;
   grindBotIdleNudgeMins: number;
   setGrindBotIdleNudgeMins: (mins: number) => void;
+  grindBotClickMode: 'default' | 'swapped';
+  setGrindBotClickMode: (mode: 'default' | 'swapped') => void;
 
   idleOverlayEnabled: boolean;
   setIdleOverlayEnabled: (enabled: boolean) => void;

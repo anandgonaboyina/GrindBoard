@@ -206,6 +206,30 @@ Zombie Write & Delayed packet from deposed leader & Monotonic term check + stora
 \\hline
 \\end{tabular}`;
 
+const NOTE_LATEX_MATH_SHOWCASE = `\\section*{LaTeX Math \\& Calculus Equations (Instant Preview)}
+Pre-compiled example note ready to view instantly in Guest Mode---zero WASM download or compile step required.
+
+\\subsection*{1. Fundamental Identities \\& Series}
+Euler's identity links five foundational constants in one equation:
+$$e^{i\\pi} + 1 = 0$$
+The Maclaurin expansion of $e^x$, $\\sin x$, and the geometric series:
+$$e^x = \\sum_{n=0}^{\\infty} \\frac{x^n}{n!}, \\qquad \\sin x = \\sum_{n=0}^{\\infty} \\frac{(-1)^n x^{2n+1}}{(2n+1)!}, \\qquad \\sum_{k=0}^{n} r^k = \\frac{1 - r^{n+1}}{1 - r} \\; (r \\neq 1)$$
+
+\\subsection*{2. Integrals, Derivatives \\& Gaussian PDF}
+Gaussian integral and normalized probability density function $\\mathcal{N}(\\mu, \\sigma^2)$:
+$$\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}, \\qquad f(x) = \\frac{1}{\\sigma\\sqrt{2\\pi}} \\exp\\!\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)$$
+Integration by parts and the fundamental theorem of calculus:
+$$\\int_a^b u\\,dv = \\Big[uv\\Big]_a^b - \\int_a^b v\\,du, \\qquad \\frac{d}{dx}\\int_a^x f(t)\\,dt = f(x)$$
+
+\\subsection*{3. Linear Algebra, Eigenvalues \\& Matrices}
+Characteristic polynomial and $2 \\times 2$ determinant / inverse:
+$$\\det(A - \\lambda I) = 0, \\qquad \\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}^{-1} = \\frac{1}{ad - bc} \\begin{bmatrix} d & -b \\\\ -c & a \\end{bmatrix}$$
+Cauchy--Schwarz inequality for vectors $u, v \\in \\mathbb{R}^n$:
+$$\\left|\\langle u, v \\rangle\\right| \\le \\|u\\|_2 \\, \\|v\\|_2$$
+
+\\subsection*{4. Probability \\& Bayes' Theorem}
+$$P(A \\mid B) = \\frac{P(B \\mid A)\\,P(A)}{P(B)} = \\frac{P(B \\mid A)\\,P(A)}{\\sum_i P(B \\mid A_i)\\,P(A_i)}$$`;
+
 const NOTE_ML_MATH_CONTENT = `\\section*{Linear Algebra \\& Transformer Attention Geometry}
 Understanding transformer memory bottlenecks and gradient stability comes directly from matrix factorizations and variance preservation.
 
@@ -409,6 +433,13 @@ export function createDemoWorkspace(
 
   const notes = [
     {
+      id: 'demo-note-latex-math',
+      title: 'LaTeX Math & Equations Showcase',
+      entries: {
+        [todayStr]: NOTE_LATEX_MATH_SHOWCASE,
+      },
+    },
+    {
       id: 'demo-note-dp',
       title: 'DP & State Compression',
       entries: {
@@ -439,6 +470,26 @@ export function createDemoWorkspace(
   ];
 
   const roadmaps: Roadmap[] = [
+    {
+      id: 'demo-rm-math-latex',
+      name: 'Math & LaTeX Equations (Instant Preview)',
+      targetDate: dateOffsetKey(18),
+      nodes: [
+        {
+          id: 'rm-math-latex-1',
+          title: 'Core Calculus, Matrices & Probability Derivations',
+          status: 'completed',
+          description: NOTE_LATEX_MATH_SHOWCASE,
+        },
+        {
+          id: 'rm-math-latex-2',
+          title: 'Fourier Transform & Parseval Theorem',
+          status: 'in-progress',
+          description: `\\subsection*{Continuous Fourier Transform}
+$$\\hat{f}(\\xi) = \\int_{-\\infty}^{\\infty} f(x)\\,e^{-2\\pi i x \\xi}\\,dx, \\qquad \\int_{-\\infty}^{\\infty} |f(x)|^2\\,dx = \\int_{-\\infty}^{\\infty} |\\hat{f}(\\xi)|^2\\,d\\xi$$`,
+        },
+      ],
+    },
     {
       id: 'demo-rm-systems',
       name: 'Distributed Systems & Backend',

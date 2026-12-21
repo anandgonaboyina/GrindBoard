@@ -91,6 +91,7 @@ export type OverlayCommand =
   | { type: 'TOGGLE_TIMER_PAUSE' }
   | { type: 'START_QUICK_TIMER'; mins: number }
   | { type: 'START_CUSTOM_TIMER'; seconds: number }
+  | { type: 'START_TASK_TIMER'; mins: number; taskId?: string; taskTitle?: string }
   | { type: 'STOP_TIMER' }
   | { type: 'TOGGLE_TIMER_INTERVAL' }
   | { type: 'SET_TIMER_INTERVAL_MINS'; mins: number }
