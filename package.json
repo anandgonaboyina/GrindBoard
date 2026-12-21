@@ -16,7 +16,7 @@
     "lint": "eslint",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build",
+    "desktop:build": "node scripts/desktop-build.mjs",
     "desktop:publish-installer": "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path public/downloads | Out-Null; Copy-Item (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName public/downloads/GrindBoard-Wallpaper-Setup.exe -Force; Copy-Item (Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName public/downloads/GrindBoard-Wallpaper-Setup.msi -Force\""
   },
   "dependencies": {

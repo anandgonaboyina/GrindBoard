@@ -4499,7 +4499,22 @@ fn collect_lnk_files(dir: &std::path::Path, out: &mut Vec<InstalledAppShortcut>,
             if ext.eq_ignore_ascii_case("lnk") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                     let lower = stem.to_ascii_lowercase();
-                    if lower.contains("uninstall") || lower.contains("readme") || lower.contains("help") {
+                    if [
+                        "uninstall",
+                        "readme",
+                        "help",
+                        "release notes",
+                        "changelog",
+                        "license",
+                        "manual",
+                        "documentation",
+                        "website",
+                        "bug report",
+                        "reset settings",
+                    ]
+                    .iter()
+                    .any(|kw| lower.contains(kw))
+                    {
                         continue;
                     }
                     out.push(InstalledAppShortcut {
@@ -5150,6 +5165,17 @@ mod native_sleep {
 
     static SLEEP_WP_PAINT_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static SLEEP_WP_ERASE_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    pub fn wp_diag_snapshot() -> (bool, i32, i32, u32, u32) {
+        let has_bg = bg_cache_store().lock().map(|g| g.is_some()).unwrap_or(false);
+        (
+            has_bg,
+            SLEEP_WIN_W.load(Ordering::Relaxed),
+            SLEEP_WIN_H.load(Ordering::Relaxed),
+            SLEEP_WP_PAINT_LOG_COUNT.load(Ordering::Relaxed),
+            SLEEP_WP_ERASE_LOG_COUNT.load(Ordering::Relaxed),
+        )
+    }
 
     unsafe fn build_bg_cache(hwnd: HWND, mw: i32, mh: i32) {
         free_bg_cache();
@@ -6224,6 +6250,7 @@ mod native_sleep {
     pub fn focus_if_open() -> bool { false }
     pub fn close_if_open() {}
     pub fn open_window(_app: &AppHandle) {}
+    pub fn wp_diag_snapshot() -> (bool, i32, i32, u32, u32) { (false, 0, 0, 0, 0) }
 }
 
 fn recreate_main_after_sleep(app: &AppHandle, reset_to_login: bool) {
@@ -6307,6 +6334,28 @@ fn recreate_main_after_sleep(app: &AppHandle, reset_to_login: bool) {
         Err(err) => {
             eprintln!("[sleep] dashboard recreate FAILED: {err}");
         }
+    }
+}
+
+/// Capped diagnostic logger for Tauri updater checks (`app_data_dir()/updater-debug.log`).
+#[tauri::command]
+fn log_updater_event(line: String) {
+    eprintln!("{line}");
+    let Some(dir) = grindboard_app_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("updater-debug.log");
+    let capped = if std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false) {
+        std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path)
+    } else {
+        std::fs::OpenOptions::new().create(true).append(true).open(&path)
+    };
+    if let Ok(mut f) = capped {
+        use std::io::Write;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{ts}] {line}");
     }
 }
 
@@ -6470,6 +6519,68 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
                         let _ = main_win.destroy();
                     }
                     sleep_log("[sleep] webviews closed");
+                    // Post-teardown Window A probe (+0ms, +300ms, +1000ms) — non-topmost WorkerW check only
+                    #[cfg(target_os = "windows")]
+                    std::thread::spawn(|| {
+                        use windows::Win32::Foundation::{GetLastError, HWND, RECT};
+                        use windows::Win32::Graphics::Gdi::InvalidateRect;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            GetClassNameW, GetParent, GetWindow, GetWindowRect, IsWindowVisible,
+                            SetWindowPos, GW_HWNDPREV, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
+                            SWP_NOSIZE, SWP_SHOWWINDOW,
+                        };
+                        for (label, wait_ms) in [("0ms", 0u64), ("300ms", 300u64), ("1000ms", 700u64)] {
+                            if wait_ms > 0 {
+                                std::thread::sleep(Duration::from_millis(wait_ms));
+                            }
+                            if !win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let wall_raw = native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                            if wall_raw == 0 {
+                                sleep_log(&format!("[sleep-wp] +{label} hwnd=0"));
+                                break;
+                            }
+                            let wh = HWND(wall_raw as *mut std::ffi::c_void);
+                            let (has_bg, w, h, paint_cnt, erase_cnt) = native_sleep::wp_diag_snapshot();
+                            unsafe {
+                                let vis = IsWindowVisible(wh).as_bool();
+                                let mut rc = RECT::default();
+                                let _ = GetWindowRect(wh, &mut rc);
+                                let parent = GetParent(wh).ok();
+                                let sib = GetWindow(wh, GW_HWNDPREV).ok().filter(|s| !s.is_invalid());
+                                let (sib_vis, sib_cls) = if let Some(s) = sib {
+                                    let mut buf = [0u16; 64];
+                                    let n = GetClassNameW(s, &mut buf);
+                                    let cls = if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() };
+                                    (IsWindowVisible(s).as_bool(), cls)
+                                } else {
+                                    (false, String::new())
+                                };
+                                let gle = GetLastError();
+                                sleep_log(&format!(
+                                    "[sleep-wp] +{label} vis={vis} rect=({},{},{},{}) parent={:?} sib_above={:?}(vis={sib_vis},cls={sib_cls}) hbmp={has_bg} {w}x{h} paints={paint_cnt} erases={erase_cnt} gle={gle:?}",
+                                    rc.left, rc.top, rc.right, rc.bottom,
+                                    parent.map(|p| p.0),
+                                    sib.map(|s| s.0)
+                                ));
+                                // Re-apply non-topmost WorkerW child Z-order only if hidden or covered by a sibling
+                                if !vis || (sib.is_some() && sib_vis) {
+                                    let _ = SetWindowPos(
+                                        wh,
+                                        Some(HWND_TOP),
+                                        0,
+                                        0,
+                                        0,
+                                        0,
+                                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                                    );
+                                    let _ = InvalidateRect(Some(wh), None, false);
+                                    sleep_log(&format!("[sleep-wp] +{label} re-raised Window A inside WorkerW + invalidated"));
+                                }
+                            }
+                        }
+                    });
                 }
             }
         });
@@ -6976,6 +7087,7 @@ pub fn run() {
             open_notes_window,
             close_notes_window,
             set_overlay_notes_minimized,
+            log_updater_event,
         ])
         .setup(|app| {
             let app_handle = app.handle();

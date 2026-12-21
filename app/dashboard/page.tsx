@@ -176,6 +176,7 @@ export default function Dashboard() {
             '[data-tour="grindbot-toggle"]',
             '[data-tour="timetable-btn"]',
             '[data-tour="calendar-drawer"]',
+            '[data-desktop-interactive="true"]',
             '#nav-dock',
             '.glass-panel',
             '.pointer-events-auto',

@@ -1,14 +1,23 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { isTauriDesktop } from '@/lib/desktopOverlay';
+import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import pkgJson from '@/package.json';
 
 interface TauriUpdateHandle {
   version: string;
   body?: string;
   downloadAndInstall: (onEvent?: (event: any) => void) => Promise<void>;
+}
+
+const LAST_CHECK_KEY = 'grindboard_updater_last_check_ms';
+const CHECK_THROTTLE_MS = 5 * 60 * 1000;
+
+function logUpdater(line: string) {
+  if (!isTauriDesktop()) return;
+  void tauriInvoke('log_updater_event', { line }).catch(() => {});
 }
 
 export default function StartupUpdateChecker() {
@@ -17,32 +26,65 @@ export default function StartupUpdateChecker() {
   const [installing, setInstalling] = useState(false);
   const [progressPct, setProgressPct] = useState<number | null>(null);
   const [statusNote, setStatusNote] = useState<string>('');
+  const checkingRef = useRef(false);
+
+  const runTauriCheck = async (manual = false) => {
+    if (!isTauriDesktop() || checkingRef.current) return;
+    if (!manual) {
+      try {
+        const last = Number(localStorage.getItem(LAST_CHECK_KEY) || '0');
+        if (last > 0 && Date.now() - last < CHECK_THROTTLE_MS) return;
+      } catch {}
+    }
+    checkingRef.current = true;
+    try { localStorage.setItem(LAST_CHECK_KEY, String(Date.now())); } catch {}
+    logUpdater(`[updater] checking v${pkgJson.version}${manual ? ' (manual)' : ''}`);
+    try {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      const result = await Promise.race([
+        check({ timeout: 8000 }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+      ]);
+      if (result && typeof result.version === 'string') {
+        logUpdater(`[updater] available v${result.version}`);
+        setTauriUpdate(result as unknown as TauriUpdateHandle);
+        if (manual) {
+          window.dispatchEvent(new CustomEvent('grindboard-update-check-result', { detail: { status: 'available', version: result.version } }));
+        }
+      } else {
+        logUpdater('[updater] up-to-date');
+        if (manual) {
+          window.dispatchEvent(new CustomEvent('grindboard-update-check-result', { detail: { status: 'up-to-date', version: pkgJson.version } }));
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logUpdater(`[updater] error: ${msg}`);
+      if (manual) {
+        window.dispatchEvent(new CustomEvent('grindboard-update-check-result', { detail: { status: 'error', message: msg } }));
+      }
+    } finally {
+      checkingRef.current = false;
+    }
+  };
 
   useEffect(() => {
-    const hasChecked = sessionStorage.getItem('hasCheckedUpdateV2');
-    if (hasChecked) return;
-    sessionStorage.setItem('hasCheckedUpdateV2', 'true');
-
     const desktop = isTauriDesktop();
+    const onManualCheck = () => {
+      void runTauriCheck(true);
+    };
+    window.addEventListener('grindboard-check-for-updates', onManualCheck);
 
-    // Wait 6 seconds after dashboard unlocks before checking so boot stays snappy
+    // Wait 6 seconds after dashboard mounts/unlocks before checking so boot stays snappy
     const timer = setTimeout(async () => {
       if (desktop) {
-        try {
-          const { check } = await import('@tauri-apps/plugin-updater');
-          const result = await Promise.race([
-            check({ timeout: 8000 }),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
-          ]);
-          if (result && typeof result.version === 'string') {
-            setTauriUpdate(result as unknown as TauriUpdateHandle);
-          }
-        } catch {
-          // Fail silently when offline, unconfigured pubkey, or GitHub unreachable
-        }
+        await runTauriCheck(false);
         return;
       }
 
+      const hasChecked = sessionStorage.getItem('hasCheckedUpdateV2');
+      if (hasChecked) return;
+      sessionStorage.setItem('hasCheckedUpdateV2', 'true');
       try {
         const res = await fetch('/api/update', {
           method: 'POST',
@@ -59,7 +101,10 @@ export default function StartupUpdateChecker() {
       }
     }, 6000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('grindboard-check-for-updates', onManualCheck);
+    };
   }, []);
 
   const handleInstallTauriUpdate = async () => {
@@ -102,7 +147,7 @@ export default function StartupUpdateChecker() {
             </div>
             <div className="flex-1 min-w-0">
               <h4 className="text-base font-bold text-white">
-                GrindBoard Update Available — v{tauriUpdate.version}
+                Update Available: v{pkgJson.version} → v{tauriUpdate.version}
               </h4>
               <p className="text-[11px] text-white/55 mt-0.5">
                 On Windows, GrindBoard will close automatically after launching the installer.

@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Plus, AppWindow, X, FolderOpen, Search, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Plus, AppWindow, X, FolderOpen, Search, RotateCcw, Check } from 'lucide-react';
 import Tooltip from './Tooltip';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
@@ -56,6 +56,20 @@ function readHiddenDefaultApps(): string[] {
     }
 }
 
+const DEFAULT_APP_META: Record<DefaultAppId, { label: string; color: string; short: string }> = {
+    'google-translate': { label: 'Google Translate', color: 'bg-white text-[#4285F4]', short: 'Tr' },
+    'google-keep': { label: 'Google Keep', color: 'bg-[#FFBB00] text-white', short: 'Kp' },
+    dialer: { label: 'Phone / Dialer', color: 'bg-[#34A853] text-white', short: 'Ph' },
+    'google-gemini': { label: 'Google Gemini', color: 'bg-white text-[#4285F4]', short: 'Gm' },
+    whatsapp: { label: 'WhatsApp', color: 'bg-[#25D366] text-white', short: 'WA' },
+    telegram: { label: 'Telegram', color: 'bg-[#24A1DE] text-white', short: 'TG' },
+    vscode: { label: 'VS Code', color: 'bg-white text-[#007ACC]', short: 'VS' },
+};
+
+function cleanDisplayName(raw: string): string {
+    return raw.replace(/\.lnk$/i, '').replace(/\.exe$/i, '').trim() || raw;
+}
+
 export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     const [isTauri, setIsTauri] = useState(false);
     const [customApps, setCustomApps] = useState<InstalledAppShortcut[]>([]);
@@ -66,6 +80,8 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     const [loadingApps, setLoadingApps] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [toastMsg, setToastMsg] = useState<string | null>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+    const iconRequestedRef = useRef<Set<string>>(new Set());
 
     const showToast = (msg: string) => {
         setToastMsg(msg);
@@ -83,12 +99,34 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
         }
     }, []);
 
-    // Load cached 48px Windows icons in the background (never blocks UI, never stored in MongoDB/settings-storage)
+    // Notify desktop hit-test sync immediately when picker opens/closes & focus search input cleanly
     useEffect(() => {
-        if (!isTauri || customApps.length === 0) return;
+        if (!pickerOpen) return;
+        window.dispatchEvent(new CustomEvent('grindboard-desktop-icons-changed'));
+        const t = window.setTimeout(() => {
+            searchInputRef.current?.focus();
+        }, 40);
+        return () => {
+            clearTimeout(t);
+            window.dispatchEvent(new CustomEvent('grindboard-desktop-icons-changed'));
+        };
+    }, [pickerOpen]);
+
+    // Load cached 48px Windows icons in the background for docked apps & visible picker entries
+    useEffect(() => {
+        if (!isTauri) return;
         let cancelled = false;
-        for (const app of customApps) {
-            if (app.path in iconMap) continue;
+        const targets = [
+            ...customApps,
+            ...(pickerOpen
+                ? installedApps
+                    .filter((app) => cleanDisplayName(app.name).toLowerCase().includes(searchQuery.trim().toLowerCase()))
+                    .slice(0, 60)
+                : []),
+        ];
+        for (const app of targets) {
+            if (!app.path || app.path in iconMap || iconRequestedRef.current.has(app.path)) continue;
+            iconRequestedRef.current.add(app.path);
             void tauriInvoke<string | null>('get_app_icon_cached', { path: app.path })
                 .then((uri) => {
                     if (cancelled) return;
@@ -102,7 +140,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
         return () => {
             cancelled = true;
         };
-    }, [isTauri, customApps, iconMap]);
+    }, [isTauri, customApps, pickerOpen, installedApps, searchQuery, iconMap]);
 
     const saveCustomApps = (next: InstalledAppShortcut[]) => {
         setCustomApps(next);
@@ -121,6 +159,12 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     const hideDefaultApp = (id: DefaultAppId) => {
         if (hiddenDefaults.includes(id)) return;
         saveHiddenDefaults([...hiddenDefaults, id]);
+    };
+
+    const restoreSingleDefaultApp = (id: string) => {
+        saveHiddenDefaults(hiddenDefaults.filter((x) => x !== id));
+        const label = DEFAULT_APP_META[id as DefaultAppId]?.label || id;
+        showToast(`${label} re-enabled.`);
     };
 
     const restoreDefaultApps = () => {
@@ -222,9 +266,12 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
         </button>
     );
 
-    const filteredInstalled = installedApps.filter((app) =>
-        app.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-    );
+    const filteredInstalled = installedApps
+        .filter((app) => cleanDisplayName(app.name).toLowerCase().includes(searchQuery.trim().toLowerCase()))
+        .filter((app, idx, arr) => {
+            const norm = cleanDisplayName(app.name).toLowerCase();
+            return arr.findIndex((a) => cleanDisplayName(a.name).toLowerCase() === norm) === idx;
+        });
 
     return (
         <>
@@ -449,17 +496,28 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                 )}
             </div>
 
-            {/* Installed Windows Apps Picker Modal (Tauri Only) */}
+            {/* Installed Windows Apps Picker Modal (Tauri Only — Icon-First + Desktop Icons Safe) */}
             {isTauri && pickerOpen && (
-                <div className="fixed inset-0 z-[99990] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setPickerOpen(false)}>
+                <div
+                    className="fixed inset-0 z-[99990] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 pointer-events-auto"
+                    data-desktop-interactive="true"
+                    onClick={() => setPickerOpen(false)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setPickerOpen(false);
+                        }
+                    }}
+                >
                     <div
-                        className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0c111d] p-4 text-white shadow-2xl flex flex-col gap-3"
+                        data-desktop-interactive="true"
+                        className="pointer-events-auto w-full max-w-lg max-h-[82vh] rounded-2xl border border-white/15 bg-[#0c111d] p-4 text-white shadow-2xl flex flex-col gap-3 overflow-hidden"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 shrink-0">
                             <div>
-                                <h4 className="text-sm font-bold text-white">Add Windows App Shortcut</h4>
-                                <p className="text-[11px] text-white/50">Pick a Start Menu shortcut or browse for an .exe / .lnk file.</p>
+                                <h4 className="text-sm font-bold text-white">Dock Apps &amp; Shortcuts</h4>
+                                <p className="text-[11px] text-white/50">Search installed apps or re-enable hidden defaults.</p>
                             </div>
                             <button
                                 type="button"
@@ -470,59 +528,122 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                             </button>
                         </div>
 
-                        {hiddenDefaults.length > 0 && (
-                            <button
-                                type="button"
-                                onClick={restoreDefaultApps}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-200 cursor-pointer"
-                            >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Restore default apps ({hiddenDefaults.length} hidden)</span>
-                            </button>
-                        )}
-
-                        <div className="flex items-center gap-2">
+                        {/* Pinned Search Bar */}
+                        <div className="flex items-center gap-2 shrink-0">
                             <div className="relative flex-1">
-                                <Search className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <Search className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
+                                    ref={searchInputRef}
                                     type="text"
+                                    autoFocus
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
+                                    onKeyDown={(e) => e.stopPropagation()}
+                                    onKeyUp={(e) => e.stopPropagation()}
+                                    onMouseDown={(e) => e.stopPropagation()}
                                     placeholder="Search installed apps…"
-                                    className="w-full rounded-xl border border-white/15 bg-white/5 pl-8 pr-3 py-1.5 text-xs text-white outline-none focus:border-sky-400"
+                                    className="w-full rounded-xl border border-white/15 bg-white/5 pl-8 pr-3 py-2 text-xs text-white outline-none focus:border-sky-400 focus:bg-white/10"
                                 />
                             </div>
                             <button
                                 type="button"
                                 onClick={() => { void handleBrowseCustomFile(); }}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-1.5 text-xs font-semibold text-sky-200 cursor-pointer shrink-0"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/25 px-3 py-2 text-xs font-semibold text-sky-200 cursor-pointer shrink-0"
                             >
                                 <FolderOpen className="w-3.5 h-3.5" />
                                 <span>Browse…</span>
                             </button>
                         </div>
 
-                        <div className="max-h-64 overflow-y-auto flex flex-col gap-1 pr-1">
-                            {loadingApps ? (
-                                <p className="text-xs text-white/50 text-center py-6">Scanning Start Menu shortcuts…</p>
-                            ) : filteredInstalled.length === 0 ? (
-                                <p className="text-xs text-white/50 text-center py-6">No matching shortcuts found.</p>
-                            ) : (
-                                filteredInstalled.map((app) => (
-                                    <button
-                                        key={app.path}
-                                        type="button"
-                                        onClick={() => handleAddApp(app)}
-                                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-white/10 transition-colors cursor-pointer"
-                                    >
-                                        <AppWindow className="w-4 h-4 text-sky-300 shrink-0" />
-                                        <div className="min-w-0 flex-1">
-                                            <div className="text-xs font-semibold text-white/90 truncate">{app.name}</div>
-                                            <div className="text-[10px] text-white/40 truncate">{app.path}</div>
-                                        </div>
-                                    </button>
-                                ))
-                            )}
+                        {/* Icon-First Installed Apps Grid */}
+                        <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3">
+                            <div>
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5 px-0.5">
+                                    Installed Apps
+                                </div>
+                                {loadingApps ? (
+                                    <p className="text-xs text-white/50 text-center py-8">Scanning installed apps…</p>
+                                ) : filteredInstalled.length === 0 ? (
+                                    <p className="text-xs text-white/50 text-center py-8">No matching apps found. Try Browse… for an .exe or .lnk.</p>
+                                ) : (
+                                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                                        {filteredInstalled.map((app) => {
+                                            const displayName = cleanDisplayName(app.name);
+                                            const iconUri = iconMap[app.path];
+                                            const isAdded = customApps.some((a) => a.path.toLowerCase() === app.path.toLowerCase());
+                                            return (
+                                                <button
+                                                    key={app.path}
+                                                    type="button"
+                                                    onClick={() => handleAddApp({ ...app, name: displayName })}
+                                                    className={`relative flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition-colors cursor-pointer ${
+                                                        isAdded
+                                                            ? 'border-emerald-400/40 bg-emerald-500/10'
+                                                            : 'border-white/10 bg-white/[0.03] hover:bg-white/10 hover:border-white/25'
+                                                    }`}
+                                                >
+                                                    {isAdded && (
+                                                        <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 px-1 py-0.5 text-[8px] font-bold text-emerald-200">
+                                                            <Check className="w-2.5 h-2.5" />
+                                                        </span>
+                                                    )}
+                                                    <div className="w-10 h-10 rounded-xl bg-slate-900/90 border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+                                                        {iconUri ? (
+                                                            <img src={iconUri} alt={displayName} className="w-7 h-7 object-contain" />
+                                                        ) : (
+                                                            <AppWindow className="w-5 h-5 text-sky-300/80" />
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] font-semibold text-white/90 leading-tight line-clamp-2 w-full">
+                                                        {displayName}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Hidden Defaults (Individual Re-Enable List) */}
+                            <div className="border-t border-white/10 pt-2.5">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5 px-0.5">
+                                    Hidden Defaults
+                                </div>
+                                {hiddenDefaults.length === 0 ? (
+                                    <p className="text-[11px] text-white/40 px-0.5">All defaults active.</p>
+                                ) : (
+                                    <div className="flex flex-col gap-1.5">
+                                        {hiddenDefaults.map((id) => {
+                                            const meta = DEFAULT_APP_META[id as DefaultAppId] || {
+                                                label: id,
+                                                color: 'bg-slate-800 text-white',
+                                                short: id.slice(0, 2).toUpperCase(),
+                                            };
+                                            return (
+                                                <div
+                                                    key={id}
+                                                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2"
+                                                >
+                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                        <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0 ${meta.color}`}>
+                                                            {meta.short}
+                                                        </span>
+                                                        <span className="text-xs font-semibold text-white/90 truncate">{meta.label}</span>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => restoreSingleDefaultApp(id)}
+                                                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 cursor-pointer shrink-0"
+                                                    >
+                                                        <RotateCcw className="w-3 h-3" />
+                                                        <span>Re-enable</span>
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>
