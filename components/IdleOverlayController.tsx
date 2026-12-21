@@ -6,6 +6,7 @@ import { useDashboardStore } from '@/store/dashboardStore';
 import {
   OVERLAY_BROADCAST_CHANNEL,
   isTauriDesktop,
+  tauriInvoke,
   type OverlayCommand,
 } from '@/lib/desktopOverlay';
 import {
@@ -168,6 +169,26 @@ export default function IdleOverlayController() {
     useDefaultQuotes,
     customQuotes,
   ]);
+
+  // Mirror quote pool (custom + source + useDefault) to native Tauri sleep screen config
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    try {
+      const raw = localStorage.getItem('grindboard_startup_lock_prefs_v1');
+      const parsed = raw ? (JSON.parse(raw) as { quotesEnabled?: boolean; quotePosition?: string }) : {};
+      const cleaned = (customQuotes || [])
+        .filter((q) => q && typeof q.text === 'string' && q.text.trim().length > 0)
+        .slice(0, 200)
+        .map((q) => ({ text: q.text.trim(), author: (q.author || 'Unknown').trim() }));
+      void tauriInvoke('sync_lock_screen_prefs', {
+        quotesEnabled: Boolean(parsed.quotesEnabled),
+        quotePosition: parsed.quotePosition === 'top' || parsed.quotePosition === 'center' ? parsed.quotePosition : 'bottom',
+        quoteSource: idleQuoteSource || 'both',
+        useDefaultQuotes: useDefaultQuotes ?? true,
+        customQuotes: cleaned,
+      }).catch(() => {});
+    } catch {}
+  }, [idleQuoteSource, useDefaultQuotes, customQuotes]);
 
   const handleStopTimerAlarm = () => {
     clearQuotePrompt('timer_complete');

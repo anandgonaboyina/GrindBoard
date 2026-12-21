@@ -120,7 +120,7 @@ const TOUR_STEPS: TourStep[] = [
     id: 'dock',
     selector: '#nav-dock',
     title: 'App Dock Command Center',
-    description: 'Launch essential productivity web tools (Gemini, Keep, WhatsApp, VS Code, Translate) with 1 click right from the bottom dock!',
+    description: 'Launch essential productivity tools (Gemini, Keep, WhatsApp, VS Code, Translate) with 1 click right from the bottom dock! On the desktop app, click the + button to add or tick/untick both default shortcuts and any installed system apps right here.',
     icon: Sparkles,
     positionHint: 'top',
   },

@@ -159,7 +159,7 @@ export default React.memo(function CompanionTab() {
                     : 'text-white/55 hover:text-white border border-transparent'
                 }`}
               >
-                L: System · R: Menu
+                L: Menu · R: System
               </button>
               <button
                 type="button"
@@ -170,7 +170,7 @@ export default React.memo(function CompanionTab() {
                     : 'text-white/55 hover:text-white border border-transparent'
                 }`}
               >
-                L: Menu · R: System
+                L: System · R: Menu
               </button>
             </div>
           </div>

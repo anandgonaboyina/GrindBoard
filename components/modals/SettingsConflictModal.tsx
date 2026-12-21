@@ -20,7 +20,7 @@ import {
 } from '@/lib/settingsQueue';
 import { isDemoSessionActive } from '@/lib/demoSession';
 
-const COUNTDOWN_SECONDS = 10;
+const COUNTDOWN_SECONDS = 5;
 
 function formatHumanValue(val: any): string {
   if (val === undefined) return 'Not set';
@@ -139,6 +139,24 @@ export default function SettingsConflictModal() {
     setPendingChoice(pendingChoice === 'local' ? 'cloud' : 'local');
     setSecondsLeft(COUNTDOWN_SECONDS);
     setErrorMsg(null);
+  };
+
+  const handleConfirmNow = () => {
+    if (!pendingChoice || !snapshot || isCommitting) return;
+    cancelledRef.current = false;
+    commitTokenRef.current += 1;
+    const myToken = commitTokenRef.current;
+    setIsCommitting(true);
+    setErrorMsg(null);
+    void commitSettingsConflictChoice(pendingChoice, snapshot).then((res) => {
+      if (commitTokenRef.current !== myToken || cancelledRef.current) return;
+      setIsCommitting(false);
+      if (!res.ok) {
+        setPendingChoice(null);
+        setSecondsLeft(COUNTDOWN_SECONDS);
+        if (res.error) setErrorMsg(res.error);
+      }
+    });
   };
 
   const progressPct = pendingChoice
@@ -264,6 +282,18 @@ export default function SettingsConflictModal() {
                 >
                   <ArrowLeftRight className="h-3 w-3" />
                   Swap ({pendingChoice === 'local' ? 'Cloud' : 'Local'})
+                </button>
+                <button
+                  type="button"
+                  disabled={isCommitting}
+                  onClick={handleConfirmNow}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                    pendingChoice === 'local'
+                      ? 'border-sky-400/60 bg-sky-500 hover:bg-sky-400 text-slate-950'
+                      : 'border-emerald-400/60 bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                  }`}
+                >
+                  {isCommitting ? 'Saving…' : 'Confirm Now'}
                 </button>
               </div>
             </>

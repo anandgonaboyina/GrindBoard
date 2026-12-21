@@ -4637,11 +4637,29 @@ fn wake_from_sleep_to_dashboard(app: &AppHandle) {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct LockCustomQuote {
+    text: String,
+    #[serde(default)]
+    author: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LockWallpaperConfigDisk {
     #[serde(default)]
     quotes_enabled: bool,
     #[serde(default = "default_quote_pos")]
     quote_position: String,
+    #[serde(default = "default_quote_source")]
+    quote_source: String,
+    #[serde(default = "default_true")]
+    use_default_quotes: bool,
+    #[serde(default)]
+    custom_quotes: Vec<LockCustomQuote>,
+}
+
+fn default_quote_source() -> String {
+    "both".to_string()
 }
 
 fn default_quote_pos() -> String {
@@ -4695,13 +4713,35 @@ mod lock_wallpaper {
 }
 
 #[tauri::command]
-fn sync_lock_screen_prefs(quotes_enabled: bool, quote_position: String) -> Result<(), String> {
+fn sync_lock_screen_prefs(
+    quotes_enabled: bool,
+    quote_position: String,
+    quote_source: Option<String>,
+    use_default_quotes: Option<bool>,
+    custom_quotes: Option<Vec<LockCustomQuote>>,
+) -> Result<(), String> {
     let mut cfg = lock_wallpaper::load_config();
     cfg.quotes_enabled = quotes_enabled;
     cfg.quote_position = match quote_position.as_str() {
         "top" | "center" | "bottom" => quote_position,
         _ => "bottom".to_string(),
     };
+    if let Some(src) = quote_source {
+        cfg.quote_source = match src.as_str() {
+            "custom" | "default" | "both" => src,
+            _ => "both".to_string(),
+        };
+    }
+    if let Some(use_def) = use_default_quotes {
+        cfg.use_default_quotes = use_def;
+    }
+    if let Some(cq) = custom_quotes {
+        cfg.custom_quotes = cq
+            .into_iter()
+            .filter(|q| !q.text.trim().is_empty())
+            .take(200)
+            .collect();
+    }
     lock_wallpaper::save_config(&cfg);
     Ok(())
 }
@@ -4808,11 +4848,22 @@ mod native_sleep {
     }
 
     const SLEEP_QUOTES: &[(&str, &str)] = &[
-        ("Discipline is choosing between what you want now and what you want most.", "Abraham Lincoln"),
+        ("Lost time is never found again.", "Benjamin Franklin"),
+        ("You may delay, but time will not.", "Benjamin Franklin"),
+        ("The way you spend your hours is the way you build your life.", "Annie Dillard"),
         ("Focus is saying no to a hundred good ideas.", "Steve Jobs"),
-        ("Small daily improvements over time lead to stunning results.", "Robin Sharma"),
+        ("Either you run the day, or the day runs you.", "Jim Rohn"),
+        ("Time is what we want most, but what we use worst.", "William Penn"),
+        ("Discipline is choosing between what you want now and what you want most.", "Abraham Lincoln"),
+        ("Don\u{2019}t watch the clock; do what it does. Keep going.", "Sam Levenson"),
+        ("Action cures fear; hesitation feeds it.", "David J. Schwartz"),
+        ("A year from now you may wish you had started today.", "Karen Lamb"),
+        ("Starve your distractions, feed your focus.", "GrindBoard"),
+        ("Small daily blocks of deep work compound into extraordinary mastery.", "Cal Newport"),
+        ("Procrastination is the thief of time, collar him.", "Charles Dickens"),
         ("The secret of getting ahead is getting started.", "Mark Twain"),
-        ("Amateurs sit and wait for inspiration. The rest of us just get to work.", "Stephen King"),
+        ("Twenty-five minutes of undivided attention beats four hours of half-focus.", "GrindBoard"),
+        ("Amateurs wait for inspiration. Professionals start the timer.", "Steven Pressfield"),
     ];
 
     // Minimal Win32 GetLocalTime FFI (kernel32.dll — zero extra Cargo features)
@@ -5934,9 +5985,64 @@ mod native_sleep {
         }
         let q_store = SLEEP_QUOTE_TEXT.get_or_init(|| Mutex::new(None));
         if let Ok(mut qg) = q_store.lock() {
-            let idx = (Instant::now().elapsed().as_nanos() as usize) % SLEEP_QUOTES.len();
-            let (t, a) = SLEEP_QUOTES[idx];
-            *qg = Some((t.to_string(), a.to_string()));
+            let cfg = lock_wallpaper::load_config();
+            let mut pool: Vec<(String, String)> = Vec::new();
+            let push_custom = |out: &mut Vec<(String, String)>| {
+                for q in &cfg.custom_quotes {
+                    let txt = q.text.trim();
+                    if !txt.is_empty() {
+                        let auth = if q.author.trim().is_empty() { "Unknown" } else { q.author.trim() };
+                        out.push((txt.to_string(), auth.to_string()));
+                    }
+                }
+            };
+            let push_default = |out: &mut Vec<(String, String)>| {
+                for (t, a) in SLEEP_QUOTES {
+                    out.push(((*t).to_string(), (*a).to_string()));
+                }
+            };
+            match cfg.quote_source.as_str() {
+                "custom" => {
+                    push_custom(&mut pool);
+                    if pool.is_empty() {
+                        push_default(&mut pool);
+                    }
+                }
+                "default" => {
+                    if cfg.use_default_quotes {
+                        push_default(&mut pool);
+                    } else {
+                        push_custom(&mut pool);
+                        if pool.is_empty() {
+                            push_default(&mut pool);
+                        }
+                    }
+                }
+                _ => {
+                    push_custom(&mut pool);
+                    if cfg.use_default_quotes || pool.is_empty() {
+                        push_default(&mut pool);
+                    }
+                }
+            }
+            // Fixed bug: Instant::now().elapsed() was always 0ns -> always quote #0!
+            let now_dur = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let mut seed = (now_dur.as_nanos() as u64)
+                ^ (now_dur.as_secs().rotate_left(17))
+                ^ ((&pool as *const _ as usize) as u64);
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            let prev_text = qg.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+            let mut idx = (seed as usize) % pool.len().max(1);
+            if pool.len() > 1 && pool[idx].0 == prev_text {
+                idx = (idx + 1) % pool.len();
+            }
+            if let Some(chosen) = pool.into_iter().nth(idx) {
+                *qg = Some(chosen);
+            }
         }
         if focus_if_open() {
             return;

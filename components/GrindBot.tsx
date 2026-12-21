@@ -1121,9 +1121,9 @@ useEffect(() => {
                 return;
               }
               if ((grindBotClickMode ?? 'default') === 'swapped') {
-                setEffectiveGrindBotOpen(true);
-              } else {
                 openRadialMenuNow();
+              } else {
+                setEffectiveGrindBotOpen(true);
               }
             }}
             onClick={(e) => {
@@ -1140,9 +1140,9 @@ useEffect(() => {
                 return;
               }
               if ((grindBotClickMode ?? 'default') === 'swapped') {
-                openRadialMenuNow();
-              } else {
                 setEffectiveGrindBotOpen(true);
+              } else {
+                openRadialMenuNow();
               }
             }}
             style={{
@@ -1162,8 +1162,8 @@ useEffect(() => {
                 ? `Click or drag to squeeze & snooze idle alert (${effectiveIdleConfig.cooldownMins}m)`
                 : !isMobile
                   ? (grindBotClickMode ?? 'default') === 'swapped'
-                    ? 'Drag to move • Click for Menu • Right-click for System'
-                    : 'Drag to move • Click for System • Right-click for Menu'
+                    ? 'Drag to move • Click for System • Right-click for Menu'
+                    : 'Drag to move • Click for Menu • Right-click for System'
                   : 'Click for System • Long-press for Menu'
             }
           >

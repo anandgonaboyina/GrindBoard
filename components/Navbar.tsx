@@ -274,19 +274,32 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
         }
     };
 
-    const handleAddApp = (app: InstalledAppShortcut) => {
-        if (customApps.some((a) => a.path.toLowerCase() === app.path.toLowerCase())) {
-            setPickerOpen(false);
+    const toggleDefaultApp = (id: DefaultAppId) => {
+        if (hiddenDefaults.includes(id)) {
+            saveHiddenDefaults(hiddenDefaults.filter((x) => x !== id));
+        } else {
+            saveHiddenDefaults([...hiddenDefaults, id]);
+        }
+    };
+
+    const toggleSystemApp = (app: InstalledAppShortcut) => {
+        const displayName = cleanDisplayName(app.name);
+        const exists = customApps.some((a) => a.path.toLowerCase() === app.path.toLowerCase());
+        if (exists) {
+            handleRemoveApp(app.path);
             return;
         }
-        saveCustomApps([...customApps, app]);
+        saveCustomApps([...customApps, { ...app, name: displayName }]);
         if (isTauriDesktop() && !(app.path in iconMap)) {
             iconRequestedRef.current.add(app.path);
             void tauriInvoke<string | null>('get_app_icon_cached', { path: app.path })
                 .then((uri) => setIconMap((prev) => ({ ...prev, [app.path]: uri || null })))
                 .catch(() => setIconMap((prev) => ({ ...prev, [app.path]: null })));
         }
-        setPickerOpen(false);
+    };
+
+    const handleAddApp = (app: InstalledAppShortcut) => {
+        toggleSystemApp(app);
     };
 
     const handleBrowseCustomFile = async () => {
@@ -314,19 +327,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
 
     const isVisible = (id: DefaultAppId) => !hiddenDefaults.includes(id);
 
-    const renderHideBtn = (id: DefaultAppId, label: string) => (
-        <button
-            type="button"
-            onClick={(e) => {
-                e.stopPropagation();
-                hideDefaultApp(id);
-            }}
-            title={`Hide ${label}`}
-            className="absolute -top-1.5 -right-1.5 hidden group-hover/dockitem:flex items-center justify-center w-4 h-4 rounded-full bg-zinc-800 hover:bg-rose-500 border border-white/25 text-white shadow cursor-pointer z-20"
-        >
-            <X className="w-2.5 h-2.5" />
-        </button>
-    );
+    const renderHideBtn = (_id: DefaultAppId, _label: string) => null;
 
     const filteredInstalled = installedApps
         .filter((app) => cleanDisplayName(app.name).toLowerCase().includes(searchQuery.trim().toLowerCase()))
@@ -495,7 +496,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                     </div>
                 )}
 
-                {/* Custom Local Installed Apps (Tauri Desktop Only — real 48px cached Windows icons) */}
+                {/* Custom Local Installed Apps (Tauri Desktop Only — edge-to-edge icons, manage via + picker) */}
                 {isTauri && customApps.map((app) => {
                     const cachedIcon = iconMap[app.path];
                     return (
@@ -503,13 +504,13 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                             <Tooltip text={app.name} position="top">
                                 <button
                                     onClick={() => { void launchCustomApp(app); }}
-                                    className="relative flex flex-col items-center justify-center w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-slate-900/90 border border-white/15 text-sky-200 shadow-lg transition-all duration-300 hover:scale-[1.15] hover:-translate-y-2 hover:shadow-2xl cursor-pointer p-1.5 overflow-hidden"
+                                    className="relative flex flex-col items-center justify-center w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-slate-900/90 border border-white/15 text-sky-200 shadow-lg transition-all duration-300 hover:scale-[1.15] hover:-translate-y-2 hover:shadow-2xl cursor-pointer p-0.5 overflow-hidden"
                                 >
                                     {cachedIcon ? (
                                         <img
                                             src={cachedIcon}
                                             alt={app.name}
-                                            className="w-8 h-8 sm:w-9 sm:h-9 object-contain pointer-events-none"
+                                            className="w-full h-full object-contain rounded-[13px] pointer-events-none"
                                         />
                                     ) : (
                                         <>
@@ -521,17 +522,6 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                                     )}
                                 </button>
                             </Tooltip>
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleRemoveApp(app.path);
-                                }}
-                                title={`Remove ${app.name}`}
-                                className="absolute -top-1.5 -right-1.5 hidden group-hover/custom:flex items-center justify-center w-4 h-4 rounded-full bg-rose-500 text-white shadow cursor-pointer z-20"
-                            >
-                                <X className="w-2.5 h-2.5" />
-                            </button>
                         </div>
                     );
                 })}
@@ -617,11 +607,53 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                             </button>
                         </div>
 
-                        {/* Icon-First Installed Apps Grid */}
+                        {/* Default Apps (Top) + Horizontal Divider + System Apps (Bottom) */}
                         <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-3">
                             <div>
                                 <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5 px-0.5">
-                                    Installed Apps
+                                    Default Apps (tick to show on dock)
+                                </div>
+                                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                                    {DEFAULT_APP_IDS.filter((id) => id !== 'dialer').map((id) => {
+                                        const meta = DEFAULT_APP_META[id];
+                                        const checked = !hiddenDefaults.includes(id);
+                                        return (
+                                            <button
+                                                key={id}
+                                                type="button"
+                                                onClick={() => toggleDefaultApp(id)}
+                                                className={`relative flex flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition-colors cursor-pointer ${
+                                                    checked
+                                                        ? 'border-emerald-400/50 bg-emerald-500/12'
+                                                        : 'border-white/10 bg-white/[0.03] opacity-65 hover:opacity-100 hover:bg-white/10'
+                                                }`}
+                                            >
+                                                <span
+                                                    className={`absolute top-1 right-1 inline-flex items-center justify-center w-4 h-4 rounded-full border ${
+                                                        checked
+                                                            ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                                                            : 'bg-black/40 border-white/25 text-transparent'
+                                                    }`}
+                                                >
+                                                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                                </span>
+                                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-[11px] font-black shadow ${meta.color}`}>
+                                                    {meta.short}
+                                                </div>
+                                                <span className="text-[9.5px] font-semibold text-white/90 leading-tight line-clamp-1 w-full">
+                                                    {meta.label.replace('Google ', '')}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="border-t border-white/15" />
+
+                            <div>
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5 px-0.5">
+                                    System Apps (tick to pin / untick to remove)
                                 </div>
                                 {loadingApps ? (
                                     <p className="text-xs text-white/50 text-center py-8">Scanning installed apps…</p>
@@ -637,21 +669,25 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                                                 <button
                                                     key={app.path}
                                                     type="button"
-                                                    onClick={() => handleAddApp({ ...app, name: displayName })}
+                                                    onClick={() => toggleSystemApp(app)}
                                                     className={`relative flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition-colors cursor-pointer ${
                                                         isAdded
-                                                            ? 'border-emerald-400/40 bg-emerald-500/10'
+                                                            ? 'border-emerald-400/50 bg-emerald-500/12'
                                                             : 'border-white/10 bg-white/[0.03] hover:bg-white/10 hover:border-white/25'
                                                     }`}
                                                 >
-                                                    {isAdded && (
-                                                        <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 px-1 py-0.5 text-[8px] font-bold text-emerald-200">
-                                                            <Check className="w-2.5 h-2.5" />
-                                                        </span>
-                                                    )}
-                                                    <div className="w-10 h-10 rounded-xl bg-slate-900/90 border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+                                                    <span
+                                                        className={`absolute top-1.5 right-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full border ${
+                                                            isAdded
+                                                                ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                                                                : 'bg-black/40 border-white/25 text-transparent'
+                                                        }`}
+                                                    >
+                                                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                                    </span>
+                                                    <div className="w-10 h-10 rounded-xl bg-slate-900/90 border border-white/10 flex items-center justify-center overflow-hidden shrink-0 p-0.5">
                                                         {iconUri ? (
-                                                            <img src={iconUri} alt={displayName} className="w-7 h-7 object-contain" />
+                                                            <img src={iconUri} alt={displayName} className="w-full h-full object-contain rounded-lg" />
                                                         ) : (
                                                             <AppWindow className="w-5 h-5 text-sky-300/80" />
                                                         )}
@@ -660,47 +696,6 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
                                                         {displayName}
                                                     </span>
                                                 </button>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Hidden Defaults (Individual Re-Enable List) */}
-                            <div className="border-t border-white/10 pt-2.5">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-white/40 mb-1.5 px-0.5">
-                                    Hidden Defaults
-                                </div>
-                                {hiddenDefaults.length === 0 ? (
-                                    <p className="text-[11px] text-white/40 px-0.5">All defaults active.</p>
-                                ) : (
-                                    <div className="flex flex-col gap-1.5">
-                                        {hiddenDefaults.map((id) => {
-                                            const meta = DEFAULT_APP_META[id as DefaultAppId] || {
-                                                label: id,
-                                                color: 'bg-slate-800 text-white',
-                                                short: id.slice(0, 2).toUpperCase(),
-                                            };
-                                            return (
-                                                <div
-                                                    key={id}
-                                                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-2.5 py-2"
-                                                >
-                                                    <div className="flex items-center gap-2.5 min-w-0">
-                                                        <span className={`w-7 h-7 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0 ${meta.color}`}>
-                                                            {meta.short}
-                                                        </span>
-                                                        <span className="text-xs font-semibold text-white/90 truncate">{meta.label}</span>
-                                                    </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => restoreSingleDefaultApp(id)}
-                                                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 cursor-pointer shrink-0"
-                                                    >
-                                                        <RotateCcw className="w-3 h-3" />
-                                                        <span>Re-enable</span>
-                                                    </button>
-                                                </div>
                                             );
                                         })}
                                     </div>
