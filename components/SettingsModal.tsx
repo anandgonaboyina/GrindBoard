@@ -73,6 +73,73 @@ export default function SettingsModal() {
   const [isDesktopApp, setIsDesktopApp] = useState(false);
   const [appVersion, setAppVersion] = useState(pkgJson.version);
   const [updateCheckState, setUpdateCheckState] = useState<UpdateCheckDetail | null>(null);
+  const settingsUpdateHandleRef = useRef<{ version: string; body?: string; downloadAndInstall: (onEvent?: (ev: any) => void) => Promise<void> } | null>(null);
+  const [settingsInstalling, setSettingsInstalling] = useState(false);
+  const [settingsInstallPct, setSettingsInstallPct] = useState<number | null>(null);
+  const [settingsInstallNote, setSettingsInstallNote] = useState('');
+
+  const handleSettingsCheckUpdate = async () => {
+    if (!isTauriDesktop() || updateCheckState?.status === 'checking') return;
+    const ver = await getInstalledAppVersion();
+    setAppVersion(ver);
+    setUpdateCheckState({ status: 'checking', currentVersion: ver });
+    setSettingsInstallNote('');
+    void tauriInvoke('log_updater_event', { line: `[updater] checking v${ver} (settings)` }).catch(() => {});
+    try {
+      const { check } = await import('@tauri-apps/plugin-updater');
+      const result = await Promise.race([
+        check({ timeout: 8000 }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Update check timed out')), 10000)),
+      ]);
+      if (result && typeof result.version === 'string') {
+        settingsUpdateHandleRef.current = result as unknown as { version: string; body?: string; downloadAndInstall: (onEvent?: (ev: any) => void) => Promise<void> };
+        void tauriInvoke('log_updater_event', { line: `[updater] available v${result.version} (settings)` }).catch(() => {});
+        setUpdateCheckState({
+          status: 'available',
+          currentVersion: ver,
+          version: result.version,
+          body: typeof result.body === 'string' ? result.body : undefined,
+        });
+      } else {
+        settingsUpdateHandleRef.current = null;
+        void tauriInvoke('log_updater_event', { line: `[updater] up-to-date (v${ver}, settings)` }).catch(() => {});
+        setUpdateCheckState({ status: 'up-to-date', currentVersion: ver, version: ver });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void tauriInvoke('log_updater_event', { line: `[updater] error (settings): ${msg}` }).catch(() => {});
+      setUpdateCheckState({ status: 'error', currentVersion: ver, message: msg });
+    }
+  };
+
+  const handleSettingsInstallUpdate = async () => {
+    const active = settingsUpdateHandleRef.current;
+    if (!active || settingsInstalling) return;
+    setSettingsInstalling(true);
+    setSettingsInstallPct(0);
+    setSettingsInstallNote('Downloading update…');
+    let downloaded = 0;
+    let total = 0;
+    try {
+      await active.downloadAndInstall((event: any) => {
+        if (!event || !event.event) return;
+        if (event.event === 'Started') {
+          total = Number(event.data?.contentLength) || 0;
+          setSettingsInstallPct(0);
+        } else if (event.event === 'Progress') {
+          downloaded += Number(event.data?.chunkLength) || 0;
+          if (total > 0) setSettingsInstallPct(Math.min(100, Math.round((downloaded / total) * 100)));
+        } else if (event.event === 'Finished') {
+          setSettingsInstallPct(100);
+          setSettingsInstallNote('Launching installer… GrindBoard will restart briefly.');
+        }
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSettingsInstalling(false);
+      setSettingsInstallNote(`Download failed: ${msg}`);
+    }
+  };
   useEffect(() => {
     const dt = isTauriDesktop();
     setIsDesktopApp(dt);
@@ -718,51 +785,79 @@ export default function SettingsModal() {
             <ScrollableWithArrows className="flex-1 p-3 sm:p-5 pb-10 h-full custom-scrollbar">
               {settingsActiveTab === 'connect' && <ConnectTab />}
               {settingsActiveTab === 'update' && isDesktopApp && (
-                <div className="flex flex-col gap-4 max-w-xl">
-                  <div className="rounded-2xl border border-sky-400/30 bg-sky-500/10 p-5 flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300">
-                          <Download className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h3 className="text-base font-extrabold text-white">Desktop App Updates</h3>
-                          <p className="text-xs text-white/60">Installed version: <span className="font-mono text-sky-200">v{appVersion}</span></p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={updateCheckState?.status === 'checking'}
-                        onClick={() => window.dispatchEvent(new CustomEvent('grindboard-check-for-updates'))}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-4 py-2 cursor-pointer disabled:opacity-60"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${updateCheckState?.status === 'checking' ? 'animate-spin' : ''}`} />
-                        <span>{updateCheckState?.status === 'checking' ? 'Checking…' : 'Check for Updates'}</span>
-                      </button>
+                <div className="min-h-full w-full flex items-center justify-center p-4">
+                  <div className="w-full max-w-md rounded-2xl border border-sky-400/35 bg-[#0b1220]/90 p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
+                    <div className="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 shadow-inner">
+                      <Download className="w-7 h-7" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="text-lg font-extrabold text-white">Desktop App Updates</h3>
+                      <p className="text-xs text-white/60">
+                        Installed version: <span className="font-mono font-bold text-sky-300">v{appVersion}</span>
+                      </p>
                     </div>
 
                     {updateCheckState?.status === 'up-to-date' && (
-                      <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                      <div className="w-full rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200 font-medium">
                         You&apos;re up to date on <strong>v{appVersion}</strong>.
                       </div>
                     )}
                     {updateCheckState?.status === 'available' && (
-                      <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2.5 flex items-center justify-between gap-3 text-xs text-amber-100">
-                        <span>New version <strong>v{updateCheckState.version}</strong> is available!</span>
-                        <button
-                          type="button"
-                          onClick={() => window.dispatchEvent(new CustomEvent('grindboard-install-update'))}
-                          className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold px-3 py-1.5 cursor-pointer shrink-0"
-                        >
-                          Download &amp; Install
-                        </button>
+                      <div className="w-full rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 flex flex-col gap-2.5 text-left">
+                        <div className="text-xs font-bold text-amber-200 text-center">
+                          New version available: v{appVersion} → v{updateCheckState.version}
+                        </div>
+                        {updateCheckState.body && (
+                          <div className="max-h-28 overflow-y-auto rounded-lg bg-black/40 border border-white/10 p-2.5 text-[11px] text-white/80 whitespace-pre-wrap leading-relaxed">
+                            {updateCheckState.body}
+                          </div>
+                        )}
                       </div>
                     )}
                     {updateCheckState?.status === 'error' && (
-                      <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 break-words">
-                        Could not check right now: {updateCheckState.message || 'Offline or unreachable'}
+                      <div className="w-full rounded-xl border border-rose-400/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 break-words">
+                        {updateCheckState.message || 'Offline or unreachable'}
                       </div>
                     )}
+
+                    {(settingsInstalling || settingsInstallNote) && (
+                      <div className="w-full flex flex-col gap-1.5">
+                        <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-sky-400 to-indigo-400 transition-all duration-200"
+                            style={{ width: `${settingsInstallPct ?? 0}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-white/70">
+                          <span>{settingsInstallNote}</span>
+                          {settingsInstallPct !== null && <span className="font-mono">{settingsInstallPct}%</span>}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="w-full flex flex-col gap-2 pt-1">
+                      {updateCheckState?.status === 'available' ? (
+                        <button
+                          type="button"
+                          disabled={settingsInstalling}
+                          onClick={() => { void handleSettingsInstallUpdate(); }}
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs px-4 py-2.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>{settingsInstalling ? 'Downloading & Installing…' : `Download & Install v${updateCheckState.version}`}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={updateCheckState?.status === 'checking'}
+                          onClick={() => { void handleSettingsCheckUpdate(); }}
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs px-4 py-2.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${updateCheckState?.status === 'checking' ? 'animate-spin' : ''}`} />
+                          <span>{updateCheckState?.status === 'checking' ? 'Checking…' : 'Check for Updates'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
