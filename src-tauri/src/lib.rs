@@ -1915,12 +1915,13 @@ mod win_wallpaper {
             point_in_desktop_companion_rect(ms.pt) || point_in_desktop_widget_rect(ms.pt);
         // When Windows desktop icons are visible, ONLY intercept clicks over active GrindBoard
         // widgets/toggles/companion so empty desktop areas pass straight through to Explorer icons.
+        // While dashboard is still booting (!DASHBOARD_READY), keep clicks active so startup UI is never locked out.
         let over_desktop = !is_alt_pressed()
             && inside_rect
             && is_desktop_shell_window(hovered)
             && hovered != main_hwnd
             && !IsChild(main_hwnd, hovered).as_bool()
-            && (icons_hidden || over_widget_or_companion);
+            && (icons_hidden || over_widget_or_companion || !DASHBOARD_READY.load(Ordering::Relaxed));
 
         let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
             && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
@@ -3720,7 +3721,7 @@ fn set_wallpaper_running(app: &AppHandle, run: bool) -> Result<bool, String> {
 
         if let Ok(guard) = wm_state.wallpaper_tray_item.lock() {
             if let Some(item) = guard.as_ref() {
-                let _ = item.set_text(if run { "Stop Wallpaper" } else { "Run Wallpaper" });
+                let _ = item.set_text(if run { "Sleep Mode" } else { "Wake GrindBoard" });
             }
         }
         Ok(run)
@@ -3750,7 +3751,7 @@ fn apply_wallpaper_mode(app: &AppHandle, enable: bool) -> Result<bool, String> {
     win_wallpaper::WALLPAPER_ATTACHED_FLAG.store(enable, Ordering::SeqCst);
     if let Ok(guard) = wm_state.wallpaper_tray_item.lock() {
         if let Some(item) = guard.as_ref() {
-            let _ = item.set_text("Stop Wallpaper");
+            let _ = item.set_text("Sleep Mode");
         }
     }
     Ok(enable)
@@ -6465,6 +6466,13 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
     let _guard = sleep_transition_mutex().lock().map_err(|e| e.to_string())?;
     sleep_log(&format!("[sleep] enter active={active}"));
     win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(active, Ordering::SeqCst);
+    if let Some(wm_state) = app.try_state::<WallpaperModeState>() {
+        if let Ok(guard) = wm_state.wallpaper_tray_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(if active { "Wake GrindBoard" } else { "Sleep Mode" });
+            }
+        }
+    }
     sleep_log(&format!("[sleep] flag set SLEEP_POWER_SAVE_ACTIVE={active}"));
     if active {
         native_alarm_audio::stop_alarm(&app);
@@ -7187,8 +7195,26 @@ pub fn run() {
             deduplicate_windows_autostart(current_exe.as_deref(), autostart_enabled);
 
             let wallpaper_run_item = MenuItemBuilder::with_id(
-                "toggle_wallpaper_run",
-                if initial_running { "Stop Wallpaper" } else { "Run Wallpaper" },
+                "toggle_sleep_mode",
+                if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                    "Wake GrindBoard"
+                } else {
+                    "Sleep Mode"
+                },
+            )
+            .build(app)?;
+
+            let initial_attached = app
+                .state::<WallpaperModeState>()
+                .attached
+                .load(Ordering::Relaxed);
+            let wallpaper_mode_item = MenuItemBuilder::with_id(
+                "toggle_wallpaper_mode_tray",
+                if initial_attached {
+                    "Switch to App Mode"
+                } else {
+                    "Switch to Wallpaper Mode"
+                },
             )
             .build(app)?;
 
@@ -7268,6 +7294,7 @@ pub fn run() {
 
             let tray_menu = MenuBuilder::new(app)
                 .item(&wallpaper_run_item)
+                .item(&wallpaper_mode_item)
                 .separator()
                 .item(&open_settings_item)
                 .item(&companion_visibility_item)
@@ -7290,6 +7317,8 @@ pub fn run() {
             let floating_item_handle = floating_widgets_item.clone();
             let interactive_item_handle = interactive_item.clone();
             let autostart_item_handle = autostart_item.clone();
+            let sleep_item_handle = wallpaper_run_item.clone();
+            let mode_item_handle = wallpaper_mode_item.clone();
 
             if !TRAY_CREATED.swap(true, Ordering::SeqCst) {
             let _tray = TrayIconBuilder::with_id("grindboard-tray")
@@ -7298,18 +7327,35 @@ pub fn run() {
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "toggle_wallpaper_run" => {
+                    "toggle_sleep_mode" | "toggle_wallpaper_run" => {
+                        let sleeping = win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+                            || app.get_webview_window("main").is_none();
+                        if sleeping {
+                            let _ = sleep_item_handle.set_text("Sleep Mode");
+                            wake_from_sleep_to_dashboard(app);
+                        } else {
+                            let _ = sleep_item_handle.set_text("Wake GrindBoard");
+                            let _ = set_sleep_power_save(app.clone(), true);
+                        }
+                    }
+                    "toggle_wallpaper_mode_tray" => {
                         if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
                             || app.get_webview_window("main").is_none()
                         {
                             wake_from_sleep_to_dashboard(app);
                             return;
                         }
-                        let currently_running = app
+                        let attached = app
                             .state::<WallpaperModeState>()
-                            .running
+                            .attached
                             .load(Ordering::SeqCst);
-                        let _ = set_wallpaper_running(app, !currently_running);
+                        if let Ok(now_attached) = apply_wallpaper_mode(app, !attached) {
+                            let _ = mode_item_handle.set_text(if now_attached {
+                                "Switch to App Mode"
+                            } else {
+                                "Switch to Wallpaper Mode"
+                            });
+                        }
                     }
                     "open_settings" => {
                         if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)

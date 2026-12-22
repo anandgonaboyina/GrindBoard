@@ -158,10 +158,11 @@ export default function Dashboard() {
     }
   }, [_hasHydrated, showPreStartLock]);
 
-  // Dual Desktop Interactivity: sync visible dashboard widget rects to Rust (Tauri only)
-  // so empty space passes clicks to Windows desktop icons while widgets & toggle stay clickable.
+  // Dual Desktop Interactivity: sync visible dashboard widget/button/dialog rects to Rust (Tauri only)
+  // IMMEDIATELY on mount (including during startup/lock/DayStartModal) so UI controls & toggle stay clickable
+  // while empty space passes straight through to Windows desktop icons.
   useEffect(() => {
-    if (!isDesktopApp || showPreStartLock || !_hasHydrated) return;
+    if (!isDesktopApp) return;
     let rafId = 0;
     const syncRects = () => {
       cancelAnimationFrame(rafId);
@@ -177,9 +178,14 @@ export default function Dashboard() {
             '[data-tour="timetable-btn"]',
             '[data-tour="calendar-drawer"]',
             '[data-desktop-interactive="true"]',
+            '[role="dialog"]',
             '#nav-dock',
             '.glass-panel',
             '.pointer-events-auto',
+            'button',
+            'input',
+            'select',
+            'textarea',
           ].join(',');
           const nodes = Array.from(document.querySelectorAll(selectors));
           const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
@@ -192,7 +198,7 @@ export default function Dashboard() {
               continue;
             }
             const r = el.getBoundingClientRect();
-            if (r.width < 12 || r.height < 12) continue;
+            if (r.width < 10 || r.height < 10) continue;
             // Skip full-screen backdrop/wrapper containers so empty space remains click-through
             if (r.width >= vw * 0.9 && r.height >= vh * 0.85) continue;
             rects.push({
@@ -207,12 +213,18 @@ export default function Dashboard() {
       });
     };
     syncRects();
-    const interval = setInterval(syncRects, 800);
+    const interval = setInterval(syncRects, 600);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      mo = new MutationObserver(syncRects);
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    }
     window.addEventListener('resize', syncRects);
     window.addEventListener('grindboard-desktop-icons-changed', syncRects);
     return () => {
       cancelAnimationFrame(rafId);
       clearInterval(interval);
+      mo?.disconnect();
       window.removeEventListener('resize', syncRects);
       window.removeEventListener('grindboard-desktop-icons-changed', syncRects);
     };
@@ -372,6 +384,7 @@ export default function Dashboard() {
           <button
             type="button"
             data-tour="desktop-icons-toggle"
+            data-desktop-interactive="true"
             onClick={() => {
               const next = !hideDesktopIcons;
               setHideDesktopIcons(next);

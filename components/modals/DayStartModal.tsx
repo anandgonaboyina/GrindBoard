@@ -361,7 +361,7 @@ export default function DayStartModal() {
       style={{ zIndex: 999999 }}
       className="fixed inset-0 flex items-center justify-center p-4 bg-transparent animate-in fade-in duration-300 pointer-events-auto"
     >
-      <div className="relative w-full max-w-md flex flex-col items-center justify-center">
+      <div data-desktop-interactive="true" className="relative w-full max-w-md flex flex-col items-center justify-center pointer-events-auto">
         {dbFoundWakeupTime ? (
           <div className="relative w-full max-w-md rounded-2xl bg-slate-950/98 border border-emerald-400/50 ring-1 ring-emerald-400/20 p-5 sm:p-6 flex flex-col items-center gap-3 text-center animate-in zoom-in-95 duration-300">
             <button

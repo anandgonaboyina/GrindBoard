@@ -25,7 +25,7 @@ export interface StartupLockPrefs {
 }
 
 export const DEFAULT_STARTUP_LOCK_PREFS: StartupLockPrefs = {
-  enabled: false,
+  enabled: true,
   quotesEnabled: false,
   quotePosition: 'bottom',
   hasCustomWallpaper: false,
@@ -39,7 +39,7 @@ export function readStartupLockPrefs(): StartupLockPrefs {
     if (!raw) return DEFAULT_STARTUP_LOCK_PREFS;
     const parsed = JSON.parse(raw) as Partial<StartupLockPrefs>;
     return {
-      enabled: parsed.enabled === true,
+      enabled: parsed.enabled !== false,
       quotesEnabled: Boolean(parsed.quotesEnabled),
       quotePosition:
         parsed.quotePosition === 'top' ||
