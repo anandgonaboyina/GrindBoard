@@ -26,6 +26,13 @@ import {
 } from '@/components/PreStartLockScreen';
 import { Info, MonitorPlay, Sparkles, Layout, X, Clock, EyeOff, Hourglass, Bell, Monitor, Minus, Plus, RotateCcw, Smartphone, Sliders, ChevronUp, ChevronDown, MessageSquare, Timer as TimerIcon, Film, Flame, CheckSquare, Calendar, BarChart2, Map as MapIcon, StickyNote, CalendarDays, Image as ImageIcon, Palette, Download } from 'lucide-react';
 
+interface LockWallpaperStatus {
+  mode: 'pc' | 'custom';
+  fileName: string | null;
+  previewDataUri: string | null;
+  sizeBytes: number | null;
+}
+
 interface PreferencesTabProps {
   setInfoModalKey: (key: string) => void;
   setIsWallpaperTutorialOpen: (isOpen: boolean) => void;
@@ -38,6 +45,14 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const [startupLockPrefs, setStartupLockPrefs] = useState<StartupLockPrefs>(() => readStartupLockPrefs());
   const [overlayWidgets, setOverlayWidgets] = useState<OverlayWidgetsConfig>(DEFAULT_OVERLAY_WIDGETS);
+  const [lockWp, setLockWp] = useState<LockWallpaperStatus>({
+    mode: 'pc',
+    fileName: null,
+    previewDataUri: null,
+    sizeBytes: null,
+  });
+  const [lockWpBusy, setLockWpBusy] = useState(false);
+  const [lockWpError, setLockWpError] = useState<string | null>(null);
 
   useEffect(() => {
     const desktop = isTauriDesktop();
@@ -46,6 +61,11 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
 
     void tauriInvoke<boolean>('get_hide_desktop_icons').then((val) => {
       if (typeof val === 'boolean') setHideDesktopIcons(val);
+    });
+    void tauriInvoke<LockWallpaperStatus>('get_lock_screen_wallpaper').then((status) => {
+      if (status && (status.mode === 'pc' || status.mode === 'custom')) {
+        setLockWp(status);
+      }
     });
     const onIconsChanged = (e: Event) => {
       const enabled = Boolean((e as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
@@ -86,6 +106,38 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
       channel?.close();
     };
   }, []);
+
+  const handlePickLockWallpaper = async () => {
+    setLockWpBusy(true);
+    setLockWpError(null);
+    try {
+      const result = await tauriInvoke<LockWallpaperStatus | null>('pick_and_save_lock_wallpaper');
+      if (result && (result.mode === 'pc' || result.mode === 'custom')) {
+        setLockWp(result);
+      }
+    } catch (err) {
+      setLockWpError(typeof err === 'string' ? err : 'Could not save selected wallpaper.');
+    } finally {
+      setLockWpBusy(false);
+    }
+  };
+
+  const handleClearLockWallpaper = async () => {
+    setLockWpBusy(true);
+    setLockWpError(null);
+    try {
+      const result = await tauriInvoke<LockWallpaperStatus>('clear_lock_screen_wallpaper');
+      if (result && (result.mode === 'pc' || result.mode === 'custom')) {
+        setLockWp(result);
+      } else {
+        setLockWp({ mode: 'pc', fileName: null, previewDataUri: null, sizeBytes: null });
+      }
+    } catch (err) {
+      setLockWpError(typeof err === 'string' ? err : 'Could not reset sleep wallpaper.');
+    } finally {
+      setLockWpBusy(false);
+    }
+  };
 
   const handleToggleOverlayWidget = async (key: OverlayWidgetKey) => {
     const next: OverlayWidgetsConfig = {
@@ -605,6 +657,58 @@ export default React.memo(function PreferencesTab({ setInfoModalKey, setIsWallpa
                         ))}
                       </div>
                     )}
+                  </div>
+
+                  <div className="flex flex-col gap-2 pt-1.5 border-t border-white/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {lockWp.mode === 'custom' && lockWp.previewDataUri ? (
+                          <img
+                            src={lockWp.previewDataUri}
+                            alt="Sleep screen wallpaper preview"
+                            className="h-9 w-14 rounded-md object-cover border border-white/15 shrink-0"
+                          />
+                        ) : (
+                          <div className="h-9 w-14 rounded-md border border-dashed border-white/20 bg-white/5 flex items-center justify-center shrink-0">
+                            <ImageIcon className="w-3.5 h-3.5 text-white/40" />
+                          </div>
+                        )}
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-[9.5px] font-bold text-white/85">Sleep Screen Wallpaper</span>
+                          <span className="text-[8.5px] text-white/50 truncate">
+                            {lockWp.mode === 'custom'
+                              ? `Custom Wallpaper (${lockWp.fileName || 'custom'})`
+                              : 'PC Wallpaper (Transparent)'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={lockWpBusy}
+                          onClick={handlePickLockWallpaper}
+                          className="px-2 py-1 rounded-md text-[9px] font-bold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 disabled:opacity-50 cursor-pointer"
+                        >
+                          {lockWpBusy ? 'Working...' : 'Choose Image'}
+                        </button>
+                        {lockWp.mode === 'custom' && (
+                          <button
+                            type="button"
+                            disabled={lockWpBusy}
+                            onClick={handleClearLockWallpaper}
+                            className="px-2 py-1 rounded-md text-[9px] font-bold bg-white/10 hover:bg-white/15 text-white/80 border border-white/15 disabled:opacity-50 cursor-pointer"
+                          >
+                            Use PC Wallpaper
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {lockWpError && (
+                      <p className="text-[8.5px] text-rose-300">{lockWpError}</p>
+                    )}
+                    <p className="text-[8.5px] text-white/45">
+                      Stored locally on this PC for offline sleep mode. Leave unset to use your desktop wallpaper.
+                    </p>
                   </div>
 
                   <p className="text-[8.5px] text-white/45 pt-1 border-t border-white/10">

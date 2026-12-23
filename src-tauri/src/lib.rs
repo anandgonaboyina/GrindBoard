@@ -2376,7 +2376,14 @@ mod win_wallpaper {
         // Password typing inside zero-WebView WorkerW sleep screen (only when desktop focused)
         if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
             if crate::native_sleep::SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
-                let sleep_raw = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                let sleep_raw = {
+                    let w = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                    if w != 0 {
+                        w
+                    } else {
+                        crate::native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed)
+                    }
+                };
                 if sleep_raw != 0 {
                     let fg = GetForegroundWindow();
                     let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
@@ -4657,6 +4664,23 @@ struct LockWallpaperConfigDisk {
     use_default_quotes: bool,
     #[serde(default)]
     custom_quotes: Vec<LockCustomQuote>,
+    #[serde(default = "default_wallpaper_mode")]
+    wallpaper_mode: String,
+    #[serde(default)]
+    custom_wallpaper_file: Option<String>,
+}
+
+fn default_wallpaper_mode() -> String {
+    "pc".to_string()
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LockWallpaperStatus {
+    mode: String,
+    file_name: Option<String>,
+    preview_data_uri: Option<String>,
+    size_bytes: Option<u64>,
 }
 
 fn default_quote_source() -> String {
@@ -4670,24 +4694,10 @@ fn default_quote_pos() -> String {
 mod lock_wallpaper {
     use super::*;
 
-    const DEFAULT_WALLPAPER_BYTES: &[u8] =
-        include_bytes!("../../public/wallpapers/defaultWallpaper2.jpeg");
+    const MAX_PREVIEW_BYTES: u64 = 6 * 1024 * 1024;
 
     pub fn config_path() -> Option<PathBuf> {
         Some(grindboard_app_dir()?.join("lock_wallpaper.json"))
-    }
-
-    pub fn default_wallpaper_path() -> Option<PathBuf> {
-        let dir = grindboard_app_dir()?;
-        let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join("default-lock-wallpaper.jpeg");
-        let needs_write = std::fs::metadata(&p)
-            .map(|m| m.len() != DEFAULT_WALLPAPER_BYTES.len() as u64)
-            .unwrap_or(true);
-        if needs_write {
-            let _ = atomic_write_bytes(&p, DEFAULT_WALLPAPER_BYTES);
-        }
-        if p.is_file() { Some(p) } else { None }
     }
 
     pub fn load_config() -> LockWallpaperConfigDisk {
@@ -4696,6 +4706,7 @@ mod lock_wallpaper {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_else(|| LockWallpaperConfigDisk {
                 quote_position: "bottom".to_string(),
+                wallpaper_mode: default_wallpaper_mode(),
                 ..Default::default()
             })
     }
@@ -4708,9 +4719,161 @@ mod lock_wallpaper {
         }
     }
 
-    pub fn active_wallpaper_path() -> Option<(PathBuf, String)> {
-        default_wallpaper_path().map(|p| (p, "default".to_string()))
+    pub fn resolve_custom_file(file_name: &str) -> Option<PathBuf> {
+        let trimmed = file_name.trim();
+        if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
+            return None;
+        }
+        let dir = grindboard_app_dir()?;
+        let p = dir.join(trimmed);
+        if p.is_file() { Some(p) } else { None }
     }
+
+    pub fn remove_stale_custom_files(keep_name: Option<&str>) {
+        let Some(dir) = grindboard_app_dir() else { return; };
+        let Ok(entries) = std::fs::read_dir(&dir) else { return; };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with("lock-wallpaper.") && keep_name.map(|k| !k.eq_ignore_ascii_case(&name)).unwrap_or(true) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    pub fn active_wallpaper_path() -> Option<(PathBuf, String)> {
+        let cfg = load_config();
+        if cfg.wallpaper_mode == "custom" {
+            if let Some(ref fname) = cfg.custom_wallpaper_file {
+                if let Some(p) = resolve_custom_file(fname) {
+                    return Some((p, "custom".to_string()));
+                }
+            }
+        }
+        None
+    }
+
+    fn mime_for_ext(path: &std::path::Path) -> &'static str {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("bmp") => "image/bmp",
+            _ => "image/jpeg",
+        }
+    }
+
+    pub fn current_status() -> LockWallpaperStatus {
+        let cfg = load_config();
+        if cfg.wallpaper_mode == "custom" {
+            if let Some(fname) = cfg.custom_wallpaper_file {
+                if let Some(p) = resolve_custom_file(&fname) {
+                    let size_bytes = std::fs::metadata(&p).ok().map(|m| m.len());
+                    let preview_data_uri = match size_bytes {
+                        Some(sz) if sz <= MAX_PREVIEW_BYTES => std::fs::read(&p).ok().map(|bytes| {
+                            format!(
+                                "data:{};base64,{}",
+                                mime_for_ext(&p),
+                                app_icons::bytes_to_base64(&bytes)
+                            )
+                        }),
+                        _ => None,
+                    };
+                    return LockWallpaperStatus {
+                        mode: "custom".to_string(),
+                        file_name: Some(fname),
+                        preview_data_uri,
+                        size_bytes,
+                    };
+                }
+            }
+        }
+        LockWallpaperStatus {
+            mode: "pc".to_string(),
+            file_name: None,
+            preview_data_uri: None,
+            size_bytes: None,
+        }
+    }
+}
+
+#[tauri::command]
+fn get_lock_screen_wallpaper() -> LockWallpaperStatus {
+    lock_wallpaper::current_status()
+}
+
+#[tauri::command]
+fn pick_and_save_lock_wallpaper() -> Result<Option<LockWallpaperStatus>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        struct FileDialogGuard;
+        impl Drop for FileDialogGuard {
+            fn drop(&mut self) {
+                win_wallpaper::FILE_DIALOG_ACTIVE.store(false, Ordering::SeqCst);
+            }
+        }
+        win_wallpaper::FILE_DIALOG_ACTIVE.store(true, Ordering::SeqCst);
+        let _guard = FileDialogGuard;
+
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp'; $f.Title = 'Select Sleep Screen Wallpaper'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }";
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Sta", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if picked.is_empty() {
+            return Ok(None);
+        }
+        let src = PathBuf::from(&picked);
+        if !src.is_file() {
+            return Err("Selected image file does not exist.".to_string());
+        }
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp") {
+            return Err("Unsupported image format. Please choose PNG, JPG, JPEG, or BMP.".to_string());
+        }
+        let dir = grindboard_app_dir().ok_or_else(|| "App data directory unavailable.".to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare app directory: {e}"))?;
+        let file_name = format!("lock-wallpaper.{ext}");
+        let dest = dir.join(&file_name);
+        let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read selected image: {e}"))?;
+        atomic_write_bytes(&dest, &bytes)
+            .map_err(|e| format!("Failed to save sleep wallpaper: {e}"))?;
+        lock_wallpaper::remove_stale_custom_files(Some(&file_name));
+
+        let mut cfg = lock_wallpaper::load_config();
+        cfg.wallpaper_mode = "custom".to_string();
+        cfg.custom_wallpaper_file = Some(file_name);
+        lock_wallpaper::save_config(&cfg);
+        return Ok(Some(lock_wallpaper::current_status()));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn clear_lock_screen_wallpaper() -> Result<LockWallpaperStatus, String> {
+    lock_wallpaper::remove_stale_custom_files(None);
+    let mut cfg = lock_wallpaper::load_config();
+    cfg.wallpaper_mode = "pc".to_string();
+    cfg.custom_wallpaper_file = None;
+    lock_wallpaper::save_config(&cfg);
+    Ok(lock_wallpaper::current_status())
 }
 
 #[tauri::command]
@@ -5225,7 +5388,14 @@ mod native_sleep {
     }
 
     pub fn focus_if_open() -> bool {
-        let raw = NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+        let raw = {
+            let w = NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+            if w != 0 {
+                w
+            } else {
+                NATIVE_CONTROLS_HWND.load(Ordering::Relaxed)
+            }
+        };
         if raw == 0 {
             return false;
         }
@@ -5314,7 +5484,6 @@ mod native_sleep {
                     .chain(std::iter::once(0))
                     .collect();
                 let mut img: *mut c_void = std::ptr::null_mut();
-                let mut decoded_ok = false;
                 if GdipCreateBitmapFromFile(wide.as_ptr(), &mut img) == 0 && !img.is_null() {
                     let mut iw: u32 = 0;
                     let mut ih: u32 = 0;
@@ -5336,7 +5505,6 @@ mod native_sleep {
                             std::ptr::null(), std::ptr::null(), std::ptr::null(),
                         );
                         if draw_status == 0 {
-                            decoded_ok = true;
                             sleep_log(&format!("[sleep] decoded lock wallpaper ({source_kind}): {} ({iw}x{ih}, {size_bytes}B)", path.display()));
                         } else {
                             sleep_log(&format!("[sleep-wp] GdipDrawImageRectRect FAILED status={draw_status} ({source_kind}): {}", path.display()));
@@ -5346,39 +5514,8 @@ mod native_sleep {
                 } else {
                     sleep_log(&format!("[sleep] GDI+ decode failed ({source_kind}): {} ({size_bytes}B)", path.display()));
                 }
-                if !decoded_ok && source_kind == "custom" {
-                    if let Some(def_path) = lock_wallpaper::default_wallpaper_path() {
-                        sleep_log(&format!("[sleep] falling back to bundled default: {}", def_path.display()));
-                        let def_wide: Vec<u16> = def_path
-                            .to_string_lossy()
-                            .encode_utf16()
-                            .chain(std::iter::once(0))
-                            .collect();
-                        let mut def_img: *mut c_void = std::ptr::null_mut();
-                        if GdipCreateBitmapFromFile(def_wide.as_ptr(), &mut def_img) == 0 && !def_img.is_null() {
-                            let mut iw: u32 = 0;
-                            let mut ih: u32 = 0;
-                            let _ = GdipGetImageWidth(def_img, &mut iw);
-                            let _ = GdipGetImageHeight(def_img, &mut ih);
-                            if iw > 0 && ih > 0 {
-                                let fw = mw as f32;
-                                let fh = mh as f32;
-                                let scale = (fw / iw as f32).max(fh / ih as f32);
-                                let crop_w = fw / scale;
-                                let crop_h = fh / scale;
-                                let src_x = (iw as f32 - crop_w) * 0.5;
-                                let src_y = (ih as f32 - crop_h) * 0.5;
-                                let _ = GdipDrawImageRectRect(
-                                    gfx, def_img, 0.0, 0.0, fw, fh, src_x, src_y, crop_w, crop_h,
-                                    2, std::ptr::null(), std::ptr::null(), std::ptr::null(),
-                                );
-                            }
-                            let _ = GdipDisposeImage(def_img);
-                        }
-                    }
-                }
             } else {
-                sleep_log("[sleep] no lock wallpaper path resolved; using slate fill");
+                sleep_log("[sleep] no custom lock wallpaper configured; using PC wallpaper");
             }
 
             // Soft dark scrim so white glass controls remain crisp on any wallpaper
@@ -6687,6 +6824,8 @@ mod native_sleep {
         SLEEP_WIN_W.store(mw, Ordering::SeqCst);
         SLEEP_WIN_H.store(mh, Ordering::SeqCst);
 
+        let has_custom_wp = lock_wallpaper::active_wallpaper_path().is_some();
+
         std::thread::spawn(move || unsafe {
             let class_name = w!("GrindBoardNativeSleepWnd");
             let wc = WNDCLASSW {
@@ -6696,88 +6835,105 @@ mod native_sleep {
             };
             let _ = RegisterClassW(&wc);
 
-            // Strictly desktop wallpaper layer: create HIDDEN first (no popup flash, no foreground hijack)
-            let hwnd = CreateWindowExW(
-                windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_NOACTIVATE,
-                class_name,
-                w!("GrindBoard Sleep"),
-                WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
-                mx,
-                my,
-                mw,
-                mh,
-                None,
-                None,
-                None,
-                None,
-            );
-            let Ok(hwnd) = hwnd else {
-                SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
-                sleep_log(&format!("[sleep] Window A CreateWindowExW FAILED err={:?} gle={:?}", hwnd, windows::Win32::Foundation::GetLastError()));
-                return;
-            };
-            sleep_log(&format!("[sleep] Window A CreateWindowExW OK hwnd={:?}", hwnd.0));
             NATIVE_CONTROLS_ULW_OK.store(false, Ordering::SeqCst);
 
-            let s = {
-                let hdc = GetDC(Some(hwnd));
-                let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSX);
-                let _ = ReleaseDC(Some(hwnd), hdc);
-                ((dpi as f32) / 96.0).clamp(1.0, 2.5)
-            };
-            let ds = SLEEP_DPI_SCALE_BITS.get_or_init(|| Mutex::new(1.0));
-            if let Ok(mut g) = ds.lock() { *g = s; }
-
-            // Pre-decode & cache cover-fit wallpaper BEFORE showing so first paint is never black
-            build_bg_cache(hwnd, mw, mh);
-
-            // Attach strictly behind normal apps & icons using GrindBoard's existing WorkerW helper
-            if let Some((progman, workerw)) = win_wallpaper::spawn_and_find_workerw() {
-                let style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
-                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
-                let sp_res = SetParent(hwnd, Some(workerw));
-                let mut w_rect = RECT::default();
-                let (lx, ly, tw, th) = if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(workerw, &mut w_rect).is_ok() {
-                    (mx - w_rect.left, my - w_rect.top, (w_rect.right - w_rect.left).max(mw), (w_rect.bottom - w_rect.top).max(mh))
-                } else {
-                    (mx, my, mw, mh)
-                };
-                let swp_res = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOP),
-                    lx,
-                    ly,
-                    tw,
-                    th,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-                );
-                let sla_a = windows::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes(
-                    hwnd,
-                    windows::Win32::Foundation::COLORREF(0),
-                    255,
-                    windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
-                );
-                let vis_a = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
-                let mut rc_a = RECT::default();
-                let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc_a);
-                sleep_log(&format!(
-                    "[sleep] Window A WorkerW={:?} Progman={:?} SetParent={sp_res:?} SWP={swp_res:?} SLA={sla_a:?} vis={vis_a} rect=({},{},{},{}) ({tw}x{th})",
-                    workerw.0, progman.0, rc_a.left, rc_a.top, rc_a.right, rc_a.bottom
-                ));
-            } else {
-                let swp_res = SetWindowPos(
-                    hwnd,
-                    Some(HWND_BOTTOM),
+            let wall_hwnd_opt = if has_custom_wp {
+                // Strictly desktop wallpaper layer: create HIDDEN first (no popup flash, no foreground hijack)
+                let hwnd_res = CreateWindowExW(
+                    windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE,
+                    class_name,
+                    w!("GrindBoard Sleep"),
+                    WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
                     mx,
                     my,
                     mw,
                     mh,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    None,
+                    None,
+                    None,
+                    None,
                 );
-                sleep_log(&format!("[sleep] WorkerW unavailable; Window A HWND_BOTTOM SWP={swp_res:?} gle={:?}", windows::Win32::Foundation::GetLastError()));
-            }
+                let Ok(hwnd) = hwnd_res else {
+                    SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+                    sleep_log(&format!("[sleep] Window A CreateWindowExW FAILED err={:?} gle={:?}", hwnd_res, windows::Win32::Foundation::GetLastError()));
+                    return;
+                };
+                sleep_log(&format!("[sleep] Window A CreateWindowExW OK hwnd={:?}", hwnd.0));
+
+                let s = {
+                    let hdc = GetDC(Some(hwnd));
+                    let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+                    let _ = ReleaseDC(Some(hwnd), hdc);
+                    ((dpi as f32) / 96.0).clamp(1.0, 2.5)
+                };
+                let ds = SLEEP_DPI_SCALE_BITS.get_or_init(|| Mutex::new(1.0));
+                if let Ok(mut g) = ds.lock() { *g = s; }
+
+                // Pre-decode & cache cover-fit wallpaper BEFORE showing so first paint is never black
+                build_bg_cache(hwnd, mw, mh);
+
+                // Attach strictly behind normal apps & icons using GrindBoard's existing WorkerW helper
+                if let Some((progman, workerw)) = win_wallpaper::spawn_and_find_workerw() {
+                    let style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+                    let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
+                    let sp_res = SetParent(hwnd, Some(workerw));
+                    let mut w_rect = RECT::default();
+                    let (lx, ly, tw, th) = if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(workerw, &mut w_rect).is_ok() {
+                        (mx - w_rect.left, my - w_rect.top, (w_rect.right - w_rect.left).max(mw), (w_rect.bottom - w_rect.top).max(mh))
+                    } else {
+                        (mx, my, mw, mh)
+                    };
+                    let swp_res = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOP),
+                        lx,
+                        ly,
+                        tw,
+                        th,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    );
+                    let sla_a = windows::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes(
+                        hwnd,
+                        windows::Win32::Foundation::COLORREF(0),
+                        255,
+                        windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
+                    );
+                    let vis_a = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+                    let mut rc_a = RECT::default();
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc_a);
+                    sleep_log(&format!(
+                        "[sleep] Window A WorkerW={:?} Progman={:?} SetParent={sp_res:?} SWP={swp_res:?} SLA={sla_a:?} vis={vis_a} rect=({},{},{},{}) ({tw}x{th})",
+                        workerw.0, progman.0, rc_a.left, rc_a.top, rc_a.right, rc_a.bottom
+                    ));
+                } else {
+                    let swp_res = SetWindowPos(
+                        hwnd,
+                        Some(HWND_BOTTOM),
+                        mx,
+                        my,
+                        mw,
+                        mh,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                    );
+                    sleep_log(&format!("[sleep] WorkerW unavailable; Window A HWND_BOTTOM SWP={swp_res:?} gle={:?}", windows::Win32::Foundation::GetLastError()));
+                }
+                Some(hwnd)
+            } else {
+                free_bg_cache();
+                NATIVE_SLEEP_HWND.store(0, Ordering::SeqCst);
+                let s = {
+                    let hdc = GetDC(None);
+                    let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+                    let _ = ReleaseDC(None, hdc);
+                    ((dpi as f32) / 96.0).clamp(1.0, 2.5)
+                };
+                let ds = SLEEP_DPI_SCALE_BITS.get_or_init(|| Mutex::new(1.0));
+                if let Ok(mut g) = ds.lock() { *g = s; }
+                sleep_log("[sleep] PC wallpaper mode active; skipping Window A");
+                None
+            };
 
             // Create Window B — region-clipped WS_CHILD inside Progman/SHELLDLL_DefView's host.
             // Uses plain BitBlt over the cached wallpaper slice (NO WS_EX_LAYERED / UpdateLayeredWindow),
@@ -6886,20 +7042,31 @@ mod native_sleep {
             };
 
 
-            NATIVE_SLEEP_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
-            SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
-            let show_a = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNA);
-            let _ = InvalidateRect(Some(hwnd), None, false);
-            let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
-            let vis_a_final = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
-            sleep_log(&format!("[sleep] Window A hwnd={:?} ready show={show_a:?} vis={vis_a_final} (controls_ok={ctrl_ok})", hwnd.0));
-            let timer_target = if ctrl_ok {
-                HWND(NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) as *mut c_void)
+            if let Some(hwnd) = wall_hwnd_opt {
+                NATIVE_SLEEP_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+                SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+                let show_a = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNA);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+                let vis_a_final = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool();
+                sleep_log(&format!("[sleep] Window A hwnd={:?} ready show={show_a:?} vis={vis_a_final} (controls_ok={ctrl_ok})", hwnd.0));
+                let timer_target = if ctrl_ok {
+                    HWND(NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) as *mut c_void)
+                } else {
+                    hwnd
+                };
+                let _ = SetTimer(Some(timer_target), 1, 1000, None);
+                let _ = SetTimer(Some(timer_target), 2, 45, None);
             } else {
-                hwnd
-            };
-            let _ = SetTimer(Some(timer_target), 1, 1000, None);
-            let _ = SetTimer(Some(timer_target), 2, 45, None);
+                SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
+                if ctrl_ok {
+                    let timer_target = HWND(NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) as *mut c_void);
+                    let _ = SetTimer(Some(timer_target), 1, 1000, None);
+                    let _ = SetTimer(Some(timer_target), 2, 45, None);
+                } else {
+                    return;
+                }
+            }
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -7082,7 +7249,7 @@ mod app_icons {
         Some(icons_dir()?.join(format!("{}.png", fnv1a_hex(path.trim()))))
     }
 
-    fn bytes_to_base64(input: &[u8]) -> String {
+    pub(super) fn bytes_to_base64(input: &[u8]) -> String {
         const LUT: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
         let mut i = 0;
@@ -7167,13 +7334,14 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
         win_wallpaper::OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
         // Create & show BOTH Window A (WorkerW wallpaper) and Window B (layered controls)
         // BEFORE destroying any WebView2 window so the process never becomes headless.
+        let want_custom_wp = lock_wallpaper::active_wallpaper_path().is_some();
         native_sleep::open_window(&app);
         let app_clone = app.clone();
         std::thread::spawn(move || {
             let mut both_ready = false;
             for _ in 0..35 {
                 std::thread::sleep(Duration::from_millis(60));
-                if native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed) != 0
+                if (!want_custom_wp || native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed) != 0)
                     && native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) != 0
                     && native_sleep::NATIVE_CONTROLS_ULW_OK.load(Ordering::Relaxed)
                 {
@@ -7206,9 +7374,10 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
                         let _ = main_win.destroy();
                     }
                     sleep_log("[sleep] webviews closed");
-                    // Post-teardown Window A probe (+0ms, +300ms, +1000ms) — non-topmost WorkerW check only
+                    // Post-teardown Window A probe (+0ms, +300ms, +1000ms) — only when custom wallpaper Window A exists
                     #[cfg(target_os = "windows")]
-                    std::thread::spawn(|| {
+                    if want_custom_wp {
+                        std::thread::spawn(|| {
                         use windows::Win32::Foundation::{GetLastError, HWND, RECT};
                         use windows::Win32::Graphics::Gdi::InvalidateRect;
                         use windows::Win32::UI::WindowsAndMessaging::{
@@ -7267,7 +7436,8 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
                                 }
                             }
                         }
-                    });
+                        });
+                    }
                 }
             }
         });
@@ -7763,6 +7933,9 @@ pub fn run() {
             set_desktop_widget_rects,
             sync_fast_unlock_verifier,
             sync_lock_screen_prefs,
+            get_lock_screen_wallpaper,
+            pick_and_save_lock_wallpaper,
+            clear_lock_screen_wallpaper,
             list_installed_apps,
             pick_local_app_file,
             launch_local_app,
