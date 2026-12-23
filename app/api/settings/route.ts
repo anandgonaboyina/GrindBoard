@@ -125,10 +125,12 @@ export async function PATCH(request: Request) {
     const hasExpectedCloudLm =
       typeof body.expectedCloudLastModified === 'number' &&
       Number.isFinite(body.expectedCloudLastModified);
-    const hasNumericBase =
-      typeof body.baseLastModified === 'number' && Number.isFinite(body.baseLastModified);
 
-    // Atomic conditional update prevents TOCTOU races without creating duplicate docs via upsert
+    // Notes-style atomic field-level persistence:
+    // Dot-notation `$set` only touches the explicitly edited setting keys, so normal edits
+    // never wipe unrelated settings and should NOT fail with 409 just because another field
+    // or collection bumped `lastModified` earlier. Strict CAS (`expectedCloudLastModified`)
+    // is still enforced for explicit conflict-resolution overwrites.
     const atomicFilter: Record<string, any> = isForceReset
       ? { userId: user.userId }
       : hasExpectedCloudLm
@@ -138,20 +140,12 @@ export async function PATCH(request: Request) {
               userId: user.userId,
               $or: [{ lastModified: { $lte: 0 } }, { lastModified: { $exists: false } }],
             }
-        : hasNumericBase
-          ? {
-              userId: user.userId,
-              $or: [
-                { lastModified: { $lte: body.baseLastModified } },
-                { lastModified: { $exists: false } },
-              ],
-            }
-          : { userId: user.userId, lastModified: { $exists: false } };
+        : { userId: user.userId };
 
     const updated = await collection.findOneAndUpdate(
       atomicFilter,
       { $set: { ...mergedDotUpdates, lastModified: updatedAt } },
-      { upsert: false, returnDocument: 'after' },
+      { upsert: !hasExpectedCloudLm, returnDocument: 'after' },
     );
 
     if (updated) {
@@ -162,7 +156,7 @@ export async function PATCH(request: Request) {
       });
     }
 
-    // No document matched atomicFilter: either a newer write won (409) or no Settings doc exists yet
+    // Strict CAS (`expectedCloudLastModified`) failed because cloud moved during countdown
     const existing = await collection.findOne({ userId: user.userId });
     if (existing) {
       return conflictResponse(existing as Record<string, any>);

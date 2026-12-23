@@ -26,71 +26,73 @@ interface RoutineTimelineProps {
 }
 
 function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimelineProps) {
-  const wakeText = wakeupTime
-    ? new Date(wakeupTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : null;
-  const startText = workStartedTime
-    ? new Date(workStartedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : null;
+  const toMs = (val?: string | number | null): number | null => {
+    if (val === undefined || val === null || val === '') return null;
+    const ms = new Date(val).getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  };
 
-  const activeInfo = bedTime
-    ? (() => {
-        const d = new Date(bedTime);
-        const today = new Date();
-        const isToday =
-          d.getDate() === today.getDate() &&
-          d.getMonth() === today.getMonth() &&
-          d.getFullYear() === today.getFullYear();
+  const today = new Date();
+  const isSameDay = (ms: number) => {
+    const d = new Date(ms);
+    return (
+      d.getDate() === today.getDate() &&
+      d.getMonth() === today.getMonth() &&
+      d.getFullYear() === today.getFullYear()
+    );
+  };
 
-        if (isToday) {
-          return {
-            label: 'Active',
-            value: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          };
-        }
-        return {
-          label: 'Last Active',
-          value: d.toLocaleDateString([], { month: 'short', day: 'numeric' }),
-        };
-      })()
-    : null;
+  const fmtTime = (ms: number) =>
+    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtDate = (ms: number) =>
+    new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+  const wakeMs = toMs(wakeupTime);
+  const startMs = toMs(workStartedTime);
+  const activeMs = toMs(bedTime);
 
   const nodes = [
-    wakeText
+    wakeMs
       ? {
           key: 'wake',
+          ts: wakeMs,
           label: 'Wake',
-          value: wakeText,
+          value: isSameDay(wakeMs) ? fmtTime(wakeMs) : fmtDate(wakeMs),
           boxClass: 'bg-blue-500/15 border-blue-500/35',
           labelClass: 'text-blue-300/90',
           valClass: 'text-blue-100',
           stroke: '#60a5fa',
         }
       : null,
-    startText
+    startMs
       ? {
           key: 'start',
+          ts: startMs,
           label: 'Start',
-          value: startText,
+          value: isSameDay(startMs) ? fmtTime(startMs) : fmtDate(startMs),
           boxClass: 'bg-orange-500/15 border-orange-500/35',
           labelClass: 'text-orange-300/90',
           valClass: 'text-orange-100',
           stroke: '#fb923c',
         }
       : null,
-    activeInfo
+    activeMs
       ? {
           key: 'active',
-          label: activeInfo.label,
-          value: activeInfo.value,
+          ts: activeMs,
+          label: isSameDay(activeMs) ? 'Active' : 'Last Active',
+          value: isSameDay(activeMs) ? fmtTime(activeMs) : fmtDate(activeMs),
           boxClass: 'bg-indigo-500/15 border-indigo-500/35',
           labelClass: 'text-indigo-300/90',
           valClass: 'text-indigo-100',
           stroke: '#818cf8',
         }
       : null,
-  ].filter(Boolean) as Array<{
+  ]
+    .filter(Boolean)
+    .sort((a, b) => a!.ts - b!.ts) as Array<{
     key: string;
+    ts: number;
     label: string;
     value: string;
     boxClass: string;
@@ -101,15 +103,15 @@ function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimeli
 
   if (nodes.length === 0) return null;
 
-  const renderBadge = (n: (typeof nodes)[number], extraClass = '') => (
+  const renderBadge = (n: (typeof nodes)[number]) => (
     <div
       key={n.key}
-      className={`flex items-center justify-center gap-1 border px-2 py-0.5 sm:px-2 sm:py-1 rounded-md shrink-0 ${n.boxClass} ${extraClass}`}
+      className={`flex items-center justify-center gap-0.5 sm:gap-1 border px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md shrink-0 ${n.boxClass}`}
     >
-      <span className={`text-[9px] sm:text-[10.5px] font-semibold leading-none ${n.labelClass}`}>
+      <span className={`text-[7.5px] sm:text-[10.5px] font-semibold leading-none whitespace-nowrap ${n.labelClass}`}>
         {n.label}:
       </span>
-      <span className={`text-[9.5px] sm:text-[11.5px] font-extrabold leading-none whitespace-nowrap ${n.valClass}`}>
+      <span className={`text-[8px] sm:text-[11.5px] font-extrabold leading-none whitespace-nowrap ${n.valClass}`}>
         {n.value}
       </span>
     </div>
@@ -118,7 +120,7 @@ function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimeli
   const renderHorizontalArrow = (id: string, fromColor: string, toColor: string) => (
     <svg
       key={id}
-      className="w-4 sm:w-5 h-3 shrink-0"
+      className="w-2.5 sm:w-5 h-2.5 sm:h-3 shrink-0"
       viewBox="0 0 20 12"
       fill="none"
       aria-hidden="true"
@@ -134,81 +136,21 @@ function RoutineTimeline({ wakeupTime, workStartedTime, bedTime }: RoutineTimeli
     </svg>
   );
 
-  const hasAllThree = Boolean(wakeText && startText && activeInfo);
-
+  // Single horizontal line on BOTH mobile and desktop, ordered chronologically by real timestamp
   return (
-    <>
-      {/* DESKTOP: Single Horizontal Line with Pointing Arrows */}
-      <div className="hidden sm:flex items-center gap-1 shrink-0">
-        {nodes.map((node, idx) => (
-          <React.Fragment key={node.key}>
-            {renderBadge(node)}
-            {idx < nodes.length - 1 &&
-              renderHorizontalArrow(
-                `desk-arrow-${node.key}-${nodes[idx + 1].key}`,
-                node.stroke,
-                nodes[idx + 1].stroke
-              )}
-          </React.Fragment>
-        ))}
-      </div>
-
-      {/* MOBILE: Snake Zig-Zag Grid (Wake -> Start on top, Active / Last Active centered below) */}
-      <div className="flex sm:hidden flex-col items-center shrink-0">
-        {hasAllThree ? (
-          <div className="flex flex-col items-center">
-            {/* Top Row: Wake ──▶ Start */}
-            <div className="flex items-center justify-center gap-0.5">
-              {renderBadge(nodes[0])}
-              {renderHorizontalArrow('mob-wake-start', nodes[0].stroke, nodes[1].stroke)}
-              {renderBadge(nodes[1])}
-            </div>
-
-            {/* Snake Zig-Zag Connector: Drops from Start (right), cuts left to center, points down onto Active */}
-            <svg
-              className="w-[176px] h-[15px] overflow-visible"
-              viewBox="0 0 176 15"
-              fill="none"
-              aria-hidden="true"
-            >
-              <defs>
-                <linearGradient id="mob-snake-grad" x1="136" y1="0" x2="88" y2="15" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#fb923c" />
-                  <stop offset="100%" stopColor="#818cf8" />
-                </linearGradient>
-              </defs>
-              <path
-                d="M 136 0 L 136 6.5 L 88 6.5 L 88 11.5"
-                stroke="url(#mob-snake-grad)"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polygon points="84.5,11 91.5,11 88,15.5" fill="#818cf8" />
-            </svg>
-
-            {/* Bottom Row: Active / Last Active Centered Below Both */}
-            <div className="flex justify-center">
-              {renderBadge(nodes[2])}
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1">
-            {nodes.map((node, idx) => (
-              <React.Fragment key={node.key}>
-                {renderBadge(node)}
-                {idx < nodes.length - 1 &&
-                  renderHorizontalArrow(
-                    `mob-pair-${node.key}-${nodes[idx + 1].key}`,
-                    node.stroke,
-                    nodes[idx + 1].stroke
-                  )}
-              </React.Fragment>
-            ))}
-          </div>
-        )}
-      </div>
-    </>
+    <div className="flex items-center gap-0.5 sm:gap-1 flex-nowrap overflow-x-auto max-w-full shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {nodes.map((node, idx) => (
+        <React.Fragment key={node.key}>
+          {renderBadge(node)}
+          {idx < nodes.length - 1 &&
+            renderHorizontalArrow(
+              `timeline-arrow-${node.key}-${nodes[idx + 1].key}`,
+              node.stroke,
+              nodes[idx + 1].stroke,
+            )}
+        </React.Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -698,7 +640,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                           {/* RIGHT CARD BODY: Top Row (Name + Single-Line Streak & Max) + Bottom Row (Focus Time + Timeline) */}
                           <div className="flex flex-col min-w-0 flex-1 justify-center gap-1.5">
                             {/* TOP ROW: Name + Single-Line Streak & Max Streak Next To Name */}
-                            <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                            <div className="flex items-center justify-between gap-1 w-full min-w-0">
                               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                 <span
                                   className={`font-extrabold text-[13px] sm:text-base md:text-[17px] tracking-normal break-words whitespace-normal leading-snug min-w-0 ${
@@ -714,7 +656,13 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                                 )}
                               </div>
 
-                              {(user.streak > 0 || user.maxStreak > 0) && (
+                            </div>
+                              
+
+                            {/* BOTTOM ROW: Large Focus Time + Bigger Routine Timeline */}
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 w-full min-w-0">
+                              <div className="flex items-baseline shrink-0 flex w-full justify-between">
+                               {(user.streak > 0 || user.maxStreak > 0) && (
                                 <div className="inline-flex items-center gap-1.5 bg-red-500/20 border border-red-500/35 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full shrink-0 whitespace-nowrap">
                                   <span className="inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] text-red-200 font-black leading-none">
                                     <Flame className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-red-400 shrink-0" />
@@ -726,11 +674,6 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                                   </span>
                                 </div>
                               )}
-                            </div>
-
-                            {/* BOTTOM ROW: Large Focus Time + Bigger Routine Timeline */}
-                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 w-full min-w-0">
-                              <div className="flex items-baseline shrink-0">
                                 <span
                                   className={`font-mono font-black text-xl sm:text-2xl md:text-[26px] tracking-tight leading-none ${
                                     val > 0

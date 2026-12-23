@@ -357,6 +357,7 @@ export default function OverlaySyncBridge({
           break;
         case 'DASHBOARD_CLOUD_SYNC_REQUEST':
           void rehydrateDashboardFromLocalOnly().then(() => {
+            void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
             triggerInstantSave(350);
           });
           break;
@@ -410,6 +411,7 @@ export default function OverlaySyncBridge({
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === 'dashboard-storage') {
         void rehydrateDashboardFromLocalOnly().then(() => {
+          void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
           triggerInstantSave(450);
         });
       } else if (ev.key === 'notes-storage') {

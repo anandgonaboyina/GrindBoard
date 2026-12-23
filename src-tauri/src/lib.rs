@@ -4793,6 +4793,8 @@ mod native_sleep {
     static SLEEP_DRAG_START_Y: AtomicI32 = AtomicI32::new(0);
     static SLEEP_DRAG_OFFSET_Y: AtomicI32 = AtomicI32::new(0);
     static SLEEP_ANIM_PHASE: AtomicI32 = AtomicI32::new(0);
+    static SLEEP_CLOCK_FORMAT_MODE: AtomicU8 = AtomicU8::new(0);
+    static SLEEP_NEXT_QUOTE_AT_SECS: AtomicU64 = AtomicU64::new(0);
     static SLEEP_WIN_ORIGIN_X: AtomicI32 = AtomicI32::new(0);
     static SLEEP_WIN_ORIGIN_Y: AtomicI32 = AtomicI32::new(0);
     static SLEEP_WIN_W: AtomicI32 = AtomicI32::new(1920);
@@ -4814,6 +4816,8 @@ mod native_sleep {
     const HIT_PASS_FORGOT: u8 = 6;
     const HIT_RESET_CONFIRM: u8 = 7;
     const HIT_RESET_BACK: u8 = 8;
+    const HIT_CLOCK: u8 = 9;
+
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -4846,6 +4850,7 @@ mod native_sleep {
         pass_forgot: FRect,
         reset_back: FRect,
         reset_confirm: FRect,
+        clock: FRect,
     }
 
     const SLEEP_QUOTES: &[(&str, &str)] = &[
@@ -4881,10 +4886,17 @@ mod native_sleep {
         milliseconds: u16,
     }
 
-    #[link(name = "kernel32")]
+        #[link(name = "kernel32")]
     extern "system" {
         fn GetLocalTime(lp_system_time: *mut SystemTime);
+        fn GetLocaleInfoEx(
+            lp_locale_name: *const u16,
+            lc_type: u32,
+            lp_lc_data: *mut u16,
+            cch_data: i32,
+        ) -> i32;
     }
+
 
     // Minimal GDI+ flat C-ABI bindings (gdiplus.dll — built into Windows 10/11)
     #[repr(C)]
@@ -4957,6 +4969,32 @@ mod native_sleep {
             format: *mut c_void,
             brush: *mut c_void,
         ) -> i32;
+
+                fn GdipSetPixelOffsetMode(graphics: *mut c_void, mode: i32) -> i32;
+        fn GdipCreateLineBrushFromRect(
+            rect: *const FRect,
+            color1: u32,
+            color2: u32,
+            mode: i32,
+            wrap_mode: i32,
+            line_gradient: *mut *mut c_void,
+        ) -> i32;
+        fn GdipSetPenStartCap(pen: *mut c_void, start_cap: i32) -> i32;
+        fn GdipSetPenEndCap(pen: *mut c_void, end_cap: i32) -> i32;
+        fn GdipSetPenLineJoin(pen: *mut c_void, line_join: i32) -> i32;
+        fn GdipMeasureString(
+            graphics: *mut c_void,
+            string: *const u16,
+            length: i32,
+            font: *mut c_void,
+            layout_rect: *const FRect,
+            string_format: *mut c_void,
+            bounding_box: *mut FRect,
+            codepoints_fitted: *mut i32,
+            lines_filled: *mut i32,
+        ) -> i32;
+
+
     }
 
     fn ensure_gdiplus() {
@@ -5001,34 +5039,151 @@ mod native_sleep {
         SLEEP_BG_CACHE.get_or_init(|| Mutex::new(None))
     }
 
+        fn is_system_24h_clock() -> bool {
+        let mut buf = [0u16; 64];
+        unsafe {
+            let mut len = GetLocaleInfoEx(
+                std::ptr::null(),
+                0x0000_0079,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            );
+            if len <= 0 {
+                len = GetLocaleInfoEx(
+                    std::ptr::null(),
+                    0x0000_1003,
+                    buf.as_mut_ptr(),
+                    buf.len() as i32,
+                );
+            }
+            if len > 0 {
+                let fmt = String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]);
+                return fmt.contains('H');
+            }
+        }
+        true
+    }
+
+    fn next_quote_delay_secs() -> u64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut x = nanos ^ nanos.rotate_left(19) ^ 0x9E37_79B9_7F4A_7C15;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        270 + (x % 61)
+    }
+
+    fn pick_next_quote() {
+        let q_store = SLEEP_QUOTE_TEXT.get_or_init(|| Mutex::new(None));
+        let Ok(mut qg) = q_store.lock() else {
+            return;
+        };
+        let cfg = lock_wallpaper::load_config();
+        let mut pool: Vec<(String, String)> = Vec::new();
+        let push_custom = |out: &mut Vec<(String, String)>| {
+            for q in &cfg.custom_quotes {
+                let txt = q.text.trim();
+                if !txt.is_empty() {
+                    let auth = if q.author.trim().is_empty() {
+                        "Unknown"
+                    } else {
+                        q.author.trim()
+                    };
+                    out.push((txt.to_string(), auth.to_string()));
+                }
+            }
+        };
+        let push_default = |out: &mut Vec<(String, String)>| {
+            for (t, a) in SLEEP_QUOTES {
+                out.push(((*t).to_string(), (*a).to_string()));
+            }
+        };
+        match cfg.quote_source.as_str() {
+            "custom" => {
+                push_custom(&mut pool);
+                if pool.is_empty() {
+                    push_default(&mut pool);
+                }
+            }
+            "default" => {
+                if cfg.use_default_quotes {
+                    push_default(&mut pool);
+                } else {
+                    push_custom(&mut pool);
+                    if pool.is_empty() {
+                        push_default(&mut pool);
+                    }
+                }
+            }
+            _ => {
+                push_custom(&mut pool);
+                if cfg.use_default_quotes || pool.is_empty() {
+                    push_default(&mut pool);
+                }
+            }
+        }
+        if pool.is_empty() {
+            return;
+        }
+        let now_dur = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let mut seed = (now_dur.as_nanos() as u64)
+            ^ (now_dur.as_secs().rotate_left(17))
+            ^ ((&pool as *const _ as usize) as u64);
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        let prev_text = qg.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+        let mut idx = (seed as usize) % pool.len();
+        if pool.len() > 1 && pool[idx].0 == prev_text {
+            idx = (idx + 1) % pool.len();
+        }
+        if let Some(chosen) = pool.into_iter().nth(idx) {
+            *qg = Some(chosen);
+        }
+    }
+
+
     fn compute_rects(mw: i32, mh: i32, s: f32, drag_y: i32) -> SleepUiRects {
         let cx = (mw as f32) * 0.5;
-        let start_w = 290.0 * s;
-        let start_h = 56.0 * s;
-        let start_y = (mh as f32) - 118.0 * s + (drag_y as f32);
-        let icons_w = 176.0 * s;
-        let icons_h = 34.0 * s;
-        let icons_y = (mh as f32) - 166.0 * s;
+        let start_w = 268.0 * s;
+        let start_h = 40.0 * s;
+        let start_y = (mh as f32) - 132.0 * s + (drag_y as f32);
+        let icons_w = 142.0 * s;
+        let icons_h = 30.0 * s;
+        let icons_y = (mh as f32) - 196.0 * s;
 
-        let card_w = 340.0 * s;
-        let card_h = 196.0 * s;
+        let card_w = 348.0 * s;
+        let card_h = 212.0 * s;
         let card_x = cx - card_w * 0.5;
-        let card_y = (mh as f32) * 0.5 + 32.0 * s;
+        let card_y = (mh as f32) * 0.5 + 8.0 * s;
         let pad = 20.0 * s;
         let btn_w = (card_w - pad * 2.0 - 10.0 * s) * 0.5;
+
+        let clock_w = 360.0 * s;
+        let clock_h = 122.0 * s;
+        let clock_top = (mh as f32) * 0.25;
 
         SleepUiRects {
             icons: FRect { x: cx - icons_w * 0.5, y: icons_y, w: icons_w, h: icons_h },
             start: FRect { x: cx - start_w * 0.5, y: start_y, w: start_w, h: start_h },
             pass_card: FRect { x: card_x, y: card_y, w: card_w, h: card_h },
-            pass_box: FRect { x: card_x + pad, y: card_y + 46.0 * s, w: card_w - pad * 2.0, h: 38.0 * s },
-            pass_cancel: FRect { x: card_x + pad, y: card_y + 108.0 * s, w: btn_w, h: 36.0 * s },
-            pass_submit: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 108.0 * s, w: btn_w, h: 36.0 * s },
-            pass_forgot: FRect { x: card_x + pad, y: card_y + 154.0 * s, w: card_w - pad * 2.0, h: 28.0 * s },
-            reset_back: FRect { x: card_x + pad, y: card_y + 132.0 * s, w: btn_w, h: 38.0 * s },
-            reset_confirm: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 132.0 * s, w: btn_w, h: 38.0 * s },
+            pass_box: FRect { x: card_x + pad, y: card_y + 50.0 * s, w: card_w - pad * 2.0, h: 40.0 * s },
+            pass_cancel: FRect { x: card_x + pad, y: card_y + 118.0 * s, w: btn_w, h: 36.0 * s },
+            pass_submit: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 118.0 * s, w: btn_w, h: 36.0 * s },
+            pass_forgot: FRect { x: card_x + pad, y: card_y + 166.0 * s, w: card_w - pad * 2.0, h: 26.0 * s },
+            reset_back: FRect { x: card_x + pad, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
+            reset_confirm: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
+            clock: FRect { x: cx - clock_w * 0.5, y: clock_top, w: clock_w, h: clock_h },
+
         }
     }
+
+
 
     fn hit_test_local(lx: i32, ly: i32) -> u8 {
         let Ok(rects) = ui_rects_store().try_lock() else {
@@ -5047,6 +5202,7 @@ mod native_sleep {
         }
         if rects.icons.contains(lx, ly) { return HIT_ICONS; }
         if rects.start.contains(lx, ly) { return HIT_START; }
+        if rects.clock.contains(lx, ly) { return HIT_CLOCK; }
         HIT_NONE
     }
 
@@ -5236,10 +5392,10 @@ mod native_sleep {
         ));
     }
 
-    unsafe fn draw_rounded_rect(gfx: *mut c_void, r: FRect, radius: f32, fill: u32, border: u32, border_w: f32) {
+        unsafe fn create_rounded_path(r: FRect, radius: f32) -> *mut c_void {
         let mut path: *mut c_void = std::ptr::null_mut();
         if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
-            return;
+            return std::ptr::null_mut();
         }
         let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(1.0);
         let d = rad * 2.0;
@@ -5248,7 +5404,14 @@ mod native_sleep {
         let _ = GdipAddPathArc(path, r.x + r.w - d, r.y + r.h - d, d, d, 0.0, 90.0);
         let _ = GdipAddPathArc(path, r.x, r.y + r.h - d, d, d, 90.0, 90.0);
         let _ = GdipClosePathFigure(path);
+        path
+    }
 
+    unsafe fn draw_rounded_rect(gfx: *mut c_void, r: FRect, radius: f32, fill: u32, border: u32, border_w: f32) {
+        let path = create_rounded_path(r, radius);
+        if path.is_null() {
+            return;
+        }
         if (fill >> 24) > 0 {
             let mut br: *mut c_void = std::ptr::null_mut();
             if GdipCreateSolidFill(fill, &mut br) == 0 && !br.is_null() {
@@ -5266,8 +5429,233 @@ mod native_sleep {
         let _ = GdipDeletePath(path);
     }
 
-    unsafe fn make_font(name: &str, size: f32, bold: bool) -> (*mut c_void, *mut c_void) {
-        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe fn draw_glass_surface(
+        gfx: *mut c_void,
+        r: FRect,
+        radius: f32,
+        fill_top: u32,
+        fill_bottom: u32,
+        border: u32,
+        border_w: f32,
+        highlight_alpha: u8,
+        shadow_strength: f32,
+        s: f32,
+    ) {
+        if shadow_strength > 0.0 {
+            let layers: [(f32, f32, f32); 3] = [
+                (5.5 * s, 10.0 * s, 12.0),
+                (2.8 * s, 5.5 * s, 18.0),
+                (1.0 * s, 2.5 * s, 24.0),
+            ];
+            for (spread, dy, base_a) in layers {
+                let a = ((base_a * shadow_strength).round() as u32).min(255);
+                let sr = FRect {
+                    x: r.x - spread,
+                    y: r.y + dy - spread * 0.35,
+                    w: r.w + spread * 2.0,
+                    h: r.h + spread * 1.4,
+                };
+                draw_rounded_rect(gfx, sr, radius + spread, a << 24, 0, 0.0);
+            }
+        }
+
+        let path = create_rounded_path(r, radius);
+        if path.is_null() {
+            return;
+        }
+
+        let mut br: *mut c_void = std::ptr::null_mut();
+        let grad_ok = r.w > 0.0
+            && r.h > 0.0
+            && GdipCreateLineBrushFromRect(&r, fill_top, fill_bottom, 1, 3, &mut br) == 0
+            && !br.is_null();
+        if grad_ok {
+            let _ = GdipFillPath(gfx, br, path);
+            let _ = GdipDeleteBrush(br);
+        } else if GdipCreateSolidFill(fill_top, &mut br) == 0 && !br.is_null() {
+            let _ = GdipFillPath(gfx, br, path);
+            let _ = GdipDeleteBrush(br);
+        }
+
+        if highlight_alpha > 0 {
+            let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(1.0);
+            let inset = rad.max(10.0 * s);
+            if r.w > inset * 2.0 + 4.0 {
+                let col = ((highlight_alpha as u32) << 24) | 0x00FFFFFF;
+                let mut hpen: *mut c_void = std::ptr::null_mut();
+                if GdipCreatePen1(col, 1.0 * s, 2, &mut hpen) == 0 && !hpen.is_null() {
+                    let _ = GdipDrawLine(
+                        gfx,
+                        hpen,
+                        r.x + inset,
+                        r.y + 1.0 * s,
+                        r.x + r.w - inset,
+                        r.y + 1.0 * s,
+                    );
+                    let _ = GdipDeletePen(hpen);
+                }
+            }
+        }
+
+        if (border >> 24) > 0 && border_w > 0.0 {
+            let mut pen: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePen1(border, border_w, 2, &mut pen) == 0 && !pen.is_null() {
+                let _ = GdipDrawPath(gfx, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+        }
+        let _ = GdipDeletePath(path);
+    }
+
+    unsafe fn draw_glow_dot(gfx: *mut c_void, cx: f32, cy: f32, r: f32, rgb: u32, glow_alpha: u8) {
+        let halo_r = r * 2.25;
+        let halo_col = ((glow_alpha as u32) << 24) | (rgb & 0x00FFFFFF);
+        let mut hbr: *mut c_void = std::ptr::null_mut();
+        if GdipCreateSolidFill(halo_col, &mut hbr) == 0 && !hbr.is_null() {
+            let _ = GdipFillEllipse(gfx, hbr, cx - halo_r, cy - halo_r, halo_r * 2.0, halo_r * 2.0);
+            let _ = GdipDeleteBrush(hbr);
+        }
+        let core_col = 0xFF000000 | (rgb & 0x00FFFFFF);
+        let mut cbr: *mut c_void = std::ptr::null_mut();
+        if GdipCreateSolidFill(core_col, &mut cbr) == 0 && !cbr.is_null() {
+            let _ = GdipFillEllipse(gfx, cbr, cx - r, cy - r, r * 2.0, r * 2.0);
+            let _ = GdipDeleteBrush(cbr);
+        }
+    }
+
+    unsafe fn draw_chevron(gfx: *mut c_void, cx: f32, cy: f32, half_w: f32, h: f32, color: u32, stroke_w: f32) {
+        let mut pen: *mut c_void = std::ptr::null_mut();
+        if GdipCreatePen1(color, stroke_w, 2, &mut pen) == 0 && !pen.is_null() {
+            let _ = GdipSetPenStartCap(pen, 2);
+            let _ = GdipSetPenEndCap(pen, 2);
+            let _ = GdipSetPenLineJoin(pen, 2);
+            let top_y = cy - h * 0.5;
+            let bot_y = cy + h * 0.5;
+            let _ = GdipDrawLine(gfx, pen, cx - half_w, bot_y, cx, top_y);
+            let _ = GdipDrawLine(gfx, pen, cx, top_y, cx + half_w, bot_y);
+            let _ = GdipDeletePen(pen);
+        }
+    }
+
+            unsafe fn draw_moon_icon(gfx: *mut c_void, cx: f32, cy: f32, r: f32, color: u32) {
+        let dx = 0.62 * r;
+        let dy = 0.38 * r;
+        let dist = (dx * dx + dy * dy).sqrt();
+        let phi = (-dy).atan2(dx).to_degrees();
+        let alpha = (dist / (2.0 * r)).clamp(-1.0, 1.0).acos().to_degrees();
+        let d = r * 2.0;
+
+        let mut path: *mut c_void = std::ptr::null_mut();
+        if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
+            let _ = GdipAddPathArc(path, cx - r, cy - r, d, d, phi + alpha, 360.0 - 2.0 * alpha);
+            let _ = GdipAddPathArc(path, cx + dx - r, cy - dy - r, d, d, phi + alpha + 180.0, -2.0 * alpha);
+            let _ = GdipClosePathFigure(path);
+
+            let mut br: *mut c_void = std::ptr::null_mut();
+            if GdipCreateSolidFill(color, &mut br) == 0 && !br.is_null() {
+                let _ = GdipFillPath(gfx, br, path);
+                let _ = GdipDeleteBrush(br);
+            }
+            let _ = GdipDeletePath(path);
+        }
+    }
+
+    unsafe fn draw_mono_text(gfx: *mut c_void, text: &str, rect: FRect, size: f32, bold: bool, color: u32, halign: i32) {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        if wide.is_empty() {
+            return;
+        }
+        let mut fam: *mut c_void = std::ptr::null_mut();
+        for name in ["Cascadia Mono", "Consolas", "Segoe UI"] {
+            let nw: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            if GdipCreateFontFamilyFromName(nw.as_ptr(), std::ptr::null(), &mut fam) == 0 && !fam.is_null() {
+                break;
+            }
+        }
+        if fam.is_null() {
+            return;
+        }
+        let mut font: *mut c_void = std::ptr::null_mut();
+        if GdipCreateFont(fam, size, if bold { 1 } else { 0 }, 2, &mut font) == 0 && !font.is_null() {
+            let mut fmt: *mut c_void = std::ptr::null_mut();
+            let _ = GdipCreateStringFormat(0, 0, &mut fmt);
+            if !fmt.is_null() {
+                let _ = GdipSetStringFormatAlign(fmt, halign);
+                let _ = GdipSetStringFormatLineAlign(fmt, 1);
+            }
+            let mut br: *mut c_void = std::ptr::null_mut();
+            if GdipCreateSolidFill(color, &mut br) == 0 && !br.is_null() {
+                let _ = GdipDrawString(gfx, wide.as_ptr(), wide.len() as i32, font, &rect, fmt, br);
+                let _ = GdipDeleteBrush(br);
+            }
+            if !fmt.is_null() {
+                let _ = GdipDeleteStringFormat(fmt);
+            }
+            let _ = GdipDeleteFont(font);
+        }
+        let _ = GdipDeleteFontFamily(fam);
+    }
+
+
+        unsafe fn draw_eye_icon(gfx: *mut c_void, cx: f32, cy: f32, s: f32, hidden: bool, color: u32, cutout: u32) {
+        let hw = 6.8 * s;
+        let hh = 4.1 * s;
+        let r = (hw * hw + hh * hh) / (2.0 * hh);
+        let theta = (hw / r).clamp(-1.0, 1.0).asin().to_degrees();
+        let d = r * 2.0;
+
+        let mut path: *mut c_void = std::ptr::null_mut();
+        if GdipCreatePath(0, &mut path) == 0 && !path.is_null() {
+            let _ = GdipAddPathArc(path, cx - r, cy - hh, d, d, 270.0 - theta, theta * 2.0);
+            let _ = GdipAddPathArc(path, cx - r, cy + hh - d, d, d, 90.0 - theta, theta * 2.0);
+            let _ = GdipClosePathFigure(path);
+
+            let mut pen: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePen1(color, 1.45 * s, 2, &mut pen) == 0 && !pen.is_null() {
+                let _ = GdipSetPenStartCap(pen, 2);
+                let _ = GdipSetPenEndCap(pen, 2);
+                let _ = GdipSetPenLineJoin(pen, 2);
+                let _ = GdipDrawPath(gfx, pen, path);
+                let _ = GdipDeletePen(pen);
+            }
+            let _ = GdipDeletePath(path);
+        }
+
+        let pr = 2.0 * s;
+        let mut pbr: *mut c_void = std::ptr::null_mut();
+        if GdipCreateSolidFill(color, &mut pbr) == 0 && !pbr.is_null() {
+            let _ = GdipFillEllipse(gfx, pbr, cx - pr, cy - pr, pr * 2.0, pr * 2.0);
+            let _ = GdipDeleteBrush(pbr);
+        }
+
+        if hidden {
+            let x1 = cx - 6.0 * s;
+            let y1 = cy - 5.2 * s;
+            let x2 = cx + 6.0 * s;
+            let y2 = cy + 5.2 * s;
+
+            let mut kpen: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePen1(cutout, 3.0 * s, 2, &mut kpen) == 0 && !kpen.is_null() {
+                let _ = GdipSetPenStartCap(kpen, 2);
+                let _ = GdipSetPenEndCap(kpen, 2);
+                let _ = GdipDrawLine(gfx, kpen, x1, y1, x2, y2);
+                let _ = GdipDeletePen(kpen);
+            }
+
+            let mut spen: *mut c_void = std::ptr::null_mut();
+            if GdipCreatePen1(color, 1.5 * s, 2, &mut spen) == 0 && !spen.is_null() {
+                let _ = GdipSetPenStartCap(spen, 2);
+                let _ = GdipSetPenEndCap(spen, 2);
+                let _ = GdipDrawLine(gfx, spen, x1, y1, x2, y2);
+                let _ = GdipDeletePen(spen);
+            }
+        }
+    }
+
+
+    unsafe fn make_font(display: bool, size: f32, bold: bool) -> (*mut c_void, *mut c_void) {
+        let primary = if display { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" };
+        let wide: Vec<u16> = primary.encode_utf16().chain(std::iter::once(0)).collect();
         let mut fam: *mut c_void = std::ptr::null_mut();
         if GdipCreateFontFamilyFromName(wide.as_ptr(), std::ptr::null(), &mut fam) != 0 || fam.is_null() {
             let fallback: Vec<u16> = "Segoe UI".encode_utf16().chain(std::iter::once(0)).collect();
@@ -5276,46 +5664,115 @@ mod native_sleep {
         let mut font: *mut c_void = std::ptr::null_mut();
         if !fam.is_null() {
             let style = if bold { 1 } else { 0 };
-            let _ = GdipCreateFont(fam, size, style, 2, &mut font); // UnitPixel
+            let _ = GdipCreateFont(fam, size, style, 2, &mut font);
         }
         (fam, font)
     }
 
-    unsafe fn draw_text(
+    unsafe fn measure_text_size(gfx: *mut c_void, text: &str, max_w: f32, size: f32, bold: bool, display: bool) -> (f32, f32) {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        if wide.is_empty() {
+            return (0.0, 0.0);
+        }
+        let (fam, font) = make_font(display, size, bold);
+        if font.is_null() {
+            if !fam.is_null() {
+                let _ = GdipDeleteFontFamily(fam);
+            }
+            return (0.0, 0.0);
+        }
+        let mut fmt: *mut c_void = std::ptr::null_mut();
+        let _ = GdipCreateStringFormat(0, 0, &mut fmt);
+        if !fmt.is_null() {
+            let _ = GdipSetStringFormatAlign(fmt, 1);
+            let _ = GdipSetStringFormatLineAlign(fmt, 0);
+        }
+        let layout = FRect { x: 0.0, y: 0.0, w: max_w, h: 400.0 };
+        let mut bounds = FRect::default();
+        let mut fitted: i32 = 0;
+        let mut lines: i32 = 0;
+        let _ = GdipMeasureString(
+            gfx,
+            wide.as_ptr(),
+            wide.len() as i32,
+            font,
+            &layout,
+            fmt,
+            &mut bounds,
+            &mut fitted,
+            &mut lines,
+        );
+        if !fmt.is_null() {
+            let _ = GdipDeleteStringFormat(fmt);
+        }
+        let _ = GdipDeleteFont(font);
+        if !fam.is_null() {
+            let _ = GdipDeleteFontFamily(fam);
+        }
+        (bounds.w, bounds.h)
+    }
+
+    unsafe fn draw_text_styled(
         gfx: *mut c_void,
         text: &str,
         rect: FRect,
         size: f32,
         bold: bool,
+        display: bool,
         color: u32,
         halign: i32,
+        soft_shadow: bool,
+        s: f32,
     ) {
-        let (fam, font) = make_font("Segoe UI Variable Display", size, bold);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        if wide.is_empty() {
+            return;
+        }
+        let (fam, font) = make_font(display, size, bold);
         if font.is_null() {
-            if !fam.is_null() { let _ = GdipDeleteFontFamily(fam); }
+            if !fam.is_null() {
+                let _ = GdipDeleteFontFamily(fam);
+            }
             return;
         }
         let mut fmt: *mut c_void = std::ptr::null_mut();
-        let mut br: *mut c_void = std::ptr::null_mut();
         let _ = GdipCreateStringFormat(0, 0, &mut fmt);
         if !fmt.is_null() {
-            let _ = GdipSetStringFormatAlign(fmt, halign); // 0=Near, 1=Center, 2=Far
-            let _ = GdipSetStringFormatLineAlign(fmt, 1); // Center
+            let _ = GdipSetStringFormatAlign(fmt, halign);
+            let _ = GdipSetStringFormatLineAlign(fmt, 1);
         }
-        let _ = GdipCreateSolidFill(color, &mut br);
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        if !wide.is_empty() && !br.is_null() {
+                if soft_shadow {
+            let passes: [(f32, f32, u32); 4] = [
+                (0.0, 0.0, 0x20000000),
+                (0.0, 6.0 * s, 0x26000000),
+                (0.0, 3.0 * s, 0x38000000),
+                (0.0, 1.3 * s, 0x4D000000),
+            ];
+            for (dx, dy, scol) in passes {
+                let mut sbr: *mut c_void = std::ptr::null_mut();
+                if GdipCreateSolidFill(scol, &mut sbr) == 0 && !sbr.is_null() {
+                    let sr = FRect { x: rect.x + dx, y: rect.y + dy, w: rect.w, h: rect.h };
+                    let _ = GdipDrawString(gfx, wide.as_ptr(), wide.len() as i32, font, &sr, fmt, sbr);
+                    let _ = GdipDeleteBrush(sbr);
+                }
+            }
+        }
+
+        let mut br: *mut c_void = std::ptr::null_mut();
+        if GdipCreateSolidFill(color, &mut br) == 0 && !br.is_null() {
             let _ = GdipDrawString(gfx, wide.as_ptr(), wide.len() as i32, font, &rect, fmt, br);
+            let _ = GdipDeleteBrush(br);
         }
-        if !br.is_null() { let _ = GdipDeleteBrush(br); }
-        if !fmt.is_null() { let _ = GdipDeleteStringFormat(fmt); }
+        if !fmt.is_null() {
+            let _ = GdipDeleteStringFormat(fmt);
+        }
         let _ = GdipDeleteFont(font);
-        if !fam.is_null() { let _ = GdipDeleteFontFamily(fam); }
+        if !fam.is_null() {
+            let _ = GdipDeleteFontFamily(fam);
+        }
     }
 
-    /// Renders Window B directly into a true 32-bit premultiplied BGRA DIB (`PixelFormat32bppPARGB`)
-    /// and pushes it via `UpdateLayeredWindow` (`AC_SRC_ALPHA`, grayscale anti-aliasing — NO ClearType, NO LWA_COLORKEY).
-    unsafe fn render_controls_layered(hwnd: HWND) {
+        unsafe fn render_controls_layered(hwnd: HWND) {
         use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
         use windows::Win32::Graphics::Gdi::{
             CreateDIBSection, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
@@ -5340,7 +5797,7 @@ mod native_sleep {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: mw,
-                biHeight: -mh, // top-down DIB matches GDI+ scan0 row order
+                biHeight: -mh,
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -5358,63 +5815,97 @@ mod native_sleep {
 
         ensure_gdiplus();
         let mut gdi_bmp: *mut c_void = std::ptr::null_mut();
-        // PixelFormat32bppPARGB = 0x000E200B (11 | (32<<8) | Alpha | PAlpha | GDI)
-        // Previously 0x000E200A was an invalid enum ID -> GdipCreateBitmapFromScan0 returned InvalidParameter (2)!
         let bmp_status = if !bits.is_null() {
             GdipCreateBitmapFromScan0(mw, mh, mw * 4, 0x000E200B, bits as *mut u8, &mut gdi_bmp)
         } else {
             -1
         };
-        if bmp_status != 0 || gdi_bmp.is_null() {
-            sleep_log(&format!(
-                "[sleep] GdipCreateBitmapFromScan0 FAILED status={bmp_status} bits_null={} size={mw}x{mh}",
-                bits.is_null()
-            ));
-        }
         let mut ulw_ok = false;
         if bmp_status == 0 && !gdi_bmp.is_null() {
             let mut gfx: *mut c_void = std::ptr::null_mut();
-            let gfx_status = GdipGetImageGraphicsContext(gdi_bmp, &mut gfx);
-            if gfx_status != 0 || gfx.is_null() {
-                sleep_log(&format!("[sleep] GdipGetImageGraphicsContext FAILED status={gfx_status}"));
-            }
-            if gfx_status == 0 && !gfx.is_null() {
-                let _ = GdipGraphicsClear(gfx, 0x00000000); // True transparent background (NO magenta!)
-                let _ = GdipSetSmoothingMode(gfx, 4); // SmoothingModeAntiAlias
-                let _ = GdipSetTextRenderingHint(gfx, 3); // TextRenderingHintAntiAlias (NO ClearType!)
+            if GdipGetImageGraphicsContext(gdi_bmp, &mut gfx) == 0 && !gfx.is_null() {
+                let _ = GdipGraphicsClear(gfx, 0x00000000);
+                let _ = GdipSetSmoothingMode(gfx, 4);
+                let _ = GdipSetPixelOffsetMode(gfx, 2);
+                let _ = GdipSetTextRenderingHint(gfx, 3);
 
                 let hover = SLEEP_HOVER_ID.load(Ordering::Relaxed);
                 let press = SLEEP_PRESS_ID.load(Ordering::Relaxed);
+                let dragging = SLEEP_DRAGGING.load(Ordering::Relaxed);
                 let cx = (mw as f32) * 0.5;
+                let phase = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) as f32) * 0.14;
+                let pulse = (phase.sin() * 0.5 + 0.5).clamp(0.0, 1.0);
 
-                // Top elapsed pill (neutral dark glass + crisp 1px translucent white border)
-                let elapsed = SLEEP_START_INSTANT
+                                let elapsed = SLEEP_START_INSTANT
                     .get()
                     .and_then(|m| m.lock().ok().map(|i| i.elapsed().as_secs()))
                     .unwrap_or(0);
-                let pill_w = 158.0 * s;
-                let pill_r = FRect { x: cx - pill_w * 0.5, y: 38.0 * s, w: pill_w, h: 32.0 * s };
-                draw_rounded_rect(gfx, pill_r, 16.0 * s, 0xB80F1219, 0x2EFFFFFF, 1.0);
-                let mut dot_br: *mut c_void = std::ptr::null_mut();
-                if GdipCreateSolidFill(0xFF38BDF8, &mut dot_br) == 0 && !dot_br.is_null() {
-                    let _ = GdipFillEllipse(gfx, dot_br, pill_r.x + 14.0 * s, pill_r.y + 12.0 * s, 8.0 * s, 8.0 * s);
-                    let _ = GdipDeleteBrush(dot_br);
-                }
-                let elapsed_txt = format!("Sleep  •  {:02}:{:02}", elapsed / 60, elapsed % 60);
-                draw_text(
+                let hours = elapsed / 3600;
+                let mins = (elapsed % 3600) / 60;
+                let secs = elapsed % 60;
+                let time_txt = if hours > 0 {
+                    format!("{hours}:{mins:02}:{secs:02}")
+                } else {
+                    format!("{mins:02}:{secs:02}")
+                };
+                let pill_w = if hours > 0 { 166.0 * s } else { 148.0 * s };
+                let pill_h = 32.0 * s;
+                let pill_r = FRect { x: cx - pill_w * 0.5, y: 26.0 * s, w: pill_w, h: pill_h };
+                draw_glass_surface(gfx, pill_r, 16.0 * s, 0xB80E131E, 0xA6080C14, 0x33FFFFFF, 1.0 * s, 34, 0.55, s);
+
+                let moon_a = ((0xC8 as f32) + pulse * (0x37 as f32)) as u32;
+                draw_moon_icon(gfx, pill_r.x + 19.0 * s, pill_r.y + pill_r.h * 0.5, 5.4 * s, (moon_a << 24) | 0x007DD3FC);
+
+                draw_text_styled(
                     gfx,
-                    &elapsed_txt,
-                    FRect { x: pill_r.x + 22.0 * s, y: pill_r.y, w: pill_r.w - 28.0 * s, h: pill_r.h },
-                    13.0 * s,
+                    "SLEEP",
+                    FRect { x: pill_r.x + 30.0 * s, y: pill_r.y, w: 42.0 * s, h: pill_r.h },
+                    10.5 * s,
                     true,
-                    0xFFF1F5F9,
+                    false,
+                    0xB8CBD5E1,
+                    0,
+                    false,
+                    s,
+                );
+
+                let div_x = pill_r.x + 76.0 * s;
+                let mut dpen: *mut c_void = std::ptr::null_mut();
+                if GdipCreatePen1(0x36FFFFFF, 1.0 * s, 2, &mut dpen) == 0 && !dpen.is_null() {
+                    let _ = GdipDrawLine(gfx, dpen, div_x, pill_r.y + 8.5 * s, div_x, pill_r.y + pill_r.h - 8.5 * s);
+                    let _ = GdipDeletePen(dpen);
+                }
+
+                draw_mono_text(
+                    gfx,
+                    &time_txt,
+                    FRect { x: div_x + 7.0 * s, y: pill_r.y, w: pill_r.x + pill_r.w - (div_x + 7.0 * s) - 10.0 * s, h: pill_r.h },
+                    12.5 * s,
+                    true,
+                    0xFFFFFFFF,
                     1,
                 );
 
-                // Soft dark drop shadow behind clock & date for crisp readability over bright clouds
+
                 let mut st = SystemTime::default();
                 GetLocalTime(&mut st);
-                let clock_txt = format!("{:02}:{:02}", st.hour, st.minute);
+                let use_24h = match SLEEP_CLOCK_FORMAT_MODE.load(Ordering::Relaxed) {
+                    1 => false,
+                    2 => true,
+                    _ => is_system_24h_clock(),
+                };
+                let (clock_txt, meridiem) = if use_24h {
+                    (format!("{:02}:{:02}", st.hour, st.minute), None)
+                } else {
+                    let h12 = match st.hour % 12 {
+                        0 => 12,
+                        h => h,
+                    };
+                    (
+                        format!("{:02}:{:02}", h12, st.minute),
+                        Some(if st.hour >= 12 { "PM" } else { "AM" }),
+                    )
+                };
                 let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
                 let months = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
                 let date_txt = format!(
@@ -5423,107 +5914,191 @@ mod native_sleep {
                     months.get(st.month as usize).copied().unwrap_or(""),
                     st.day
                 );
-                let clock_top = (mh as f32) * 0.5 - 170.0 * s;
-                let clock_r = FRect { x: 0.0, y: clock_top, w: mw as f32, h: 120.0 * s };
-                let date_r = FRect { x: 0.0, y: clock_top + 116.0 * s, w: mw as f32, h: 36.0 * s };
-                draw_text(gfx, &clock_txt, FRect { x: 0.0, y: clock_r.y + 3.0 * s, w: clock_r.w, h: clock_r.h }, 98.0 * s, false, 0x9E000000, 1);
-                draw_text(gfx, &clock_txt, clock_r, 98.0 * s, false, 0xFFFFFFFF, 1);
-                draw_text(gfx, &date_txt, FRect { x: 0.0, y: date_r.y + 2.0 * s, w: date_r.w, h: date_r.h }, 22.0 * s, false, 0x9E000000, 1);
-                draw_text(gfx, &date_txt, date_r, 22.0 * s, false, 0xF2F8FAFC, 1);
+                let clock_top = (mh as f32) * 0.25;
+                let clock_r = FRect { x: 0.0, y: clock_top, w: mw as f32, h: 122.0 * s };
+                let date_r = FRect { x: 0.0, y: clock_top + 116.0 * s, w: mw as f32, h: 32.0 * s };
+                draw_text_styled(gfx, &clock_txt, clock_r, 108.0 * s, true, true, 0xFFFFFFFF, 1, true, s);
+                if let Some(ampm) = meridiem {
+                    let (cw, _) = measure_text_size(gfx, &clock_txt, 560.0 * s, 108.0 * s, true, true);
+                    let ampm_r = FRect {
+                        x: cx + cw * 0.5 + 4.0 * s,
+                        y: clock_top + 64.0 * s,
+                        w: 64.0 * s,
+                        h: 34.0 * s,
+                    };
+                    draw_text_styled(gfx, ampm, ampm_r, 23.0 * s, true, false, 0xECFFFFFF, 0, true, s);
+                }
+                draw_text_styled(gfx, &date_txt, date_r, 19.0 * s, false, false, 0xF5FFFFFF, 1, true, s);
 
-                // Optional quote with soft dark backing pill for high contrast over any wallpaper
                 let cfg = lock_wallpaper::load_config();
                 if cfg.quotes_enabled {
                     if let Some((q_text, q_author)) = SLEEP_QUOTE_TEXT
                         .get()
                         .and_then(|m| m.lock().ok().and_then(|g| g.clone()))
                     {
-                        let qy = match cfg.quote_position.as_str() {
-                            "top" => 92.0 * s,
-                            "center" => clock_top + 162.0 * s,
-                            _ => (mh as f32) - 256.0 * s,
-                        };
-                        let qr = FRect { x: cx - 340.0 * s, y: qy, w: 680.0 * s, h: 68.0 * s };
-                        draw_rounded_rect(gfx, qr, 16.0 * s, 0xA60B0F16, 0x24FFFFFF, 1.0);
                         let quoted = format!("\u{201C}{q_text}\u{201D}");
-                        draw_text(gfx, &quoted, FRect { x: qr.x + 20.0 * s, y: qr.y + 6.0 * s, w: qr.w - 40.0 * s, h: 34.0 * s }, 14.0 * s, false, 0xF2FFFFFF, 1);
-                        draw_text(gfx, &format!("— {q_author}"), FRect { x: qr.x + 20.0 * s, y: qr.y + 38.0 * s, w: qr.w - 40.0 * s, h: 22.0 * s }, 11.5 * s, true, 0xCCF1F5F9, 1);
+                        let author_line = format!("— {q_author}");
+                        let max_text_w = ((mw as f32) * 0.62).clamp(480.0 * s, 840.0 * s);
+                        let (tw, th) = measure_text_size(gfx, &quoted, max_text_w, 15.0 * s, false, false);
+                        let (aw, _) = measure_text_size(gfx, &author_line, max_text_w, 12.0 * s, true, false);
+                        let card_w = (tw.max(aw) + 60.0 * s).clamp(320.0 * s, max_text_w + 60.0 * s);
+                        let text_h = th.clamp(22.0 * s, 68.0 * s);
+                        let card_h = text_h + 44.0 * s;
+                        let qy = match cfg.quote_position.as_str() {
+                            "top" => 74.0 * s,
+                            "center" => clock_top + 164.0 * s,
+                            _ => rects.icons.y - card_h - 20.0 * s,
+                        };
+                        let qr = FRect { x: cx - card_w * 0.5, y: qy, w: card_w, h: card_h };
+                        draw_glass_surface(
+                            gfx,
+                            qr,
+                            18.0 * s,
+                            0xB30B101A,
+                            0x9E060A12,
+                            0x30FFFFFF,
+                            1.0 * s,
+                            28,
+                            0.55,
+                            s,
+                        );
+                        draw_text_styled(
+                            gfx,
+                            &quoted,
+                            FRect { x: qr.x + 26.0 * s, y: qr.y + 11.0 * s, w: qr.w - 52.0 * s, h: text_h + 6.0 * s },
+                            15.0 * s,
+                            false,
+                            false,
+                            0xFAFFFFFF,
+                            1,
+                            false,
+                            s,
+                        );
+                        draw_text_styled(
+                            gfx,
+                            &author_line,
+                            FRect { x: qr.x + 26.0 * s, y: qr.y + text_h + 17.0 * s, w: qr.w - 52.0 * s, h: 20.0 * s },
+                            12.0 * s,
+                            true,
+                            false,
+                            0xD9CBD5E1,
+                            1,
+                            false,
+                            s,
+                        );
                     }
                 }
 
-                // Desktop Icons toggle pill (neutral dark glass, centered directly above Start grind today)
+
+                let cfg = lock_wallpaper::load_config();
+
                 let icons_hidden = win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.load(Ordering::Relaxed);
-                let icons_fill = if press == HIT_ICONS {
-                    0xDE0B0E14
+                let (icons_top, icons_bot, icons_border) = if press == HIT_ICONS {
+                    (0xBF0A0E17, 0xB0060910, 0x66FFFFFF)
                 } else if hover == HIT_ICONS {
-                    0xCC181C24
+                    (0xB5171E2C, 0xA30E131E, 0x52FFFFFF)
                 } else {
-                    0xB80F1219
+                    (0x940F131D, 0x80080C14, 0x2BFFFFFF)
                 };
-                let icons_border = if hover == HIT_ICONS { 0x5EFFFFFF } else { 0x2EFFFFFF };
-                draw_rounded_rect(gfx, rects.icons, 17.0 * s, icons_fill, icons_border, 1.0);
-                let dot_color = if icons_hidden { 0xFF38BDF8 } else { 0xFF34D399 };
-                let mut idot_br: *mut c_void = std::ptr::null_mut();
-                if GdipCreateSolidFill(dot_color, &mut idot_br) == 0 && !idot_br.is_null() {
-                    let _ = GdipFillEllipse(gfx, idot_br, rects.icons.x + 16.0 * s, rects.icons.y + 13.0 * s, 8.0 * s, 8.0 * s);
-                    let _ = GdipDeleteBrush(idot_br);
-                }
-                draw_text(
+                draw_glass_surface(gfx, rects.icons, 15.0 * s, icons_top, icons_bot, icons_border, 1.0 * s, 26, 0.45, s);
+                
+                                let eye_col = if icons_hidden { 0xFF38BDF8 } else { 0xFF34D399 };
+                draw_eye_icon(
+                    gfx,
+                    rects.icons.x + 21.0 * s,
+                    rects.icons.y + rects.icons.h * 0.5,
+                    s,
+                    icons_hidden,
+                    eye_col,
+                    icons_top | 0xFF000000,
+                );
+                draw_text_styled(
                     gfx,
                     if icons_hidden { "Icons Hidden" } else { "Icons Shown" },
-                    FRect { x: rects.icons.x + 24.0 * s, y: rects.icons.y, w: rects.icons.w - 32.0 * s, h: rects.icons.h },
-                    12.5 * s,
+                    FRect { x: rects.icons.x + 31.0 * s, y: rects.icons.y, w: rects.icons.w - 39.0 * s, h: rects.icons.h },
+                    12.0 * s,
                     true,
-                    0xFFF8FAFC,
+                    false,
+                    0xF5F8FAFC,
                     1,
+                    false,
+                    s,
                 );
 
-                // Start grind today pill (neutral dark glass + crisp anti-aliased animated chevron)
-                let start_fill = if press == HIT_START || SLEEP_DRAGGING.load(Ordering::Relaxed) {
-                    0xE00A0D13
+
+                let start_active = press == HIT_START || dragging;
+                let (st_top, st_bot, st_border, st_hi) = if start_active {
+                    (0xC90D121E, 0xBA070B13, 0x80FFFFFF, 46u8)
                 } else if hover == HIT_START {
-                    0xCF181C24
+                    (0xBE161E2E, 0xAB0D121F, 0x66FFFFFF, 44u8)
                 } else {
-                    0xB80F1219
+                    (0xA60F141F, 0x91090D16, 0x38FFFFFF, 32u8)
                 };
-                let start_border = if hover == HIT_START || SLEEP_DRAGGING.load(Ordering::Relaxed) {
-                    0x66FFFFFF
-                } else {
-                    0x2EFFFFFF
-                };
-                draw_rounded_rect(gfx, rects.start, 28.0 * s, start_fill, start_border, 1.1);
-                let phase = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) as f32) * 0.22;
-                let bob = phase.sin() * 2.4 * s;
-                let ch_y = rects.start.y + 14.0 * s + bob;
-                let mut ch_pen: *mut c_void = std::ptr::null_mut();
-                if GdipCreatePen1(0xFFE2E8F0, 1.8 * s, 2, &mut ch_pen) == 0 && !ch_pen.is_null() {
-                    let _ = GdipDrawLine(gfx, ch_pen, cx - 7.0 * s, ch_y + 4.0 * s, cx, ch_y - 2.0 * s);
-                    let _ = GdipDrawLine(gfx, ch_pen, cx, ch_y - 2.0 * s, cx + 7.0 * s, ch_y + 4.0 * s);
-                    let _ = GdipDeletePen(ch_pen);
-                }
-                draw_text(
+                draw_glass_surface(gfx, rects.start, 20.0 * s, st_top, st_bot, st_border, 1.0 * s, st_hi, 0.6, s);
+                draw_text_styled(
                     gfx,
                     "Swipe up to start grind today",
-                    FRect { x: rects.start.x + 12.0 * s, y: rects.start.y + 18.0 * s, w: rects.start.w - 24.0 * s, h: 30.0 * s },
-                    13.5 * s,
+                    FRect { x: rects.start.x + 12.0 * s, y: rects.start.y, w: rects.start.w - 24.0 * s, h: rects.start.h },
+                    13.0 * s,
                     true,
+                    false,
                     0xFFFFFFFF,
                     1,
+                    false,
+                    s,
                 );
+                let bob = phase.sin() * 2.2 * s;
+                let ch_y = rects.start.y - 14.0 * s + bob;
+                let ch_col = if hover == HIT_START || start_active { 0xFFFFFFFF } else { 0xF0F8FAFC };
+                draw_chevron(gfx, cx, ch_y + 1.2 * s, 7.0 * s, 4.4 * s, 0x66000000, 3.2 * s);
+                draw_chevron(gfx, cx, ch_y, 7.0 * s, 4.4 * s, ch_col, 2.0 * s);
 
-                // Dark-glass Fast Unlock password card (only when enabled & clicked)
+
                 if SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
-                    draw_rounded_rect(gfx, rects.pass_card, 18.0 * s, 0xE60F1219, 0x38FFFFFF, 1.0);
+                    draw_glass_surface(gfx, rects.pass_card, 20.0 * s, 0xEB111622, 0xE0090D16, 0x36FFFFFF, 1.0 * s, 36, 1.1, s);
                     if SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
-                        draw_text(gfx, "Reset Local Session?", FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_card.y + 16.0 * s, w: rects.pass_card.w - 32.0 * s, h: 28.0 * s }, 15.0 * s, true, 0xFFFCD34D, 1);
-                        draw_text(gfx, "Clears cached login & Fast Unlock on this PC\nand reopens Sign In. Cloud data stays safe.", FRect { x: rects.pass_card.x + 18.0 * s, y: rects.pass_card.y + 52.0 * s, w: rects.pass_card.w - 36.0 * s, h: 64.0 * s }, 12.0 * s, false, 0xDCE2E8F0, 1);
-                        draw_rounded_rect(gfx, rects.reset_back, 10.0 * s, if hover == HIT_RESET_BACK { 0x40FFFFFF } else { 0x22FFFFFF }, 0x38FFFFFF, 1.0);
-                        draw_text(gfx, "Back", rects.reset_back, 12.5 * s, true, 0xFFF8FAFC, 1);
+                        draw_text_styled(
+                            gfx,
+                            "Reset Local Session?",
+                            FRect { x: rects.pass_card.x + 18.0 * s, y: rects.pass_card.y + 16.0 * s, w: rects.pass_card.w - 36.0 * s, h: 26.0 * s },
+                            15.0 * s,
+                            true,
+                            false,
+                            0xFFFCD34D,
+                            1,
+                            false,
+                            s,
+                        );
+                        draw_text_styled(
+                            gfx,
+                            "Clears cached login & Fast Unlock on this PC\nand reopens Sign In. Cloud data stays safe.",
+                            FRect { x: rects.pass_card.x + 20.0 * s, y: rects.pass_card.y + 52.0 * s, w: rects.pass_card.w - 40.0 * s, h: 66.0 * s },
+                            12.0 * s,
+                            false,
+                            false,
+                            0xDCE2E8F0,
+                            1,
+                            false,
+                            s,
+                        );
+                        draw_rounded_rect(gfx, rects.reset_back, 10.0 * s, if hover == HIT_RESET_BACK { 0x38FFFFFF } else { 0x1EFFFFFF }, 0x30FFFFFF, 1.0 * s);
+                        draw_text_styled(gfx, "Back", rects.reset_back, 12.5 * s, true, false, 0xFFF8FAFC, 1, false, s);
                         draw_rounded_rect(gfx, rects.reset_confirm, 10.0 * s, if hover == HIT_RESET_CONFIRM { 0xFFF43F5E } else { 0xFFE11D48 }, 0x00000000, 0.0);
-                        draw_text(gfx, "Reset & Sign in", rects.reset_confirm, 12.5 * s, true, 0xFFFFFFFF, 1);
+                        draw_text_styled(gfx, "Reset & Sign in", rects.reset_confirm, 12.5 * s, true, false, 0xFFFFFFFF, 1, false, s);
                     } else {
-                        draw_text(gfx, "Enter GrindBoard Password", FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_card.y + 12.0 * s, w: rects.pass_card.w - 32.0 * s, h: 26.0 * s }, 13.5 * s, true, 0xFFF1F5F9, 1);
-                        draw_rounded_rect(gfx, rects.pass_box, 10.0 * s, 0xB8171C26, 0x6038BDF8, 1.2);
+                        draw_text_styled(
+                            gfx,
+                            "Enter GrindBoard Password",
+                            FRect { x: rects.pass_card.x + 18.0 * s, y: rects.pass_card.y + 14.0 * s, w: rects.pass_card.w - 36.0 * s, h: 24.0 * s },
+                            13.5 * s,
+                            true,
+                            false,
+                            0xFFF8FAFC,
+                            1,
+                            false,
+                            s,
+                        );
+                        draw_rounded_rect(gfx, rects.pass_box, 10.0 * s, 0xC40B101B, 0x6E38BDF8, 1.2 * s);
                         let pw_len = pass_text_store().lock().map(|t| t.chars().count()).unwrap_or(0);
                         let caret_on = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) / 10) % 2 == 0;
                         let mask = if pw_len == 0 {
@@ -5532,16 +6107,49 @@ mod native_sleep {
                             let dots: String = std::iter::repeat('•').take(pw_len.min(36)).collect();
                             if caret_on { format!("{dots}|") } else { dots }
                         };
-                        draw_text(gfx, &mask, FRect { x: rects.pass_box.x + 12.0 * s, y: rects.pass_box.y, w: rects.pass_box.w - 24.0 * s, h: rects.pass_box.h }, 14.0 * s, false, if pw_len == 0 { 0x9994A3B8 } else { 0xFFFFFFFF }, 0);
+                        draw_text_styled(
+                            gfx,
+                            &mask,
+                            FRect { x: rects.pass_box.x + 12.0 * s, y: rects.pass_box.y, w: rects.pass_box.w - 24.0 * s, h: rects.pass_box.h },
+                            13.5 * s,
+                            false,
+                            false,
+                            if pw_len == 0 { 0x9994A3B8 } else { 0xFFFFFFFF },
+                            0,
+                            false,
+                            s,
+                        );
                         let err_txt = error_store().lock().map(|e| e.clone()).unwrap_or_default();
                         if !err_txt.is_empty() {
-                            draw_text(gfx, &err_txt, FRect { x: rects.pass_card.x + 16.0 * s, y: rects.pass_box.y + 40.0 * s, w: rects.pass_card.w - 32.0 * s, h: 20.0 * s }, 11.0 * s, true, 0xFFFCA5A5, 1);
+                            draw_text_styled(
+                                gfx,
+                                &err_txt,
+                                FRect { x: rects.pass_card.x + 18.0 * s, y: rects.pass_box.y + 42.0 * s, w: rects.pass_card.w - 36.0 * s, h: 20.0 * s },
+                                11.0 * s,
+                                true,
+                                false,
+                                0xFFFCA5A5,
+                                1,
+                                false,
+                                s,
+                            );
                         }
-                        draw_rounded_rect(gfx, rects.pass_cancel, 10.0 * s, if hover == HIT_PASS_CANCEL { 0x40FFFFFF } else { 0x22FFFFFF }, 0x38FFFFFF, 1.0);
-                        draw_text(gfx, "Cancel", rects.pass_cancel, 12.5 * s, true, 0xFFF1F5F9, 1);
+                        draw_rounded_rect(gfx, rects.pass_cancel, 10.0 * s, if hover == HIT_PASS_CANCEL { 0x38FFFFFF } else { 0x1EFFFFFF }, 0x30FFFFFF, 1.0 * s);
+                        draw_text_styled(gfx, "Cancel", rects.pass_cancel, 12.5 * s, true, false, 0xFFF1F5F9, 1, false, s);
                         draw_rounded_rect(gfx, rects.pass_submit, 10.0 * s, if hover == HIT_PASS_SUBMIT { 0xFF7DD3FC } else { 0xFF38BDF8 }, 0x00000000, 0.0);
-                        draw_text(gfx, "Unlock", rects.pass_submit, 12.5 * s, true, 0xFF0F172A, 1);
-                        draw_text(gfx, "Forgot password? Reset & Sign in", rects.pass_forgot, 11.0 * s, false, if hover == HIT_PASS_FORGOT { 0xFFBAE6FD } else { 0xFF94A3B8 }, 1);
+                        draw_text_styled(gfx, "Unlock", rects.pass_submit, 12.5 * s, true, false, 0xFF0B1120, 1, false, s);
+                        draw_text_styled(
+                            gfx,
+                            "Forgot password? Reset & Sign in",
+                            rects.pass_forgot,
+                            11.0 * s,
+                            false,
+                            false,
+                            if hover == HIT_PASS_FORGOT { 0xFFBAE6FD } else { 0xFF94A3B8 },
+                            1,
+                            false,
+                            s,
+                        );
                     }
                 }
 
@@ -5550,19 +6158,18 @@ mod native_sleep {
             let _ = GdipDisposeImage(gdi_bmp);
         }
 
-        let pt_dst = POINT { x: mx, y: my };
         let sz = SIZE { cx: mw, cy: mh };
         let pt_src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION {
-            BlendOp: 0, // AC_SRC_OVER
+            BlendOp: 0,
             BlendFlags: 0,
             SourceConstantAlpha: 255,
-            AlphaFormat: 1, // AC_SRC_ALPHA
+            AlphaFormat: 1,
         };
         let ulw_res = UpdateLayeredWindow(
             hwnd,
             Some(screen_dc),
-            Some(&pt_dst),
+            None,
             Some(&sz),
             Some(mem_dc),
             Some(&pt_src),
@@ -5570,6 +6177,7 @@ mod native_sleep {
             Some(&blend),
             ULW_ALPHA,
         );
+
         match &ulw_res {
             Ok(()) => {
                 ulw_ok = bmp_status == 0 && !gdi_bmp.is_null();
@@ -5599,8 +6207,19 @@ mod native_sleep {
         let _ = ReleaseDC(None, screen_dc);
     }
 
+
+
     unsafe fn refresh_controls(hwnd: HWND) {
         let ctrl_raw = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+         let elapsed = SLEEP_START_INSTANT
+            .get()
+            .and_then(|m| m.lock().ok().map(|i| i.elapsed().as_secs()))
+            .unwrap_or(0);
+        let next_at = SLEEP_NEXT_QUOTE_AT_SECS.load(Ordering::Relaxed);
+        if next_at > 0 && elapsed >= next_at {
+            pick_next_quote();
+            SLEEP_NEXT_QUOTE_AT_SECS.store(elapsed + next_quote_delay_secs(), Ordering::SeqCst);
+        }
         if ctrl_raw != 0 {
             render_controls_layered(HWND(ctrl_raw as *mut c_void));
         } else {
@@ -5797,7 +6416,18 @@ mod native_sleep {
         } else if pressed == HIT_RESET_CONFIRM && hit == HIT_RESET_CONFIRM {
             finish_unlock(hwnd, true);
             return;
+                } else if pressed == HIT_CLOCK && hit == HIT_CLOCK {
+            let cur = SLEEP_CLOCK_FORMAT_MODE.load(Ordering::Relaxed);
+            let next = match cur {
+                0 => if is_system_24h_clock() { 1 } else { 2 },
+                1 => 2,
+                _ => 1,
+            };
+            SLEEP_CLOCK_FORMAT_MODE.store(next, Ordering::SeqCst);
         }
+
+        
+
         refresh_controls(hwnd);
     }
 
@@ -5816,31 +6446,40 @@ mod native_sleep {
         match msg {
             WM_TIMER => {
                 if wparam.0 == 1 {
-                    // Win+D / Show Desktop recovery guard (non-topmost, never steals focus)
                     if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                        let elapsed = SLEEP_START_INSTANT
+                            .get()
+                            .and_then(|m| m.lock().ok().map(|i| i.elapsed().as_secs()))
+                            .unwrap_or(0);
+                        let next_at = SLEEP_NEXT_QUOTE_AT_SECS.load(Ordering::Relaxed);
+                        if next_at > 0 && elapsed >= next_at {
+                            pick_next_quote();
+                            SLEEP_NEXT_QUOTE_AT_SECS.store(elapsed + next_quote_delay_secs(), Ordering::SeqCst);
+                        }
                         let ctrl_raw = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
                         if ctrl_raw != 0 {
                             let ch = HWND(ctrl_raw as *mut c_void);
-                            let hidden = !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(ch).as_bool()
-                                || windows::Win32::UI::WindowsAndMessaging::IsIconic(ch).as_bool();
-                            if hidden {
-                                let _ = ShowWindow(ch, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
-                                sleep_log("[sleep] shell desktop event -> controls restored");
+                            let vis = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(ch).as_bool();
+                            let iconic = windows::Win32::UI::WindowsAndMessaging::IsIconic(ch).as_bool();
+                            static LAST_B_STATE: AtomicU8 = AtomicU8::new(0xFF);
+                            let state = ((vis as u8) << 1) | (iconic as u8);
+                            if LAST_B_STATE.swap(state, Ordering::Relaxed) != state {
+                                sleep_log(&format!("[sleep] Window B state changed: vis={vis} iconic={iconic}"));
                             }
-                            render_controls_layered(ch);
-                        }
-                        let wall_raw = NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
-                        if wall_raw != 0 {
-                            let wh = HWND(wall_raw as *mut c_void);
-                            if !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(wh).as_bool() {
-                                let _ = ShowWindow(wh, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
-                                let _ = InvalidateRect(Some(wh), None, false);
-                                sleep_log("[sleep] shell desktop event -> wallpaper restored");
+                            if vis && !iconic {
+                                
+                                render_controls_layered(ch);
                             }
                         }
                     }
-                } else if wparam.0 == 2 {
+                    } else if wparam.0 == 2 {
                     let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+                    static LAST_FG_RAW: AtomicIsize = AtomicIsize::new(0);
+                    let fg_changed = LAST_FG_RAW.swap(fg.0 as isize, Ordering::Relaxed) != fg.0 as isize;
+                    if fg_changed && win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                        let ctrl_raw = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+                        
+                    }
                     let cls = {
                         let mut buf = [0u16; 64];
                         let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(fg, &mut buf);
@@ -5865,6 +6504,8 @@ mod native_sleep {
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
+            0x0021 => LRESULT(3),
+
             WM_ERASEBKGND => {
                 if NATIVE_SLEEP_HWND.load(Ordering::Relaxed) == (hwnd.0 as isize) {
                     let cnt = SLEEP_WP_ERASE_LOG_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -5975,6 +6616,123 @@ mod native_sleep {
         }
     }
 
+        unsafe fn desktop_host_hwnd() -> Option<HWND> {
+        let def_host = find_desktop_icons_targets()
+            .and_then(|(def_view, _)| {
+                windows::Win32::UI::WindowsAndMessaging::GetParent(def_view).ok()
+            })
+            .filter(|h| !h.is_invalid());
+        if def_host.is_some() {
+            return def_host;
+        }
+        let s_win = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+        if !s_win.is_invalid() {
+            return Some(s_win);
+        }
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(w!("Progman"), None)
+            .ok()
+            .filter(|h| !h.is_invalid())
+    }
+
+    unsafe fn is_visible_normal_app(hwnd: HWND, host: HWND, ch: HWND) -> bool {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible,
+            GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        };
+        if hwnd.is_invalid() || hwnd == ch || hwnd == host {
+            return false;
+        }
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return false;
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex & (WS_EX_TOPMOST.0 as isize)) != 0 || (ex & (WS_EX_TOOLWINDOW.0 as isize)) != 0 {
+            return false;
+        }
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+        {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut buf);
+        let cls = if len > 0 {
+            String::from_utf16_lossy(&buf[..len as usize])
+        } else {
+            String::new()
+        };
+        if matches!(
+            cls.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "SHELLDLL_DefView"
+                | "SysListView32"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+        ) {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        (r.right - r.left) > 60 && (r.bottom - r.top) > 60
+    }
+
+    unsafe fn place_above_desktop_below_apps(ch: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindow, IsIconic, IsWindowVisible, GW_HWNDPREV, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        if !IsWindowVisible(ch).as_bool() || IsIconic(ch).as_bool() {
+            return;
+        }
+        let Some(host) = desktop_host_hwnd() else {
+            return;
+        };
+        let mut seen_ch = false;
+        let mut lowest_app: Option<HWND> = None;
+        let mut cur = host;
+        for _ in 0..80 {
+            let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+                break;
+            };
+            if prev.is_invalid() {
+                break;
+            }
+            if prev == ch {
+                seen_ch = true;
+            } else if is_visible_normal_app(prev, host, ch) {
+                lowest_app = Some(prev);
+                break;
+            }
+            cur = prev;
+        }
+        if seen_ch {
+            return;
+        }
+        let insert_after = lowest_app.unwrap_or(HWND_TOP);
+        let _ = SetWindowPos(
+            ch,
+            Some(insert_after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+
+
     pub fn open_window(app: &AppHandle) {
         let _ = SLEEP_APP_HANDLE.set(app.clone());
         let _ = error_store();
@@ -5984,67 +6742,9 @@ mod native_sleep {
         if let Ok(mut g) = start.lock() {
             *g = Instant::now();
         }
-        let q_store = SLEEP_QUOTE_TEXT.get_or_init(|| Mutex::new(None));
-        if let Ok(mut qg) = q_store.lock() {
-            let cfg = lock_wallpaper::load_config();
-            let mut pool: Vec<(String, String)> = Vec::new();
-            let push_custom = |out: &mut Vec<(String, String)>| {
-                for q in &cfg.custom_quotes {
-                    let txt = q.text.trim();
-                    if !txt.is_empty() {
-                        let auth = if q.author.trim().is_empty() { "Unknown" } else { q.author.trim() };
-                        out.push((txt.to_string(), auth.to_string()));
-                    }
-                }
-            };
-            let push_default = |out: &mut Vec<(String, String)>| {
-                for (t, a) in SLEEP_QUOTES {
-                    out.push(((*t).to_string(), (*a).to_string()));
-                }
-            };
-            match cfg.quote_source.as_str() {
-                "custom" => {
-                    push_custom(&mut pool);
-                    if pool.is_empty() {
-                        push_default(&mut pool);
-                    }
-                }
-                "default" => {
-                    if cfg.use_default_quotes {
-                        push_default(&mut pool);
-                    } else {
-                        push_custom(&mut pool);
-                        if pool.is_empty() {
-                            push_default(&mut pool);
-                        }
-                    }
-                }
-                _ => {
-                    push_custom(&mut pool);
-                    if cfg.use_default_quotes || pool.is_empty() {
-                        push_default(&mut pool);
-                    }
-                }
-            }
-            // Fixed bug: Instant::now().elapsed() was always 0ns -> always quote #0!
-            let now_dur = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default();
-            let mut seed = (now_dur.as_nanos() as u64)
-                ^ (now_dur.as_secs().rotate_left(17))
-                ^ ((&pool as *const _ as usize) as u64);
-            seed ^= seed >> 12;
-            seed ^= seed << 25;
-            seed ^= seed >> 27;
-            let prev_text = qg.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
-            let mut idx = (seed as usize) % pool.len().max(1);
-            if pool.len() > 1 && pool[idx].0 == prev_text {
-                idx = (idx + 1) % pool.len();
-            }
-            if let Some(chosen) = pool.into_iter().nth(idx) {
-                *qg = Some(chosen);
-            }
-        }
+        pick_next_quote();
+        SLEEP_NEXT_QUOTE_AT_SECS.store(next_quote_delay_secs(), Ordering::SeqCst);
+        
         if focus_if_open() {
             return;
         }
@@ -6145,14 +6845,9 @@ mod native_sleep {
             // Create Window B — separate non-topmost WS_EX_LAYERED controls window ABOVE SHELLDLL_DefView
             // Owned by Progman/GetShellWindow so Win+D / Show Desktop reveals it instead of minimizing it.
             // Uses true 32-bit premultiplied ARGB UpdateLayeredWindow (ZERO LWA_COLORKEY / magenta halos).
-            let shell_owner = {
-                let s_win = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
-                if !s_win.is_invalid() {
-                    Some(s_win)
-                } else {
-                    windows::Win32::UI::WindowsAndMessaging::FindWindowW(w!("Progman"), None).ok()
-                }
-            };
+            let shell_owner = desktop_host_hwnd();
+
+                        let shell_owner = desktop_host_hwnd();
             let ctrl_hwnd = CreateWindowExW(
                 windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED
                     | WS_EX_TOOLWINDOW
@@ -6164,7 +6859,7 @@ mod native_sleep {
                 my,
                 mw,
                 mh,
-                shell_owner,
+                None,
                 None,
                 None,
                 None,
@@ -6172,15 +6867,38 @@ mod native_sleep {
             let ctrl_ok = match ctrl_hwnd {
                 Ok(ch) => {
                     NATIVE_CONTROLS_HWND.store(ch.0 as isize, Ordering::SeqCst);
-                    let swp_b = SetWindowPos(
-                        ch,
-                        Some(HWND_TOP),
-                        mx,
-                        my,
-                        mw,
-                        mh,
-                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-                    );
+                    let (sp_b, swp_b) = if let Some(host) = shell_owner {
+                        let child_style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+                        let _ = SetWindowLongPtrW(ch, GWL_STYLE, child_style.0 as isize);
+                        let sp = SetParent(ch, Some(host));
+                        let mut host_rect = RECT::default();
+                        let (lx, ly) = if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(host, &mut host_rect).is_ok() {
+                            (mx - host_rect.left, my - host_rect.top)
+                        } else {
+                            (mx, my)
+                        };
+                        let swp = SetWindowPos(
+                            ch,
+                            Some(HWND_TOP),
+                            lx,
+                            ly,
+                            mw,
+                            mh,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                        );
+                        (Some(sp), swp)
+                    } else {
+                        let swp = SetWindowPos(
+                            ch,
+                            Some(HWND_BOTTOM),
+                            mx,
+                            my,
+                            mw,
+                            mh,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                        );
+                        (None, swp)
+                    };
                     render_controls_layered(ch);
                     let show_b = ShowWindow(ch, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
                     let vis_b = windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(ch).as_bool();
@@ -6188,7 +6906,7 @@ mod native_sleep {
                     let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(ch, &mut rc_b);
                     let ulw_ok = NATIVE_CONTROLS_ULW_OK.load(Ordering::Relaxed);
                     sleep_log(&format!(
-                        "[sleep] Window B hwnd={:?} owner={:?} SWP={swp_b:?} show={show_b:?} vis={vis_b} ulw_ok={ulw_ok} rect=({},{},{},{})",
+                        "[sleep] Window B hwnd={:?} host={:?} SetParent={sp_b:?} SWP={swp_b:?} show={show_b:?} vis={vis_b} ulw_ok={ulw_ok} rect=({},{},{},{})",
                         ch.0, shell_owner.map(|h| h.0), rc_b.left, rc_b.top, rc_b.right, rc_b.bottom
                     ));
                     vis_b && ulw_ok
@@ -6198,6 +6916,7 @@ mod native_sleep {
                     false
                 }
             };
+
 
             NATIVE_SLEEP_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
             SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);

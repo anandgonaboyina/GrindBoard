@@ -88,21 +88,34 @@ export const syncSettingsQueue = () =>
     });
 let syncSettingsTimeout: NodeJS.Timeout | null = null;
 if (typeof window !== 'undefined') {
-    window.addEventListener('grindboard-clear-settings-timer', () => {
-        if (syncSettingsTimeout) {
-            clearTimeout(syncSettingsTimeout);
-            syncSettingsTimeout = null;
+    const flushSettingsNow = () => {
+        if (isDemoSessionActive() || isOverlaySyncDisabled() || isSettingsSyncFrozen()) return;
+        if (navigator.onLine && hasHydratedFromCloud) {
+            if (syncSettingsTimeout) {
+                clearTimeout(syncSettingsTimeout);
+                syncSettingsTimeout = null;
+            }
+            void syncSettingsQueue();
         }
+    };
+    window.addEventListener('online', flushSettingsNow);
+    window.addEventListener('app_sync_now', flushSettingsNow);
+    window.addEventListener('pagehide', flushSettingsNow);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flushSettingsNow();
     });
 }
 export const queueSettingsAction = (updates: Record<string, any>) => {
-    if (typeof window === 'undefined' || isDemoSessionActive() || isOverlaySyncDisabled()) return;
+    if (typeof window === 'undefined' || isDemoSessionActive()) return;
     if (!useDashboardStore.getState()._hasHydrated) return;
-    markUserMutated();
+    // Persist the dot-notation delta synchronously even from `/overlay` (SettingsModal in Tauri!)
+    // so settings edits survive refresh/close identically to Notes & Roadmaps.
     appendSettingsDelta(updates, getSyncLastModified());
+    if (isOverlaySyncDisabled()) return;
+    markUserMutated();
     if (navigator.onLine && hasHydratedFromCloud && !isSettingsSyncFrozen()) {
         if (syncSettingsTimeout) clearTimeout(syncSettingsTimeout);
-        syncSettingsTimeout = setTimeout(syncSettingsQueue, 3000);
+        syncSettingsTimeout = setTimeout(syncSettingsQueue, 800);
     }
 };
 

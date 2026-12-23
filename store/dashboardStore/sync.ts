@@ -687,7 +687,6 @@ export const performSave = async () => {
         localStorage.removeItem('timetable_offline_queue');
         localStorage.removeItem('daily_routine_offline_queue');
         localStorage.removeItem('roadmaps_offline_queue');
-        window.dispatchEvent(new CustomEvent('grindboard-clear-settings-timer'));
       }
 
       const latestLiveStr = buildFilteredStatePayload();
@@ -1123,6 +1122,7 @@ export const clearAllDataAPI = async () => {
     'daily_routine_offline_queue',
     'roadmaps_offline_queue',
     'unsaved_focus_mins',
+    'dashboard_last_modified',
     'dashboard_sync_last_modified',
   ];
   workspaceKeys.forEach((k) => {
@@ -1243,6 +1243,7 @@ export const fileStorage = createJSONStorage(() => ({
                     : 15;
 
               const mergedState = {
+                ...localState,
                 ...cloudState,
                 hasSeenOnboarding: resolvedHasSeenOnboarding,
                 isHidden: false,

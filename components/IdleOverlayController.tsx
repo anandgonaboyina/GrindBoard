@@ -235,7 +235,7 @@ export default function IdleOverlayController() {
       idleState={idleState}
       quotePrompt={quotePrompt}
       cooldownMins={Math.max(1, Number(idleCooldownMins) || 5)}
-      onSqueeze={() => squeezeIdleOverlay(idleCooldownMins)}
+      onSqueeze={(mins) => squeezeIdleOverlay(mins ?? idleCooldownMins)}
       onStartFocus={() => {
         markIdleActivity();
         triggerTimer(25);

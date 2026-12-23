@@ -49,9 +49,9 @@ export default function IdleOverlayRoutePage() {
     return <div className="w-screen h-screen bg-transparent" />;
   }
 
-  const handleSqueeze = () => {
+  const handleSqueeze = (customMins?: number) => {
     const cfg = readIdleConfigSnapshot();
-    squeezeIdleOverlay(cfg.cooldownMins);
+    squeezeIdleOverlay(customMins ?? cfg.cooldownMins);
     broadcastOverlayMessage({ type: 'SQUEEZE_IDLE_OVERLAY', ts: Date.now() });
     if (isTauriDesktop()) {
       void tauriInvoke('hide_idle_overlay');

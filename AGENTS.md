@@ -34,9 +34,11 @@ Keep these 3 repo-root docs aligned as the single source of truth—**incrementa
 - **Learn-as-you-go note:** For bug fixes or architectural changes, include 2–3 short lines explaining the **root cause and why the fix works** (plain English, no fluff).
 
 ## Desktop Build & Release Rule
-- Whenever any file inside `src-tauri/` (or desktop-only config/Rust code) changes, run `npm run desktop:build` (not just `cargo check`) so the real Windows installer under `src-tauri/target/release/bundle/` is updated.
+- Whenever any file inside `src-tauri/` (or desktop-only config/Rust code) changes, automatically bump SemVer across `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` based on change scope (**patch** `x.y.Z` for fixes/small tweaks, **minor** `x.Y.0` for features, **major** `X.0.0` for breaking/major changes) so existing installs receive the auto-update without manual reminders.
+- Run `npm run desktop:build` (not just `cargo check`) so the real signed Windows installer and `.sig` under `src-tauri/target/release/bundle/` are updated via `scripts/desktop-build.mjs` (auto-loads `%USERPROFILE%\.tauri\grindboard.key` — never print or commit the private key).
+- Generate `src-tauri/target/release/bundle/latest.json` as **UTF-8 without BOM** (use Node `fs.writeFileSync(..., 'utf8')`, never PowerShell 5.1 `Set-Content -Encoding utf8`) with the new tag's `.exe` URL and public `.exe.sig` content.
+- Tag `v<version>`, push `main` + tag, and publish the GitHub Release (`--latest`) via `gh release create` with `.exe`, `.exe.sig`, `.msi`, and `latest.json` (verify live `latest.json` first byte is `123` / `{`).
 - Never place `.exe`/`.msi` installers in `public/downloads/` or commit `src-tauri/target/`.
-- Remind/publish the new installer to GitHub Releases (using a stable filename like `GrindBoard-Setup.exe` or updating the latest release link).
 
 ### Task Summary
 - End every task report with one line:

@@ -25,6 +25,17 @@ export default function DayStartModal() {
   );
   const [confirming, setConfirming] = useState<'wakeupTime' | null>(null);
   const [pendingTime, setPendingTime] = useState<number | null>(null);
+  // Device-local custom snooze duration in hours (NEVER synced to Cloud DB)
+  const [snoozeHours, setSnoozeHours] = useState<string>(() => {
+    if (typeof window === 'undefined') return '2';
+    try {
+      const saved = localStorage.getItem('wakeup_snooze_custom_hours');
+      const num = saved ? parseFloat(saved) : 2;
+      return Number.isFinite(num) && num > 0 ? String(num) : '2';
+    } catch {
+      return '2';
+    }
+  });
   const [isCheckingDb, setIsCheckingDb] = useState(false);
   const [dbCheckFeedback, setDbCheckFeedback] = useState<string | null>(null);
   const [dbFoundWakeupTime, setDbFoundWakeupTime] = useState<number | null>(null);
@@ -324,10 +335,14 @@ export default function DayStartModal() {
   };
 
   const handleSnooze = () => {
+    const parsedHours = parseFloat(snoozeHours);
+    const clampedHours = Number.isFinite(parsedHours) && parsedHours > 0 ? Math.min(24, Math.max(0.1, parsedHours)) : 2;
     if (typeof window !== 'undefined') {
-      const snoozeDuration = 2 * 60 * 60 * 1000;
-      const twoHoursFromNow = Date.now() + snoozeDuration;
-      localStorage.setItem('wakeup_snooze_until', twoHoursFromNow.toString());
+      const snoozeDuration = Math.round(clampedHours * 60 * 60 * 1000);
+      const snoozeUntil = Date.now() + snoozeDuration;
+      // Strictly local-device only — NEVER persisted to Zustand synced state or Cloud DB
+      localStorage.setItem('wakeup_snooze_custom_hours', String(clampedHours));
+      localStorage.setItem('wakeup_snooze_until', snoozeUntil.toString());
 
       setTimeout(async () => {
         if (isCelebrationActiveRef.current) return;
@@ -450,7 +465,7 @@ export default function DayStartModal() {
                 <p className="text-xs text-white/90 leading-relaxed">
                   If you are working late and <strong className="text-purple-300 font-bold underline decoration-purple-400/60">haven't slept yet tonight</strong>, please <strong className="text-red-300 font-bold">DO NOT click Log Now!</strong>
                   <br className="hidden sm:block" />
-                  Simply click <strong className="text-sky-300 font-bold">Snooze (2h)</strong> below and log your time when you actually wake up tomorrow.
+                  Simply pick a custom <strong className="text-sky-300 font-bold">Snooze</strong> duration below (saved on this device only) and log your time when you actually wake up tomorrow.
                 </p>
               </div>
 
@@ -505,13 +520,29 @@ export default function DayStartModal() {
                           </div>
                         </div>
 
-                        <div className="flex gap-2 shrink-0 flex-wrap justify-center">
-                          <button
-                            onClick={handleSnooze}
-                            className="text-xs font-bold px-3 py-2 bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 rounded-xl transition-all border border-white/10 active:scale-95 cursor-pointer flex items-center gap-1"
-                          >
-                            <Clock className="w-3.5 h-3.5" /> Snooze 2h
-                          </button>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-center">
+                          <div className="inline-flex items-center rounded-xl bg-zinc-800/80 border border-white/10 overflow-hidden">
+                            <input
+                              type="number"
+                              min="0.25"
+                              max="24"
+                              step="0.5"
+                              value={snoozeHours}
+                              onChange={(e) => setSnoozeHours(e.target.value)}
+                              title="Custom snooze hours (this device only)"
+                              aria-label="Snooze hours"
+                              className="w-12 bg-transparent pl-2.5 pr-1 py-2 text-xs font-mono font-bold text-white outline-none text-center"
+                            />
+                            <span className="text-[10px] font-bold text-zinc-400 pr-1.5">h</span>
+                            <button
+                              type="button"
+                              onClick={handleSnooze}
+                              className="text-xs font-bold px-2.5 py-2 bg-zinc-700/70 hover:bg-zinc-600/80 text-zinc-200 border-l border-white/10 transition-all active:scale-95 cursor-pointer flex items-center gap-1"
+                              title="Snooze on this device only (not synced to cloud)"
+                            >
+                              <Clock className="w-3.5 h-3.5" /> Snooze
+                            </button>
+                          </div>
                           <button
                             onClick={handleTimeAction}
                             className="text-xs font-bold px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-xl transition-all shadow-[0_0_15px_rgba(56,189,248,0.5)] active:scale-95 border border-sky-400/30 flex items-center gap-1.5 cursor-pointer"

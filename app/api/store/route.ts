@@ -362,7 +362,8 @@ export async function POST(request: Request) {
     if (hasConflict) {
       const mc: string[] = (modifiedCollections && Array.isArray(modifiedCollections)) ? modifiedCollections : [];
       const COLLECTION_KEY_MAP: Record<string, string[]> = {
-        'Settings': [
+        'Settings': Array.from(new Set([
+          ...SETTING_ARRAY_KEYS,
           'wallpaper', 'bgIndex', 'currentBgType', 'lockedWallpaper', 'theme', 'is24HourClock',
           'dashboardScale', 'mobileDashboardScale', 'dockScale', 'dockOffset', 'panicShortcutKey',
           'panicWallpaperSwitch', 'hideConfig', 'mobileHideConfig', 'clockOffsets', 'widgetOffsets',
@@ -375,13 +376,14 @@ export async function POST(request: Request) {
           'customDesktopWallpapers', 'customMobileWallpapers', 'hiddenWallpapers',
           'showGrindBot', 'grindTargets', 'grindBotSkin', 'grindBotAutoOpen', 'grindBotDailyFocusGoalMins',
           'grindBotDesktopPos', 'grindBotLocked', 'grindBotDesktopSize', 'grindBotMobileSize',
-          'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins',
+          'grindBotIdleNudgeEnabled', 'grindBotIdleNudgeMins', 'grindBotClickMode',
           'idleOverlayEnabled', 'timerCompleteQuoteEnabled', 'intervalQuoteEnabled', 'idleThresholdMins', 'idleCooldownMins', 'quoteDisplayDurationSecs', 'idleQuoteSource', 'useDefaultQuotes', 'useCustomQuotes',
           'notesThemeOverride', 'timetableThemeOverride', 'lastSeenNewsTime', 'hasUnreadNews',
           'isSlideshowEnabled', 'slideshowIntervalMins',
           'customQuotes', 'customAlarmSounds', 'lockedWidgets', 'rightWidgetsOffset',
           'enableRightToolbarPeek', 'autoOpenCountdowns', 'selectedLocalWallpaperName',
-        ],
+          'customPeekModeWallpapers', 'hideDesktopIcons',
+        ])),
         'Tasks': ['activeTaskId', 'activeTaskTitle', 'plans', 'tasks', 'tomorrowTasks', 'tasksDate', 'taskGroupNames'],
         'DailyRoutine': ['dailyTimes'],
         'Deadlines': ['deadlines', 'syntheticDeadlines', 'deadlineAlertDays', 'dismissedDeadlineAlerts', 'disableDeadlineLockOnToday', 'hideYouInLeaderboard'],

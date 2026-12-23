@@ -364,11 +364,11 @@ export function emitCompanionSqueezeAnimation(): void {
   broadcastOverlayMessage({ type: 'IDLE_SQUEEZE_ANIM', ts });
 }
 
-/** Snoozes the idle overlay for `cooldownMins` while strictly preserving `awayFromFocusStartedAt`. */
+/** Snoozes the idle overlay for `cooldownMins` (up to 24h) while strictly preserving `awayFromFocusStartedAt`. */
 export function squeezeIdleOverlay(cooldownMinsOverride?: number): IdleStateSnapshot {
   const current = readIdleState();
   const cfg = readIdleConfigSnapshot();
-  const safeCooldownMins = Math.max(1, Math.min(120, Number(cooldownMinsOverride ?? cfg.cooldownMins) || 5));
+  const safeCooldownMins = Math.max(1, Math.min(1440, Number(cooldownMinsOverride ?? cfg.cooldownMins) || 5));
   const now = Date.now();
   const awayTs = current.awayFromFocusStartedAt || current.lastActiveAt || now;
   const next: IdleStateSnapshot = {
