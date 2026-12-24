@@ -388,7 +388,7 @@ mod native_alarm_audio {
         Err(format!("Unsupported or uncached sound asset: {sound_url}"))
     }
 
-    pub fn stop_alarm(app: &AppHandle) {
+    pub fn stop_alarm_with_reason(app: &AppHandle, _reason: &str) {
         if let Some(state) = app.try_state::<NativeAlarmState>() {
             state.generation.fetch_add(1, Ordering::SeqCst);
             if let Ok(mut guard) = state.active_sink.lock() {
@@ -397,6 +397,10 @@ mod native_alarm_audio {
                 }
             }
         }
+    }
+
+    pub fn stop_alarm(app: &AppHandle) {
+        stop_alarm_with_reason(app, "rust");
     }
 
     #[cfg(target_os = "windows")]
@@ -634,13 +638,25 @@ mod native_alarm_audio {
             let _ = tx.send(Ok(()));
 
             let started_at = Instant::now();
+            let mut empty_retries: u32 = 0;
             loop {
                 if gen_ref.load(Ordering::SeqCst) != my_gen {
                     break;
                 }
                 if sink_arc.empty() {
+                    if loop_audio && empty_retries < 5 {
+                        if let Ok(Ok(redecoded)) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            Decoder::new(Cursor::new(bytes_slice.clone()))
+                        })) {
+                            empty_retries += 1;
+                            sink_arc.append(redecoded.repeat_infinite());
+                            std::thread::sleep(Duration::from_millis(80));
+                            continue;
+                        }
+                    }
                     break;
                 }
+                empty_retries = 0;
                 if let Some(max_ms) = duration_ms {
                     if started_at.elapsed() >= Duration::from_millis(max_ms) {
                         break;
@@ -832,7 +848,7 @@ mod win_wallpaper {
     static RENDER_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
-    static IDLE_OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    pub static IDLE_OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     pub static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
     static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
     static OVERLAY_LBUTTON_DRAG: AtomicBool = AtomicBool::new(false);
@@ -2653,7 +2669,9 @@ mod win_wallpaper {
     }
 
     pub fn reassert_overlay_topmost(app: &AppHandle, reason: &str) {
-        if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+        if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+            || FILE_DIALOG_ACTIVE.load(Ordering::Relaxed)
+        {
             return;
         }
         if !OVERLAY_VISIBLE.load(Ordering::Relaxed) || !OVERLAY_HAS_VALID_RECTS.load(Ordering::Relaxed) {
@@ -4162,19 +4180,22 @@ fn close_all_overlay_windows(app: &AppHandle) {
     }
 }
 
-#[tauri::command]
-async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
-    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
+fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), String> {
+    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed)
+        || win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+    {
         return Ok(());
     }
-    let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
+    static BUILDING: AtomicBool = AtomicBool::new(false);
+
+    let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(app);
     let scale = app
         .primary_monitor()
         .ok()
         .flatten()
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
-    let logical_w = 520.0_f64;
+    let logical_w = 430.0_f64;
     let logical_h = 360.0_f64;
     let phys_w = ((logical_w * scale).round() as i32).min(mon_w.max(320));
     let phys_h = ((logical_h * scale).round() as i32).min(mon_h.max(240));
@@ -4186,16 +4207,27 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
             &existing,
             (pos_x, pos_y),
             (phys_w, phys_h),
-            true,
+            show_now,
             scale,
         );
         return Ok(());
     }
 
-    let url = resolve_idle_overlay_url(&app);
-    let data_dir = resolve_webview_data_dir_handle(&app);
+    if BUILDING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    struct BuildingGuard;
+    impl Drop for BuildingGuard {
+        fn drop(&mut self) {
+            BUILDING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _building_guard = BuildingGuard;
 
-    let win = WebviewWindowBuilder::new(&app, IDLE_OVERLAY_WINDOW_LABEL, WebviewUrl::External(url))
+    let url = resolve_idle_overlay_url(app);
+    let data_dir = resolve_webview_data_dir_handle(app);
+
+    let win = WebviewWindowBuilder::new(app, IDLE_OVERLAY_WINDOW_LABEL, WebviewUrl::External(url))
         .title("")
         .decorations(false)
         .transparent(true)
@@ -4205,7 +4237,7 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         .shadow(false)
         .resizable(false)
         .focused(false)
-        .visible(false)
+        .visible(show_now)
         .inner_size(logical_w, logical_h)
         .data_directory(data_dir)
         .additional_browser_args(WEBVIEW_BROWSER_ARGS)
@@ -4218,11 +4250,16 @@ async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
         &win,
         (pos_x, pos_y),
         (phys_w, phys_h),
-        false,
+        show_now,
         scale,
     );
 
     Ok(())
+}
+
+#[tauri::command]
+async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
+    ensure_idle_overlay_window(&app, true)
 }
 
 #[tauri::command]
@@ -4237,30 +4274,81 @@ async fn reveal_idle_overlay(app: AppHandle) -> Result<(), String> {
         .flatten()
         .map(|m| m.scale_factor())
         .unwrap_or(1.0);
-    let phys_w = ((520.0_f64 * scale).round() as i32).min(mon_w.max(320));
+    let phys_w = ((430.0_f64 * scale).round() as i32).min(mon_w.max(320));
     let phys_h = ((360.0_f64 * scale).round() as i32).min(mon_h.max(240));
     let pos_x = mon_x + ((mon_w - phys_w) / 2);
     let pos_y = mon_y + ((mon_h - phys_h) / 2);
 
-    if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
-        win_wallpaper::apply_idle_overlay_win32_styles(
-            &existing,
-            (pos_x, pos_y),
-            (phys_w, phys_h),
-            true,
-            scale,
-        );
-    }
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(existing) = app_clone.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            win_wallpaper::apply_idle_overlay_win32_styles(
+                &existing,
+                (pos_x, pos_y),
+                (phys_w, phys_h),
+                true,
+                scale,
+            );
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let raw = win_wallpaper::IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+            if raw != 0 {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    IsWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_FRAMECHANGED,
+                    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNA,
+                };
+                let hwnd = HWND(raw as *mut std::ffi::c_void);
+                unsafe {
+                    if IsWindow(Some(hwnd)).as_bool() {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_TOPMOST),
+                            pos_x,
+                            pos_y,
+                            phys_w,
+                            phys_h,
+                            SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    }
+                }
+            }
+        }
+    });
     Ok(())
 }
 
 #[tauri::command]
-async fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
-    win_wallpaper::clear_idle_overlay_tracking();
-    if let Some(win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
-        let _ = win.hide();
-        let _ = win.close();
-    }
+fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let prev_raw = win_wallpaper::IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
+    #[cfg(not(target_os = "windows"))]
+    let _prev_raw: isize = 0;
+
+    // Keep the pre-warmed WebView2 window alive (hide only) so future timer-complete / idle
+    // modals open instantaneously without WebView2 create/destroy churn. Full destroy still
+    // happens in close_all_overlay_windows / enter_sleep / sign-out / quit.
+    let app_hide = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "windows")]
+        if prev_raw != 0 {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_HIDE};
+            let hwnd = HWND(prev_raw as *mut std::ffi::c_void);
+            unsafe {
+                if IsWindow(Some(hwnd)).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+        }
+        if let Some(win) = app_hide.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            let _ = win.hide();
+        }
+    });
+
     Ok(())
 }
 
@@ -4806,62 +4894,119 @@ fn get_lock_screen_wallpaper() -> LockWallpaperStatus {
 }
 
 #[tauri::command]
-fn pick_and_save_lock_wallpaper() -> Result<Option<LockWallpaperStatus>, String> {
+async fn pick_and_save_lock_wallpaper(app: AppHandle) -> Result<Option<LockWallpaperStatus>, String> {
     #[cfg(target_os = "windows")]
     {
-        struct FileDialogGuard;
+        struct FileDialogGuard {
+            app: AppHandle,
+        }
         impl Drop for FileDialogGuard {
             fn drop(&mut self) {
                 win_wallpaper::FILE_DIALOG_ACTIVE.store(false, Ordering::SeqCst);
+                let app_clone = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || {
+                    win_wallpaper::reassert_overlay_topmost(&app_clone, "file-dialog-closed");
+                    if let Some(ov_win) = app_clone.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                        let _ = ov_win.set_focus();
+                    }
+                });
             }
         }
+
         win_wallpaper::FILE_DIALOG_ACTIVE.store(true, Ordering::SeqCst);
-        let _guard = FileDialogGuard;
+        let _guard = FileDialogGuard { app: app.clone() };
 
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp'; $f.Title = 'Select Sleep Screen Wallpaper'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }";
-        let output = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Sta", "-Command", ps_script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
-        if !output.status.success() {
-            return Ok(None);
+        if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            if let Ok(raw_hwnd) = ov_win.hwnd() {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_NOTOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                };
+                unsafe {
+                    let _ = SetWindowPos(
+                        HWND(raw_hwnd.0 as *mut std::ffi::c_void),
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
         }
-        let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if picked.is_empty() {
-            return Ok(None);
-        }
-        let src = PathBuf::from(&picked);
-        if !src.is_file() {
-            return Err("Selected image file does not exist.".to_string());
-        }
-        let ext = src
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp") {
-            return Err("Unsupported image format. Please choose PNG, JPG, JPEG, or BMP.".to_string());
-        }
-        let dir = grindboard_app_dir().ok_or_else(|| "App data directory unavailable.".to_string())?;
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare app directory: {e}"))?;
-        let file_name = format!("lock-wallpaper.{ext}");
-        let dest = dir.join(&file_name);
-        let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read selected image: {e}"))?;
-        atomic_write_bytes(&dest, &bytes)
-            .map_err(|e| format!("Failed to save sleep wallpaper: {e}"))?;
-        lock_wallpaper::remove_stale_custom_files(Some(&file_name));
 
-        let mut cfg = lock_wallpaper::load_config();
-        cfg.wallpaper_mode = "custom".to_string();
-        cfg.custom_wallpaper_file = Some(file_name);
-        lock_wallpaper::save_config(&cfg);
-        return Ok(Some(lock_wallpaper::current_status()));
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<LockWallpaperStatus>, String> {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let ps_script = "\
+Add-Type -AssemblyName System.Windows.Forms; \
+Add-Type -AssemblyName System.Drawing; \
+$owner = New-Object System.Windows.Forms.Form; \
+$owner.TopMost = $true; \
+$owner.ShowInTaskbar = $false; \
+$owner.FormBorderStyle = 'None'; \
+$owner.Opacity = 0; \
+$owner.StartPosition = 'Manual'; \
+$owner.Location = New-Object System.Drawing.Point(-32000, -32000); \
+$owner.Size = New-Object System.Drawing.Size(1, 1); \
+$f = New-Object System.Windows.Forms.OpenFileDialog; \
+$f.Filter = 'Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp'; \
+$f.Title = 'Select Sleep Screen Wallpaper'; \
+try { \
+  $owner.Show(); \
+  $owner.Activate(); \
+  if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName } \
+} finally { \
+  $f.Dispose(); \
+  $owner.Close(); \
+  $owner.Dispose(); \
+}";
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Sta", "-Command", ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if picked.is_empty() {
+                return Ok(None);
+            }
+            let src = PathBuf::from(&picked);
+            if !src.is_file() {
+                return Err("Selected image file does not exist.".to_string());
+            }
+            let ext = src
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp") {
+                return Err("Unsupported image format. Please choose PNG, JPG, JPEG, or BMP.".to_string());
+            }
+            let dir = grindboard_app_dir().ok_or_else(|| "App data directory unavailable.".to_string())?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare app directory: {e}"))?;
+            let file_name = format!("lock-wallpaper.{ext}");
+            let dest = dir.join(&file_name);
+            let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read selected image: {e}"))?;
+            atomic_write_bytes(&dest, &bytes)
+                .map_err(|e| format!("Failed to save sleep wallpaper: {e}"))?;
+            lock_wallpaper::remove_stale_custom_files(Some(&file_name));
+
+            let mut cfg = lock_wallpaper::load_config();
+            cfg.wallpaper_mode = "custom".to_string();
+            cfg.custom_wallpaper_file = Some(file_name);
+            lock_wallpaper::save_config(&cfg);
+            Ok(Some(lock_wallpaper::current_status()))
+        })
+        .await
+        .map_err(|e| format!("File picker task failed: {e}"))?
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = app;
         Ok(None)
     }
 }
@@ -5441,6 +5586,38 @@ mod native_sleep {
 
     static SLEEP_WP_PAINT_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static SLEEP_WP_ERASE_LOG_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static SLEEP_SESSION_PIX_LOGGED: AtomicBool = AtomicBool::new(false);
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
+        fn GetSysColor(index: i32) -> u32;
+    }
+
+    fn current_windows_desktop_wallpaper_path() -> Option<PathBuf> {
+        let mut buf = [0u16; 1024];
+        let ok = unsafe { SystemParametersInfoW(0x0073, buf.len() as u32, buf.as_mut_ptr() as *mut c_void, 0) };
+        if ok != 0 {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            if end > 0 {
+                let p = PathBuf::from(String::from_utf16_lossy(&buf[..end]));
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let transcoded = PathBuf::from(appdata)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Themes")
+                .join("TranscodedWallpaper");
+            if transcoded.is_file() {
+                return Some(transcoded);
+            }
+        }
+        None
+    }
 
     pub fn wp_diag_snapshot() -> (bool, i32, i32, u32, u32) {
         let has_bg = bg_cache_store().lock().map(|g| g.is_some()).unwrap_or(false);
@@ -5453,30 +5630,42 @@ mod native_sleep {
         )
     }
 
-    unsafe fn build_bg_cache(hwnd: HWND, mw: i32, mh: i32) {
+    unsafe fn build_bg_cache_for(hwnd_opt: Option<HWND>, mw: i32, mh: i32, path_override: Option<(PathBuf, &'static str)>, apply_scrim: bool) {
         free_bg_cache();
         SLEEP_WP_PAINT_LOG_COUNT.store(0, Ordering::Relaxed);
         SLEEP_WP_ERASE_LOG_COUNT.store(0, Ordering::Relaxed);
         ensure_gdiplus();
-        let screen_dc = GetDC(Some(hwnd));
+        let screen_dc = GetDC(hwnd_opt);
         let mem_dc = CreateCompatibleDC(Some(screen_dc));
         let mem_bmp = CreateCompatibleBitmap(screen_dc, mw.max(1), mh.max(1));
         let _ = SelectObject(mem_dc, mem_bmp.into());
-        let _ = ReleaseDC(Some(hwnd), screen_dc);
+        let _ = ReleaseDC(hwnd_opt, screen_dc);
 
         let mut gfx: *mut c_void = std::ptr::null_mut();
         if GdipCreateFromHDC(mem_dc.0, &mut gfx) == 0 && !gfx.is_null() {
             let _ = GdipSetInterpolationMode(gfx, 7); // HighQualityBicubic
             let _ = GdipSetSmoothingMode(gfx, 4); // AntiAlias
 
-            // Deep slate fallback fill
+            // Solid desktop color fallback when using PC wallpaper, deep slate for custom mode
+            let base_argb = if apply_scrim {
+                0xFF0A0F1A
+            } else {
+                let c = GetSysColor(1); // COLOR_DESKTOP (0x00BBGGRR)
+                let r = c & 0xFF;
+                let g = (c >> 8) & 0xFF;
+                let b = (c >> 16) & 0xFF;
+                0xFF000000 | (r << 16) | (g << 8) | b
+            };
             let mut base_br: *mut c_void = std::ptr::null_mut();
-            if GdipCreateSolidFill(0xFF0A0F1A, &mut base_br) == 0 && !base_br.is_null() {
+            if GdipCreateSolidFill(base_argb, &mut base_br) == 0 && !base_br.is_null() {
                 let _ = GdipFillRectangle(gfx, base_br, 0.0, 0.0, mw as f32, mh as f32);
                 let _ = GdipDeleteBrush(base_br);
             }
 
-            if let Some((path, source_kind)) = lock_wallpaper::active_wallpaper_path() {
+            let resolved = path_override
+                .map(|(p, k)| (p, k.to_string()))
+                .or_else(lock_wallpaper::active_wallpaper_path);
+            if let Some((path, source_kind)) = resolved {
                 let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let wide: Vec<u16> = path
                     .to_string_lossy()
@@ -5515,14 +5704,16 @@ mod native_sleep {
                     sleep_log(&format!("[sleep] GDI+ decode failed ({source_kind}): {} ({size_bytes}B)", path.display()));
                 }
             } else {
-                sleep_log("[sleep] no custom lock wallpaper configured; using PC wallpaper");
+                sleep_log("[sleep] no wallpaper file resolved; using desktop color fill");
             }
 
-            // Soft dark scrim so white glass controls remain crisp on any wallpaper
-            let mut scrim_br: *mut c_void = std::ptr::null_mut();
-            if GdipCreateSolidFill(0x78070B14, &mut scrim_br) == 0 && !scrim_br.is_null() {
-                let _ = GdipFillRectangle(gfx, scrim_br, 0.0, 0.0, mw as f32, mh as f32);
-                let _ = GdipDeleteBrush(scrim_br);
+            if apply_scrim {
+                // Soft dark scrim for custom wallpaper mode so white glass controls remain crisp
+                let mut scrim_br: *mut c_void = std::ptr::null_mut();
+                if GdipCreateSolidFill(0x78070B14, &mut scrim_br) == 0 && !scrim_br.is_null() {
+                    let _ = GdipFillRectangle(gfx, scrim_br, 0.0, 0.0, mw as f32, mh as f32);
+                    let _ = GdipDeleteBrush(scrim_br);
+                }
             }
             let _ = GdipDeleteGraphics(gfx);
         }
@@ -5532,13 +5723,22 @@ mod native_sleep {
             *g = Some((mem_dc.0 as isize, mem_bmp.0 as isize));
         }
         sleep_log(&format!(
-            "[sleep-wp] hbitmap ready {}x{} bmp={:?} dc={:?} valid={}",
+            "[sleep-wp] hbitmap ready {}x{} scrim={apply_scrim} bmp={:?} dc={:?} valid={}",
             mw.max(1),
             mh.max(1),
             mem_bmp.0,
             mem_dc.0,
             !mem_bmp.is_invalid() && !mem_dc.is_invalid()
         ));
+    }
+
+    unsafe fn build_bg_cache(hwnd: HWND, mw: i32, mh: i32) {
+        build_bg_cache_for(Some(hwnd), mw, mh, None, true);
+    }
+
+    unsafe fn build_pc_wallpaper_bg_cache(mw: i32, mh: i32) {
+        let wp = current_windows_desktop_wallpaper_path().map(|p| (p, "pc"));
+        build_bg_cache_for(None, mw, mh, wp, false);
     }
 
         unsafe fn create_rounded_path(r: FRect, radius: f32) -> *mut c_void {
@@ -6037,7 +6237,7 @@ mod native_sleep {
                 let pill_h = 38.0 * s;
                 let pill_r = FRect { x: cx - pill_w * 0.5, y: 26.0 * s, w: pill_w, h: pill_h };
                 push_rgn_spec(&mut rgn_specs, pill_r, 19.0 * s, 0.0);
-                draw_glass_surface(gfx, pill_r, 19.0 * s, 0xB80E131E, 0xA6080C14, 0x33FFFFFF, 1.0 * s, 34, 0.55, s);
+                draw_glass_surface(gfx, pill_r, 19.0 * s, 0x900E1420, 0x7A080C14, 0x36FFFFFF, 1.0 * s, 36, 0.50, s);
 
                 let moon_a = ((0xC8 as f32) + pulse * (0x37 as f32)) as u32;
                 draw_moon_icon(gfx, pill_r.x + 21.0 * s, pill_r.y + pill_r.h * 0.5, 6.2 * s, (moon_a << 24) | 0x007DD3FC);
@@ -6137,7 +6337,7 @@ mod native_sleep {
                     h: date_pill_h,
                 };
                 push_rgn_spec(&mut rgn_specs, date_pill, 16.0 * s, 0.0);
-                draw_glass_surface(gfx, date_pill, 16.0 * s, 0x8C0B101A, 0x78060A12, 0x28FFFFFF, 1.0 * s, 24, 0.45, s);
+                draw_glass_surface(gfx, date_pill, 16.0 * s, 0x900E1420, 0x7A080C14, 0x36FFFFFF, 1.0 * s, 34, 0.45, s);
                 let tx = date_pill.x + 20.0 * s;
                 draw_text_styled(gfx, weekday_txt, FRect { x: tx, y: date_pill.y, w: ww, h: date_pill.h }, date_font_sz, true, false, 0xFFFFFFFF, 1, false, s);
                 draw_text_styled(gfx, sep_txt, FRect { x: tx + ww + sep_gap, y: date_pill.y, w: sw, h: date_pill.h }, date_font_sz, false, false, 0xB8E2E8F0, 1, false, s);
@@ -6168,11 +6368,11 @@ mod native_sleep {
                             gfx,
                             qr,
                             18.0 * s,
-                            0xB30B101A,
-                            0x9E060A12,
-                            0x30FFFFFF,
+                            0x900E1420,
+                            0x7A080C14,
+                            0x36FFFFFF,
                             1.0 * s,
-                            28,
+                            36,
                             0.55,
                             s,
                         );
@@ -6205,15 +6405,15 @@ mod native_sleep {
 
 
                 let icons_hidden = win_wallpaper::DESKTOP_ICONS_HIDDEN_FLAG.load(Ordering::Relaxed);
-                let (icons_top, icons_bot, icons_border) = if press == HIT_ICONS {
-                    (0xBF0A0E17, 0xB0060910, 0x66FFFFFF)
+                let (icons_top, icons_bot, icons_border, icons_hi) = if press == HIT_ICONS {
+                    (0xB00A0E17, 0x99060910, 0x6EFFFFFF, 40u8)
                 } else if hover == HIT_ICONS {
-                    (0xB5171E2C, 0xA30E131E, 0x52FFFFFF)
+                    (0xA6172030, 0x8F0E1420, 0x56FFFFFF, 38u8)
                 } else {
-                    (0x940F131D, 0x80080C14, 0x2BFFFFFF)
+                    (0x900E1420, 0x7A080C14, 0x36FFFFFF, 34u8)
                 };
                 push_rgn_spec(&mut rgn_specs, rects.icons, 15.0 * s, 0.0);
-                draw_glass_surface(gfx, rects.icons, 15.0 * s, icons_top, icons_bot, icons_border, 1.0 * s, 26, 0.45, s);
+                draw_glass_surface(gfx, rects.icons, 15.0 * s, icons_top, icons_bot, icons_border, 1.0 * s, icons_hi, 0.48, s);
                 
                                 let eye_col = if icons_hidden { 0xFF38BDF8 } else { 0xFF34D399 };
                 draw_eye_icon(
@@ -6241,15 +6441,15 @@ mod native_sleep {
 
                 let start_active = press == HIT_START || dragging;
                 let (st_top, st_bot, st_border, st_hi) = if start_active {
-                    (0xC90D121E, 0xBA070B13, 0x80FFFFFF, 46u8)
+                    (0xB50D121E, 0x9E070B13, 0x80FFFFFF, 46u8)
                 } else if hover == HIT_START {
-                    (0xBE161E2E, 0xAB0D121F, 0x66FFFFFF, 44u8)
+                    (0xAB172030, 0x940E1420, 0x66FFFFFF, 44u8)
                 } else {
-                    (0xA60F141F, 0x91090D16, 0x38FFFFFF, 32u8)
+                    (0x940E1420, 0x7E080C14, 0x36FFFFFF, 36u8)
                 };
                 push_rgn_spec(&mut rgn_specs, rects.start, 20.0 * s, 0.0);
                 push_rgn_spec(&mut rgn_specs, FRect { x: cx - 18.0 * s, y: rects.start.y - 24.0 * s, w: 36.0 * s, h: 24.0 * s }, 8.0 * s, 0.0);
-                draw_glass_surface(gfx, rects.start, 20.0 * s, st_top, st_bot, st_border, 1.0 * s, st_hi, 0.6, s);
+                draw_glass_surface(gfx, rects.start, 20.0 * s, st_top, st_bot, st_border, 1.0 * s, st_hi, 0.58, s);
                 draw_text_styled(
                     gfx,
                     "Swipe up to start grind today",
@@ -6373,23 +6573,34 @@ mod native_sleep {
         }
         let _ = windows::Win32::Graphics::Gdi::GdiFlush();
 
+        if !SLEEP_SESSION_PIX_LOGGED.swap(true, Ordering::Relaxed) {
+            let has_custom_wp = lock_wallpaper::active_wallpaper_path().is_some();
+            let px_out = windows::Win32::Graphics::Gdi::GetPixel(mem_dc, 10, 10).0;
+            let px_pill = windows::Win32::Graphics::Gdi::GetPixel(
+                mem_dc,
+                (rects.icons.x + 12.0 * s) as i32,
+                (rects.icons.y + rects.icons.h * 0.5) as i32,
+            )
+            .0;
+            let out_argb = (
+                (px_out >> 24) & 0xFF,
+                px_out & 0xFF,
+                (px_out >> 8) & 0xFF,
+                (px_out >> 16) & 0xFF,
+            );
+            let pill_argb = (
+                (px_pill >> 24) & 0xFF,
+                px_pill & 0xFF,
+                (px_pill >> 8) & 0xFF,
+                (px_pill >> 16) & 0xFF,
+            );
+            sleep_log(&format!(
+                "[sleep-diag] has_custom_wp={has_custom_wp} bg_blitted={bg_blitted} draw_ok={draw_ok} pill_argb={pill_argb:?} outside_argb={out_argb:?} glass_alpha=0x90..0x7A"
+            ));
+        }
+
         if apply_rgn {
             apply_controls_region(hwnd, rgn_specs);
-        } else {
-            static PIX_LOGGED: AtomicBool = AtomicBool::new(false);
-            if !PIX_LOGGED.swap(true, Ordering::Relaxed) {
-                let px_bg = windows::Win32::Graphics::Gdi::GetPixel(mem_dc, 10, 10);
-                let px_pill = windows::Win32::Graphics::Gdi::GetPixel(mem_dc, mw / 2, (45.0 * s) as i32);
-                let px_icons = windows::Win32::Graphics::Gdi::GetPixel(
-                    mem_dc,
-                    (rects.icons.x + 21.0 * s) as i32,
-                    (rects.icons.y + rects.icons.h * 0.5) as i32,
-                );
-                sleep_log(&format!(
-                    "[sleep-diag] mem_dc px_bg=0x{:08x} px_pill=0x{:08x} px_icons=0x{:08x} bg_blitted={bg_blitted} draw_ok={draw_ok}",
-                    px_bg.0, px_pill.0, px_icons.0
-                ));
-            }
         }
 
         let blit_res = BitBlt(target_dc, 0, 0, mw, mh, Some(mem_dc), 0, 0, SRCCOPY);
@@ -6772,6 +6983,7 @@ mod native_sleep {
                 if NATIVE_SLEEP_HWND.load(Ordering::Relaxed) == 0
                     && NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) == 0
                 {
+                    free_bg_cache();
                     SLEEP_WINDOW_OPENING.store(false, Ordering::SeqCst);
                     PostQuitMessage(0);
                 }
@@ -6825,6 +7037,7 @@ mod native_sleep {
         SLEEP_WIN_H.store(mh, Ordering::SeqCst);
 
         let has_custom_wp = lock_wallpaper::active_wallpaper_path().is_some();
+        SLEEP_SESSION_PIX_LOGGED.store(false, Ordering::Relaxed);
 
         std::thread::spawn(move || unsafe {
             let class_name = w!("GrindBoardNativeSleepWnd");
@@ -6921,7 +7134,7 @@ mod native_sleep {
                 }
                 Some(hwnd)
             } else {
-                free_bg_cache();
+                build_pc_wallpaper_bg_cache(mw, mh);
                 NATIVE_SLEEP_HWND.store(0, Ordering::SeqCst);
                 let s = {
                     let hdc = GetDC(None);
@@ -6931,7 +7144,7 @@ mod native_sleep {
                 };
                 let ds = SLEEP_DPI_SCALE_BITS.get_or_init(|| Mutex::new(1.0));
                 if let Ok(mut g) = ds.lock() { *g = s; }
-                sleep_log("[sleep] PC wallpaper mode active; skipping Window A");
+                sleep_log("[sleep] PC wallpaper mode active; skipping Window A (using live desktop wallpaper cache for glass pills)");
                 None
             };
 
@@ -7637,7 +7850,18 @@ async fn set_overlay_dashboard_ready(app: AppHandle, ready: bool) -> Result<(), 
         close_all_overlay_windows(&app);
         return Ok(());
     }
-    reconcile_overlay_window(&app, false)
+    let res = reconcile_overlay_window(&app, false);
+    // Pre-warm hidden /idle-overlay once dashboard is ready so timer-complete / idle modals appear instantly.
+    let app_warm = app.clone();
+    tauri::async_runtime::spawn(async move {
+        std::thread::sleep(Duration::from_millis(1200));
+        if win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed)
+            && !win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
+        {
+            let _ = ensure_idle_overlay_window(&app_warm, false);
+        }
+    });
+    res
 }
 
 #[tauri::command]
@@ -7843,8 +8067,11 @@ fn play_alarm_sound(
 }
 
 #[tauri::command]
-fn stop_alarm_sound(app: AppHandle) {
-    native_alarm_audio::stop_alarm(&app);
+fn stop_alarm_sound(app: AppHandle, reason: Option<String>) {
+    native_alarm_audio::stop_alarm_with_reason(
+        &app,
+        reason.as_deref().unwrap_or("ipc"),
+    );
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -7999,6 +8226,13 @@ pub fn run() {
             .data_directory(data_dir.clone())
             .additional_browser_args(WEBVIEW_BROWSER_ARGS)
             .initialization_script(NO_CONTEXTMENU_SCRIPT)
+            .on_page_load(|window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    // Kill any lingering native rodio alarm thread immediately on main reload/navigation
+                    // so a refresh can never leave a ghost alarm looping with no Stop button.
+                    native_alarm_audio::stop_alarm_with_reason(window.app_handle(), "main_page_load");
+                }
+            })
             .build()?;
 
             win_wallpaper::configure_webview_defaults(&main_window, false);

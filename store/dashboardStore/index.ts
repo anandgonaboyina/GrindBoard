@@ -1077,7 +1077,8 @@ export const useDashboardStore = create<DashboardState>()(
         } else if (!persistedState.timerEndAt && (persistedState.timerPausedLeft === null || persistedState.timerPausedLeft === undefined)) {
           persistedState.timerInitialMins = null; persistedState.timerDeviceId = null; persistedState.timerLastSavedChunks = 0; persistedState.timerLastAlertedChunks = 0; persistedState.activeTaskId = null; persistedState.activeTaskTitle = null;
         }
-        persistedState.isAlarmPlaying = false;
+        // Preserve live ringing state across local-only rehydrates (false on fresh boot).
+        persistedState.isAlarmPlaying = Boolean(currentState.isAlarmPlaying);
         if (persistedState.enableAlarmSound === undefined) persistedState.enableAlarmSound = true;
         // Keep Idle & Motivational Quote Overlays disabled by default unless explicitly opted in
         if (persistedState.idleOverlayEnabled === undefined) {

@@ -527,13 +527,20 @@ export async function POST(request: Request) {
       
       Object.keys(settingsSpecificData).forEach(k => {
         const val = settingsSpecificData[k];
-        // Deep nested update for specific config objects to preserve other keys
-        if (['hideConfig', 'mobileHideConfig', 'clockOffsets', 'widgetOffsets'].includes(k) && typeof val === 'object' && val !== null && !Array.isArray(val)) {
+        // Deep nested update for safe config objects; keep maps with dotted/$-prefixed keys
+        // (like clockOffsets['/wallpapers/naruto.webp']) as whole objects so MongoDB never throws code 40.
+        if (
+          ['hideConfig', 'mobileHideConfig', 'widgetOffsets'].includes(k) &&
+          typeof val === 'object' &&
+          val !== null &&
+          !Array.isArray(val) &&
+          !Object.keys(val).some(subKey => subKey.includes('.') || subKey.startsWith('$'))
+        ) {
           Object.keys(val).forEach(subKey => {
             settingsSetQuery[`${k}.${subKey}`] = val[subKey];
           });
         } else {
-          // Arrays and entire objects (like timetableGrid) are replaced natively
+          // Arrays, whole config tables, and maps with literal dots are replaced atomically
           settingsSetQuery[k] = val;
         }
       });

@@ -7,6 +7,7 @@ import {
   clearQuotePrompt,
   markIdleActivity,
   readIdleConfigSnapshot,
+  shouldShowNativeIdleOrQuoteWindow,
   squeezeIdleOverlay,
   useIdleState,
   useQuotePrompt,
@@ -25,10 +26,15 @@ export default function IdleOverlayRoutePage() {
     setCooldownMins(readIdleConfigSnapshot().cooldownMins || 5);
 
     let raf = 0;
-    if (isTauriDesktop()) {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    if (isTauriDesktop() && shouldShowNativeIdleOrQuoteWindow()) {
       raf = requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          void tauriInvoke('reveal_idle_overlay');
+          void tauriInvoke('reveal_idle_overlay').catch(() => {
+            retryTimer = setTimeout(() => {
+              void tauriInvoke('reveal_idle_overlay').catch(() => {});
+            }, 250);
+          });
         });
       });
     }
@@ -39,6 +45,7 @@ export default function IdleOverlayRoutePage() {
     window.addEventListener('storage', onStorage);
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('storage', onStorage);
       document.documentElement.classList.remove('tauri-overlay-transparent');
       document.body.classList.remove('tauri-overlay-transparent');
@@ -51,8 +58,9 @@ export default function IdleOverlayRoutePage() {
 
   const handleSqueeze = (customMins?: number) => {
     const cfg = readIdleConfigSnapshot();
-    squeezeIdleOverlay(customMins ?? cfg.cooldownMins);
-    broadcastOverlayMessage({ type: 'SQUEEZE_IDLE_OVERLAY', ts: Date.now() });
+    const mins = customMins ?? cfg.cooldownMins;
+    squeezeIdleOverlay(mins);
+    broadcastOverlayMessage({ type: 'SQUEEZE_IDLE_OVERLAY', mins, ts: Date.now() });
     if (isTauriDesktop()) {
       void tauriInvoke('hide_idle_overlay');
     }

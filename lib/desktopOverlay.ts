@@ -118,7 +118,7 @@ export type OverlayCommand =
   | { type: 'IDLE_STATE_UPDATED'; snapshot: any }
   | { type: 'QUOTE_PROMPT_UPDATED'; prompt: any }
   | { type: 'CONTINUE_INTERVAL_QUOTE'; channel?: 'timer' | 'stopwatch' }
-  | { type: 'SQUEEZE_IDLE_OVERLAY'; ts?: number }
+  | { type: 'SQUEEZE_IDLE_OVERLAY'; mins?: number; ts?: number }
   | { type: 'IDLE_SQUEEZE_ANIM'; ts: number }
   | { type: 'IDLE_START_FOCUS'; mins?: number }
   | { type: 'SHARED_MODALS_SYNC'; state: SharedOverlayModalsState; sender: 'main' | 'overlay' }

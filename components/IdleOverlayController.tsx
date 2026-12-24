@@ -104,7 +104,7 @@ export default function IdleOverlayController() {
       if (!msg) return;
       if (msg.type === 'SQUEEZE_IDLE_OVERLAY') {
         const cfg = getConfig();
-        squeezeIdleOverlay(cfg.cooldownMins);
+        squeezeIdleOverlay(msg.mins ?? cfg.cooldownMins);
       } else if (msg.type === 'IDLE_START_FOCUS') {
         markIdleActivity();
         triggerTimer(Math.max(1, msg.mins || 25));

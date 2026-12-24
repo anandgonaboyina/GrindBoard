@@ -18,6 +18,10 @@ export interface QuotePromptSnapshot {
   headline: string;
   subtitle: string;
   channel?: 'timer' | 'stopwatch';
+  /** True when the user muted timer alarm sound (shown on Timer Finished modal only). */
+  soundMuted?: boolean;
+  /** Completed timer duration in minutes (e.g., 1, 25, 85). */
+  completedMins?: number;
   quote: Quote;
   startedAt: number;
 }
@@ -176,8 +180,12 @@ function isPrimaryDashboardWindow(): boolean {
   return !p.startsWith('/overlay') && !p.startsWith('/idle-overlay') && !p.startsWith('/notes');
 }
 
-export function syncNativeIdleOverlayWindow(shouldShow: boolean): void {
+let lastSyncedNativeIdleVisible: boolean | null = null;
+
+export function syncNativeIdleOverlayWindow(shouldShow: boolean, force = false): void {
   if (typeof window === 'undefined' || !isTauriDesktop()) return;
+  if (!force && lastSyncedNativeIdleVisible === shouldShow) return;
+  lastSyncedNativeIdleVisible = shouldShow;
   if (shouldShow) {
     void tauriInvoke('show_idle_overlay');
   } else {
@@ -199,6 +207,8 @@ export function readQuotePrompt(): QuotePromptSnapshot | null {
       headline: String(parsed.headline || (parsed.kind === 'timer_complete' ? 'SESSION COMPLETE' : 'INTERVAL CHECK')),
       subtitle: String(parsed.subtitle || ''),
       channel: parsed.channel,
+      soundMuted: parsed.soundMuted === true,
+      completedMins: typeof parsed.completedMins === 'number' ? parsed.completedMins : undefined,
       quote: {
         text: String(parsed.quote.text),
         author: String(parsed.quote.author || 'Unknown'),
@@ -232,6 +242,8 @@ export function showQuotePrompt(
     headline: params.headline,
     subtitle: params.subtitle,
     channel: params.channel,
+    soundMuted: params.soundMuted,
+    completedMins: params.completedMins,
     quote,
     startedAt: Date.now(),
   };

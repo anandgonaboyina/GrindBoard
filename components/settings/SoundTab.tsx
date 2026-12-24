@@ -378,7 +378,9 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
                     value={alarmDurationSecs === undefined ? 60 : alarmDurationSecs}
                     onChange={(e) => {
                       const val = parseInt(e.target.value);
-                      setAlarmDurationSecs(isNaN(val) ? 0 : val);
+                      if (!isNaN(val) && val >= 5 && val <= 120) {
+                        setAlarmDurationSecs(val);
+                      }
                     }}
                     onBlur={(e) => {
                       let val = parseInt(e.target.value);

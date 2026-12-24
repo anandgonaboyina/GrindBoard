@@ -593,7 +593,10 @@ export const performSave = async () => {
           }
         });
       }
-      if (lastSavedValue && liveModifiedKeys.size > 0) {
+      const pendingQueueOn409 = readSettingsOfflineQueue();
+      const { updates: pendingDeltasOn409 } = flattenQueuedUpdates(pendingQueueOn409);
+
+      if (liveModifiedKeys.size > 0) {
         liveModifiedKeys.forEach((k) => {
           if (k !== 'lastModified' && parsedLocal.state && parsedLocal.state[k] !== undefined) {
             userModifications[k] = parsedLocal.state[k];
@@ -601,13 +604,18 @@ export const performSave = async () => {
         });
       }
 
-      const mergedState = {
+      const baseMerged409 = {
         ...parsedLocal.state,
         ...parsedCloud.state,
         ...userModifications,
         history: parsedCloud.state?.history || parsedLocal.state?.history || {},
         dailyTimes: mergeDailyTimes(parsedLocal.state?.dailyTimes || {}, parsedCloud.state?.dailyTimes || {}),
       };
+      // Preserve offline-queued edits across all settings sections (matches Notes/Roadmaps resilience)
+      const mergedState =
+        pendingQueueOn409.length > 0
+          ? applyDotUpdatesToObject(baseMerged409, pendingDeltasOn409)
+          : baseMerged409;
 
       const transientKeys = ['isQuotePopupOpen', 'isTaskManagerOpen', 'isStatsOpen', 'timerTrigger', 'isNotesOpen', 'isPlansOpen', 'isTimetableOpen', 'isDayStartModalOpen', 'isVideoMuted', 'isVideoPlaying', 'isSettingsOpen', 'isStopwatchOpen', '_hasHydrated', 'widgetZIndices', 'isAlarmPlaying', 'isTimerIntervalRinging', 'isStopwatchIntervalRinging', 'timerDeadmanActive', 'stopwatchDeadmanActive', 'isTourOpen', 'isNewsOpen', 'isGrindBotOpen', 'selectedGroupId'];
       transientKeys.forEach(key => delete (mergedState as any)[key]);
@@ -909,7 +917,7 @@ export async function reconcileCloudAfterBootFailure(): Promise<boolean> {
         ...cloudState,
         isHidden: false,
         isPanicHidden: false,
-        isAlarmPlaying: false,
+        isAlarmPlaying: Boolean(currentState.isAlarmPlaying),
         enableAlarmSound: cloudState.enableAlarmSound ?? true,
         isSettingsOpen: false,
         settingsActiveTab: 'preferences' as const,
@@ -1248,7 +1256,7 @@ export const fileStorage = createJSONStorage(() => ({
                 hasSeenOnboarding: resolvedHasSeenOnboarding,
                 isHidden: false,
                 isPanicHidden: false,
-                isAlarmPlaying: false,
+                isAlarmPlaying: Boolean(useDashboardStore.getState().isAlarmPlaying),
                 enableAlarmSound: cloudState.enableAlarmSound ?? true,
                 idleOverlayEnabled: resolvedIdleEnabled,
                 grindBotIdleNudgeEnabled: resolvedIdleEnabled,
@@ -1364,6 +1372,9 @@ export const fileStorage = createJSONStorage(() => ({
   },
   setItem: async (_name: string, value: string): Promise<void> => {
     if (typeof window === 'undefined' || isSyncingFromCloud || isRemoteHydration || isAuthTransition) return;
+    // /idle-overlay is read-only (only renders ThemeProvider + modal); never let its mount
+    // hydration write dashboard-storage or broadcast DASHBOARD_CLOUD_SYNC_REQUEST.
+    if (window.location.pathname.startsWith('/idle-overlay')) return;
     if (useDashboardStore?.getState && !useDashboardStore.getState()._hasHydrated) return;
 
     if (isDemoSessionActive()) {

@@ -4,8 +4,10 @@ import { useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { getDeviceId } from '@/utils/deviceId';
 import { checkTimerStillActiveInDB, forcePushTimerState } from '@/store/dashboardStore/sync';
+import { isTauriDesktop } from '@/lib/desktopOverlay';
 import {
   attachGlobalAudioUnlockListeners,
+  forceStopNativeTauriAudio,
   playIntervalChime,
   startAlarmLoop,
   stopAlarmPlayback,
@@ -86,6 +88,16 @@ export default function PersistentTimerAudioManager() {
     }
   };
 
+  const formatCompletedMins = (mins: number) => {
+    const m = Math.max(0, Math.round(mins));
+    if (m >= 60) {
+      const h = Math.floor(m / 60);
+      const r = m % 60;
+      return r > 0 ? `${h}h ${r}m` : `${h}h`;
+    }
+    return `${m}m`;
+  };
+
   const triggerTimerAlarmNow = () => {
     const st = useDashboardStore.getState();
     const soundEnabled = st.enableAlarmSound ?? true;
@@ -94,11 +106,14 @@ export default function PersistentTimerAudioManager() {
     alarmTriggeredDirectlyRef.current = true;
     st.setIsAlarmPlaying(true);
 
-    if (st.timerCompleteQuoteEnabled) {
+    if (isTauriDesktop() || st.timerCompleteQuoteEnabled) {
+      const durLabel = completedMins > 0 ? formatCompletedMins(completedMins) : '';
       showQuotePrompt({
         kind: 'timer_complete',
-        headline: 'SESSION COMPLETE',
-        subtitle: completedMins > 0 ? `${completedMins}m focus session finished` : 'Focus timer finished',
+        headline: durLabel ? `${durLabel} DONE` : 'SESSION COMPLETE',
+        subtitle: durLabel ? `${durLabel} focus session completed` : 'Focus timer finished',
+        soundMuted: !soundEnabled,
+        completedMins: completedMins > 0 ? completedMins : undefined,
       });
     }
 
@@ -223,10 +238,12 @@ export default function PersistentTimerAudioManager() {
   // Global audio unlock listeners & preloading selected sound once hydrated
   useEffect(() => {
     // Reset stale alarm/interval flags on mount so prior sessions never block future timers
+    // or leave a ghost native Rust alarm playing after a WebView reload.
     const bootSt = useDashboardStore.getState();
     if (bootSt.isAlarmPlaying) bootSt.setIsAlarmPlaying(false);
     if (bootSt.isTimerIntervalRinging) bootSt.setIsTimerIntervalRinging(false);
     if (bootSt.isStopwatchIntervalRinging) bootSt.setIsStopwatchIntervalRinging(false);
+    forceStopNativeTauriAudio('main_boot_reset');
     clearQuotePrompt();
 
     attachGlobalAudioUnlockListeners();
@@ -373,18 +390,7 @@ export default function PersistentTimerAudioManager() {
 
   // Reactive sync for external alarm/interval stops or live settings changes
   useEffect(() => {
-    if (isAlarmPlaying && enableAlarmSound) {
-      if (alarmTriggeredDirectlyRef.current) {
-        alarmTriggeredDirectlyRef.current = false;
-        return;
-      }
-      void startAlarmLoop({
-        soundUrl: alarmSound,
-        volume: alarmVolume ?? 1,
-        isOverlayWindow: false,
-        source: 'timer',
-      });
-    } else {
+    if (!isAlarmPlaying) {
       alarmTriggeredDirectlyRef.current = false;
       clearAlarmTimeout();
       stopAlarmPlayback('timer');
@@ -395,7 +401,26 @@ export default function PersistentTimerAudioManager() {
           .then((notifs) => notifs.forEach((n) => n.close()))
           .catch(() => {});
       }
+      return;
     }
+
+    if (!enableAlarmSound) {
+      alarmTriggeredDirectlyRef.current = false;
+      stopAlarmPlayback('timer');
+      // Keep alarmTimeoutRef and timer_complete modal alive even when sound is muted.
+      return;
+    }
+
+    if (alarmTriggeredDirectlyRef.current) {
+      alarmTriggeredDirectlyRef.current = false;
+      return;
+    }
+    void startAlarmLoop({
+      soundUrl: alarmSound,
+      volume: alarmVolume ?? 1,
+      isOverlayWindow: false,
+      source: 'timer',
+    });
   }, [isAlarmPlaying, enableAlarmSound, alarmSound, alarmVolume]);
 
   useEffect(() => {

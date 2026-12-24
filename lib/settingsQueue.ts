@@ -184,6 +184,16 @@ export function applyDotUpdatesToObject(
 ): Record<string, any> {
   const result = { ...target };
   for (const [dotKey, val] of Object.entries(dotUpdates)) {
+    if (dotKey.startsWith('clockOffsets.')) {
+      const subKey = dotKey.slice('clockOffsets.'.length);
+      const prev =
+        result.clockOffsets && typeof result.clockOffsets === 'object' && !Array.isArray(result.clockOffsets)
+          ? { ...result.clockOffsets }
+          : {};
+      prev[subKey] = val;
+      result.clockOffsets = prev;
+      continue;
+    }
     if (!dotKey.includes('.')) {
       result[dotKey] = val;
     } else {

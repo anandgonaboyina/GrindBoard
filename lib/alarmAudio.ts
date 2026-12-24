@@ -330,10 +330,35 @@ function startSynthLoop(vol: number, loop: boolean, durationMs?: number): void {
 function stopNativeTauriAudioIfActive(caller: string): void {
   const s = getSingleton();
   if (!s.usingNativeAudio) return;
-  void caller;
   s.usingNativeAudio = false;
   if (isTauriDesktop()) {
-    void tauriInvoke('stop_alarm_sound');
+    void tauriInvoke('stop_alarm_sound', { reason: caller });
+  }
+}
+
+/** Unconditionally stops any active native Rust audio playback (even if JS reloaded and lost state). */
+export function forceStopNativeTauriAudio(caller: string): void {
+  const s = getSingleton();
+  stopSynth();
+  s.usingNativeAudio = false;
+  s.activeKind = null;
+  s.alarmOwner = null;
+  s.token += 1;
+  if (s.audioEl) {
+    s.audioEl.onerror = null;
+    s.audioEl.onended = null;
+    try {
+      s.audioEl.pause();
+      s.audioEl.currentTime = 0;
+    } catch {}
+  }
+  if (isTauriDesktop()) {
+    void tauriInvoke('stop_alarm_sound', { reason: caller });
+  }
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.playbackState = 'none';
+    } catch {}
   }
 }
 
@@ -375,7 +400,7 @@ async function tryNativeTauriAlarm(opts: {
   });
 
   if (opts.token !== s.token) {
-    if (res) void tauriInvoke('stop_alarm_sound');
+    if (res) void tauriInvoke('stop_alarm_sound', { reason: 'stale_token_after_play' });
     return false;
   }
 

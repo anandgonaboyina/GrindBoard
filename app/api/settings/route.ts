@@ -8,7 +8,6 @@ const NESTED_SETTING_KEYS = [
   'generalSettings',
   'hideConfig',
   'mobileHideConfig',
-  'clockOffsets',
   'widgetOffsets',
 ];
 
@@ -31,7 +30,13 @@ function buildDotNotation(updates: Record<string, any>) {
       continue;
     }
 
-    if (NESTED_SETTING_KEYS.includes(key) && typeof val === 'object' && val !== null && !Array.isArray(val)) {
+    if (
+      NESTED_SETTING_KEYS.includes(key) &&
+      typeof val === 'object' &&
+      val !== null &&
+      !Array.isArray(val) &&
+      !Object.keys(val).some((subKey) => subKey.includes('.') || subKey.startsWith('$'))
+    ) {
       for (const subKey in val) {
         flattened[`${key}.${subKey}`] = val[subKey];
       }

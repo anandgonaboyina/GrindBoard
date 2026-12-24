@@ -6,7 +6,7 @@ import { useNoteStore } from '@/store/noteStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
-import { attachGlobalAudioUnlockListeners, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
+import { attachGlobalAudioUnlockListeners, forceStopNativeTauriAudio, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
 import { forcePushTimerState, rehydrateDashboardFromLocalOnly, triggerInstantSave } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
@@ -193,7 +193,7 @@ export default function OverlaySyncBridge({
         case 'STOP_ALARM':
           clearQuotePrompt('timer_complete');
           st.setIsAlarmPlaying(false);
-          stopAlarmPlayback('timer');
+          forceStopNativeTauriAudio('STOP_ALARM');
           break;
         case 'CONTINUE_INTERVAL_QUOTE': {
           const ch = msg.channel;
