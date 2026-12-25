@@ -4,19 +4,11 @@ import React, { useEffect, useState } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useBillingStore } from '@/store/billingStore';
 import { isDemoSessionActive } from '@/lib/demoSession';
-import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock, Download, Image as ImageIcon } from 'lucide-react';
-import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import { MonitorPlay, Monitor, Smartphone, Mail, Trash2, Plus, LinkIcon, X, RefreshCw, Clock, Download } from 'lucide-react';
 import { saveWallpaperToDB, deleteWallpaperFromDB } from '@/lib/indexedDB';
 import { ensureGlobalFilePickerListeners, markFilePickerOpen } from '@/lib/filePickerGuard';
 import { CustomWallpaperPreview } from '../CustomWallpaperPreview';
 import { cycleNextWallpaper } from '@/hooks/useDashboardLogic';
-
-interface LockWallpaperStatus {
-  mode: 'pc' | 'custom';
-  fileName: string | null;
-  previewDataUri: string | null;
-  sizeBytes: number | null;
-}
 
 interface WallpaperTabProps {
   setConfirmModal: (modal: any) => void;
@@ -25,59 +17,9 @@ interface WallpaperTabProps {
 }
 
 export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModal, setIsWallpaperTutorialOpen }: WallpaperTabProps) {
-  const [isDesktopMode, setIsDesktopMode] = useState(false);
-  const [lockWp, setLockWp] = useState<LockWallpaperStatus>({
-    mode: 'pc',
-    fileName: null,
-    previewDataUri: null,
-    sizeBytes: null,
-  });
-  const [lockWpBusy, setLockWpBusy] = useState(false);
-  const [lockWpError, setLockWpError] = useState<string | null>(null);
-
   useEffect(() => {
     ensureGlobalFilePickerListeners();
-    const desktop = isTauriDesktop();
-    setIsDesktopMode(desktop);
-    if (!desktop) return;
-    void tauriInvoke<LockWallpaperStatus>('get_lock_screen_wallpaper').then((status) => {
-      if (status && (status.mode === 'pc' || status.mode === 'custom')) {
-        setLockWp(status);
-      }
-    });
   }, []);
-
-  const handlePickLockWallpaper = async () => {
-    setLockWpBusy(true);
-    setLockWpError(null);
-    try {
-      const result = await tauriInvoke<LockWallpaperStatus | null>('pick_and_save_lock_wallpaper');
-      if (result && (result.mode === 'pc' || result.mode === 'custom')) {
-        setLockWp(result);
-      }
-    } catch (err) {
-      setLockWpError(typeof err === 'string' ? err : 'Could not save selected wallpaper.');
-    } finally {
-      setLockWpBusy(false);
-    }
-  };
-
-  const handleClearLockWallpaper = async () => {
-    setLockWpBusy(true);
-    setLockWpError(null);
-    try {
-      const result = await tauriInvoke<LockWallpaperStatus>('clear_lock_screen_wallpaper');
-      if (result && (result.mode === 'pc' || result.mode === 'custom')) {
-        setLockWp(result);
-      } else {
-        setLockWp({ mode: 'pc', fileName: null, previewDataUri: null, sizeBytes: null });
-      }
-    } catch (err) {
-      setLockWpError(typeof err === 'string' ? err : 'Could not reset sleep wallpaper.');
-    } finally {
-      setLockWpBusy(false);
-    }
-  };
   const {
     customDesktopWallpapers, setCustomDesktopWallpapers,
     activeDesktopCustomIndex, setActiveDesktopCustomIndex,
@@ -151,61 +93,6 @@ export default React.memo(function WallpaperTab({ setConfirmModal, showAlertModa
           </button>
         </div>
       </div>
-
-      {/* Sleep Screen Wallpaper (Tauri Desktop ONLY, 100% local) */}
-      {isDesktopMode && (
-        <div className="flex flex-col gap-2 p-3 rounded-xl bg-white/[0.03] border border-white/10 shadow-sm shrink-0">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {lockWp.mode === 'custom' && lockWp.previewDataUri ? (
-                <img
-                  src={lockWp.previewDataUri}
-                  alt="Sleep screen wallpaper preview"
-                  className="h-10 w-16 rounded-lg object-cover border border-white/15 shrink-0"
-                />
-              ) : (
-                <div className="h-10 w-16 rounded-lg border border-dashed border-white/20 bg-white/5 flex items-center justify-center shrink-0">
-                  <ImageIcon className="w-4 h-4 text-white/40" />
-                </div>
-              )}
-              <div className="flex flex-col min-w-0">
-                <span className="text-[11px] md:text-xs font-bold text-white/95">Sleep Screen Wallpaper</span>
-                <span className="text-[9.5px] text-white/55 truncate">
-                  {lockWp.mode === 'custom'
-                    ? `Custom Wallpaper (${lockWp.fileName || 'custom'})`
-                    : 'PC Wallpaper (Transparent)'}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={lockWpBusy}
-                onClick={handlePickLockWallpaper}
-                className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 disabled:opacity-50 cursor-pointer"
-              >
-                {lockWpBusy ? 'Working...' : 'Choose Image'}
-              </button>
-              {lockWp.mode === 'custom' && (
-                <button
-                  type="button"
-                  disabled={lockWpBusy}
-                  onClick={handleClearLockWallpaper}
-                  className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-white/10 hover:bg-white/15 text-white/80 border border-white/15 disabled:opacity-50 cursor-pointer"
-                >
-                  Use PC Wallpaper
-                </button>
-              )}
-            </div>
-          </div>
-          {lockWpError && (
-            <p className="text-[9.5px] text-rose-300">{lockWpError}</p>
-          )}
-          <p className="text-[9.5px] text-white/45">
-            Stored locally on this PC for offline sleep mode. Leave unset to use your desktop wallpaper.
-          </p>
-        </div>
-      )}
 
       {/* Auto-Rotate Wallpapers (Slideshow Rollover) */}
       <div className="flex flex-col gap-2.5 p-3 rounded-xl bg-gradient-to-r from-emerald-950/30 via-teal-950/20 to-cyan-950/20 border border-emerald-500/20 shadow-sm shrink-0">

@@ -64,8 +64,6 @@ export default function ProfileTab({
     grindBotSkin,
     setGrindBotSkin,
     history,
-    hideYouInLeaderboard,
-    setHideYouInLeaderboard,
   } = useDashboardStore();
 
   const effectiveDemoMode = isDemoMode || isDemoSessionActive();
@@ -99,6 +97,7 @@ export default function ProfileTab({
   const [fastUnlockOn, setFastUnlockOn] = useState<boolean>(() => isFastUnlockEnabled());
   const [showFastUnlockSetup, setShowFastUnlockSetup] = useState(false);
   const [fastUnlockPass, setFastUnlockPass] = useState('');
+  const [showFastUnlockPass, setShowFastUnlockPass] = useState(false);
   const [fastUnlockBusy, setFastUnlockBusy] = useState(false);
   const [fastUnlockMsg, setFastUnlockMsg] = useState<string | null>(null);
   const [isOAuthOnlyAccount, setIsOAuthOnlyAccount] = useState(false);
@@ -710,30 +709,6 @@ export default function ProfileTab({
             </div>
           </div>
 
-          {/* Leaderboard Stealth */}
-          <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-200">Leaderboard Stealth</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Hide the &ldquo;(You)&rdquo; marker on your local leaderboard view.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setHideYouInLeaderboard(!hideYouInLeaderboard)}
-              aria-pressed={hideYouInLeaderboard}
-              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${
-                hideYouInLeaderboard ? 'bg-sky-400' : 'bg-slate-700'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                  hideYouInLeaderboard ? 'translate-x-4.5' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
-
           {/* Save Progress CTA */}
           <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/40 rounded-b-2xl">
             <div className="min-w-0">
@@ -943,32 +918,9 @@ export default function ProfileTab({
             </div>
           </div>
 
-          {/* Anonymous Alias & Stealth */}
+          {/* Public Leaderboard Alias */}
           <div className="p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-200">Leaderboard Stealth</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Hide the &ldquo;(You)&rdquo; highlight on your device&apos;s leaderboard.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHideYouInLeaderboard(!hideYouInLeaderboard)}
-                aria-pressed={hideYouInLeaderboard}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0 cursor-pointer ${
-                  hideYouInLeaderboard ? 'bg-sky-400' : 'bg-slate-700'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    hideYouInLeaderboard ? 'translate-x-4.5' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="space-y-2 pt-3 border-t border-slate-800/60">
+            <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="profile-alias" className="text-xs font-semibold text-slate-200">
                   Public Leaderboard Alias
@@ -1034,7 +986,7 @@ export default function ProfileTab({
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   {isOAuthOnlyAccount
                     ? 'Password Fast Unlock is unavailable for Google/OAuth-only accounts with no password.'
-                    : 'Uses your GrindBoard account password (salted PBKDF2-HMAC-SHA256, 600k iterations, stored locally only—works offline).'}
+                    : 'Uses your GrindBoard account password (stored locally on this device—works offline).'}
                 </p>
               </div>
               <button
@@ -1065,16 +1017,27 @@ export default function ProfileTab({
             </div>
             {showFastUnlockSetup && !fastUnlockOn && !isOAuthOnlyAccount && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
-                <input
-                  type="password"
-                  value={fastUnlockPass}
-                  onChange={(e) => {
-                    setFastUnlockPass(e.target.value);
-                    setFastUnlockMsg(null);
-                  }}
-                  placeholder="Verify your GrindBoard account password"
-                  className="flex-1 min-w-0 bg-slate-900 border border-slate-700 focus:border-sky-400 rounded-lg px-3 py-1.5 text-xs text-white outline-none"
-                />
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type={showFastUnlockPass ? 'text' : 'password'}
+                    value={fastUnlockPass}
+                    onChange={(e) => {
+                      setFastUnlockPass(e.target.value);
+                      setFastUnlockMsg(null);
+                    }}
+                    placeholder="Verify your GrindBoard account password"
+                    className="w-full bg-slate-900 border border-slate-700 focus:border-sky-400 rounded-lg pl-3 pr-9 py-1.5 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFastUnlockPass((v) => !v)}
+                    aria-label={showFastUnlockPass ? 'Hide password' : 'Show password'}
+                    title={showFastUnlockPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {showFastUnlockPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={fastUnlockBusy || !fastUnlockPass}

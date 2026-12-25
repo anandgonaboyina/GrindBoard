@@ -195,9 +195,9 @@ export interface DashboardState {
   hasUnreadNews: boolean;
   toggleNews: () => void;
   setHasUnreadNews: (val: boolean) => void;
-  settingsActiveTab: 'preferences' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation';
+  settingsActiveTab: 'preferences' | 'windows' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation';
   toggleSettings: () => void;
-  setSettingsActiveTab: (tab: 'preferences' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation') => void;
+  setSettingsActiveTab: (tab: 'preferences' | 'windows' | 'companion' | 'data' | 'about' | 'focus' | 'sound' | 'credits' | 'connect' | 'update' | 'wallpaper' | 'quotes' | 'manifestation') => void;
   connectInitialTab?: 'profile' | 'friends' | 'leaderboard' | 'groups';
   setConnectInitialTab: (tab?: 'profile' | 'friends' | 'leaderboard' | 'groups') => void;
 

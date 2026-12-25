@@ -202,6 +202,12 @@ export function readQuotePrompt(): QuotePromptSnapshot | null {
     if ((parsed.kind !== 'timer_complete' && parsed.kind !== 'interval') || !parsed.quote?.text) {
       return null;
     }
+    const startedAt = typeof parsed.startedAt === 'number' && Number.isFinite(parsed.startedAt) ? parsed.startedAt : 0;
+    // Discard stale prompts left over from a previous session so startup never pops a stray timer-complete modal.
+    if (startedAt <= 0 || Date.now() - startedAt > 2 * 60 * 1000) {
+      try { localStorage.removeItem(QUOTE_PROMPT_STORAGE_KEY); } catch {}
+      return null;
+    }
     return {
       kind: parsed.kind,
       headline: String(parsed.headline || (parsed.kind === 'timer_complete' ? 'SESSION COMPLETE' : 'INTERVAL CHECK')),
@@ -213,7 +219,7 @@ export function readQuotePrompt(): QuotePromptSnapshot | null {
         text: String(parsed.quote.text),
         author: String(parsed.quote.author || 'Unknown'),
       },
-      startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+      startedAt,
     };
   } catch {
     return null;

@@ -89,6 +89,7 @@ export default function PreStartLockScreen({ onEnter }: { onEnter: () => void })
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
 
   const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
+  const [showPasswordText, setShowPasswordText] = useState(false);
   const [showForgotConfirm, setShowForgotConfirm] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -296,23 +297,35 @@ export default function PreStartLockScreen({ onEnter }: { onEnter: () => void })
                     <Lock className="w-3.5 h-3.5" />
                     <span>Enter GrindBoard Password</span>
                   </div>
-                  <input
-                    type="password"
-                    autoFocus
-                    value={passwordInput}
-                    onChange={(e) => {
-                      setPasswordInput(e.target.value);
-                      setPasswordError(null);
-                    }}
-                    placeholder="Account password"
-                    className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-sm text-white placeholder-white/40 outline-none focus:border-sky-400"
-                  />
+                  <div className="relative w-full">
+                    <input
+                      type={showPasswordText ? 'text' : 'password'}
+                      autoFocus
+                      value={passwordInput}
+                      onChange={(e) => {
+                        setPasswordInput(e.target.value);
+                        setPasswordError(null);
+                      }}
+                      placeholder="Account password"
+                      className="w-full rounded-xl border border-white/20 bg-white/10 pl-3 pr-10 py-2 text-sm text-white placeholder-white/40 outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswordText((v) => !v)}
+                      aria-label={showPasswordText ? 'Hide password' : 'Show password'}
+                      title={showPasswordText ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/60 hover:text-white transition-colors cursor-pointer"
+                    >
+                      {showPasswordText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                   {passwordError && <p className="text-[11px] text-rose-300">{passwordError}</p>}
                   <div className="flex items-center gap-2 w-full">
                     <button
                       type="button"
                       onClick={() => {
                         setShowPasswordPrompt(false);
+                        setShowPasswordText(false);
                         setPasswordInput('');
                         setPasswordError(null);
                       }}

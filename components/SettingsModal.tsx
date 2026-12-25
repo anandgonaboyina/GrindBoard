@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import {
-  Menu, X, Settings as SettingsIcon, Sliders, MonitorPlay,
+  Menu, X, Settings as SettingsIcon, Sliders, Monitor, MonitorPlay,
   RefreshCw, MessageSquare, Bell, EyeOff, Database, Globe,
   BookOpen, Info, Newspaper, Loader2, Crown, Sparkles, Download
 } from 'lucide-react';
@@ -21,6 +21,7 @@ import WallpaperTutorialModal from './WallpaperTutorialModal';
 
 // Subcomponents
 import PreferencesTab from './settings/PreferencesTab';
+import WindowsTab from './settings/WindowsTab';
 import CompanionTab from './settings/CompanionTab';
 import SoundTab from './settings/SoundTab';
 import FocusPeekTab from './settings/FocusPeekTab';
@@ -33,6 +34,7 @@ import pkgJson from '@/package.json';
 
 const TAB_LABELS: Record<string, string> = {
   preferences: 'Preferences',
+  windows: 'Windows',
   companion: 'Companion',
   wallpaper: 'Wallpapers',
   quotes: 'Quote Settings',
@@ -471,6 +473,19 @@ export default function SettingsModal() {
             <Sliders className="w-4 h-4 shrink-0" /> Preferences
           </button>
 
+          {isDesktopApp && (
+            <button
+              onClick={() => handleTabClick('windows')}
+              className={`flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
+                settingsActiveTab === 'windows'
+                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 shadow-sm'
+                  : 'text-slate-400 hover:bg-white/5 hover:text-white border border-transparent'
+              }`}
+            >
+              <Monitor className="w-4 h-4 shrink-0" /> Windows
+            </button>
+          )}
+
           <button
             onClick={() => handleTabClick('companion')}
             className={`flex w-full items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
@@ -873,6 +888,9 @@ export default function SettingsModal() {
                   setInfoModalKey={setInfoModalKey}
                   showAlertModal={showAlertModal}
                 />
+              )}
+              {settingsActiveTab === 'windows' && isDesktopApp && (
+                <WindowsTab setIsWallpaperTutorialOpen={setIsWallpaperTutorialOpen} />
               )}
               {settingsActiveTab === 'quotes' && (
                 <QuotesTab showAlertModal={showAlertModal} />

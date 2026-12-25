@@ -151,6 +151,7 @@ export function startFreshAppLocalSession(): string {
       localStorage.removeItem(SESSION_ROADMAP_NOTE_KEY);
       localStorage.removeItem(PENDING_ROADMAP_RESTORE_NOTE_KEY);
       localStorage.removeItem(SHARED_MODALS_STATE_KEY);
+      localStorage.removeItem('grindboard_quote_prompt_v1');
       localStorage.removeItem('grindboard_notes_window_rect_dock');
       localStorage.removeItem('grindboard_roadmap_notes_window_rect_dock');
     } catch {}

@@ -493,6 +493,14 @@ const ROUTINE_EXCLUDED_CONFLICT_KEYS = new Set([
 export const FULL_WIPE_RISK_MIN_FIELDS = 2;
 export const FULL_WIPE_CORE_SECTIONS_MIN = 3;
 
+const CRITICAL_NON_EMPTY_ARRAY_KEYS = new Set([
+  'customDesktopWallpapers',
+  'customMobileWallpapers',
+  'customQuotes',
+  'customAlarmSounds',
+  'grindTargets',
+]);
+
 export function isFullWipeConflict(diffs: ConflictFieldDiff[]): boolean {
   if (diffs.length === 0) return false;
   const nonRoutine = diffs.filter((d) => {
@@ -502,6 +510,21 @@ export function isFullWipeConflict(diffs: ConflictFieldDiff[]): boolean {
     return !ROUTINE_EXCLUDED_CONFLICT_KEYS.has(base) && !base.startsWith('widgetPositions.');
   });
   if (nonRoutine.length === 0) return false;
+
+  // Always block silently emptying any critical user-created array (1+ items -> 0 items)
+  const hasCriticalArrayWipe = nonRoutine.some((d) => {
+    if (d.reason !== 'overwrite_risk') return false;
+    const base = d.key
+      .replace(/^generalSettings\./, '')
+      .replace(/^displaySettings\./, '');
+    if (!CRITICAL_NON_EMPTY_ARRAY_KEYS.has(base)) return false;
+    const localPopulated = Array.isArray(d.localValue) && d.localValue.length > 0;
+    const cloudPopulated = Array.isArray(d.cloudValue) && d.cloudValue.length > 0;
+    const localEmpty = !Array.isArray(d.localValue) || d.localValue.length === 0;
+    const cloudEmpty = !Array.isArray(d.cloudValue) || d.cloudValue.length === 0;
+    return (localPopulated && cloudEmpty) || (cloudPopulated && localEmpty);
+  });
+  if (hasCriticalArrayWipe) return true;
 
   const wipeRiskCount = nonRoutine.filter((d) => d.reason === 'overwrite_risk').length;
   if (wipeRiskCount >= FULL_WIPE_RISK_MIN_FIELDS) return true;

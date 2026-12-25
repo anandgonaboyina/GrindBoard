@@ -311,24 +311,31 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
     if (currentStreak > maxStreak) maxStreak = currentStreak;
 
     const todayDaily = dailyTimes[todayStr] || {};
+    const yesterdayDaily = dailyTimes[yesterdayStr] || {};
     const isActivelyGrinding = Boolean(timerEndAt || stopwatchStartTime);
     const localName = (demoDisplayName || 'Guest Grinder').trim() || 'Guest Grinder';
+    const localTodayFocused = Math.max(0, Math.floor(Number(history[todayStr]) || 0));
 
     const localDemoRow = {
       id: 'demo-visitor-me',
       displayName: `${localName} (You)`,
       stealthName: localName,
       isMe: true,
-      todayFocused: history[todayStr] || 0,
-      yesterdayFocused: history[yesterdayStr] || 0,
-      thisWeekFocused,
-      lastWeekFocused,
-      thisMonthFocused,
-      lastMonthFocused,
+      tier: myEffectivePlan || 'free',
+      isActiveRecently: Boolean(isActivelyGrinding || localTodayFocused > 0),
+      lastActiveAt: isActivelyGrinding ? Date.now() : null,
+      todayFocused: localTodayFocused,
+      yesterdayFocused: Math.max(0, Math.floor(Number(history[yesterdayStr]) || 0)),
+      thisWeekFocused: Math.max(0, Math.floor(thisWeekFocused)),
+      lastWeekFocused: Math.max(0, Math.floor(lastWeekFocused)),
+      thisMonthFocused: Math.max(0, Math.floor(thisMonthFocused)),
+      lastMonthFocused: Math.max(0, Math.floor(lastMonthFocused)),
       wakeupTime: todayDaily.wakeupTime || null,
       workStartedTime: todayDaily.workStartedTime || null,
+      yesterdayWakeupTime: yesterdayDaily.wakeupTime || null,
+      yesterdayWorkStartedTime: yesterdayDaily.workStartedTime || null,
       bedTime: isActivelyGrinding ? Date.now() : (todayDaily.workStartedTime || todayDaily.wakeupTime || Date.now()),
-      yesterdayBedTime: null,
+      yesterdayBedTime: (yesterdayDaily as any).bedTime || null,
       profilePicture: null,
       grindBotSkin: myGrindBotSkin || 'orb',
       streak: currentStreak,
@@ -346,43 +353,149 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
     timerEndAt,
     stopwatchStartTime,
     myGrindBotSkin,
+    myEffectivePlan,
   ]);
 
+  const safeMins = (val: unknown): number => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+
+  const parseValidTs = (val: unknown): number | null => {
+    if (val === undefined || val === null || val === '') return null;
+    const ms = new Date(val as string | number).getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  };
+
+  const compareAscTs = (a: unknown, b: unknown): number => {
+    const tsA = parseValidTs(a);
+    const tsB = parseValidTs(b);
+    if (tsA === null && tsB === null) return 0;
+    if (tsA === null) return 1;
+    if (tsB === null) return -1;
+    return tsA - tsB;
+  };
+
+  const compareDescTs = (a: unknown, b: unknown): number => {
+    const tsA = parseValidTs(a);
+    const tsB = parseValidTs(b);
+    if (tsA === null && tsB === null) return 0;
+    if (tsA === null) return 1;
+    if (tsB === null) return -1;
+    return tsB - tsA;
+  };
+
   const getVal = useCallback((u: any) => {
-    if (leaderboardFilter === 'today') return leaderboardPeriod === 'current' ? u.todayFocused : u.yesterdayFocused;
-    if (leaderboardFilter === 'week') return leaderboardPeriod === 'current' ? u.thisWeekFocused : u.lastWeekFocused;
-    return leaderboardPeriod === 'current' ? u.thisMonthFocused : u.lastMonthFocused;
+    if (leaderboardFilter === 'today') return safeMins(leaderboardPeriod === 'current' ? u.todayFocused : u.yesterdayFocused);
+    if (leaderboardFilter === 'week') return safeMins(leaderboardPeriod === 'current' ? u.thisWeekFocused : u.lastWeekFocused);
+    return safeMins(leaderboardPeriod === 'current' ? u.thisMonthFocused : u.lastMonthFocused);
   }, [leaderboardFilter, leaderboardPeriod]);
 
-  const sortedAndFilteredData = useMemo(() => {
+  const { rankedFiltered, totalActiveAll } = useMemo(() => {
     const sorted = [...mergedLeaderboardData].sort((a, b) => {
-      const valA = getVal(a) || 0;
-      const valB = getVal(b) || 0;
-
+      const valA = getVal(a);
+      const valB = getVal(b);
       if (valA !== valB) return valB - valA;
 
-      const wakeA = a.wakeupTime ? new Date(a.wakeupTime).getTime() : Infinity;
-      const wakeB = b.wakeupTime ? new Date(b.wakeupTime).getTime() : Infinity;
-      if (wakeA !== wakeB) return wakeA < wakeB ? -1 : 1;
+      if (leaderboardFilter === 'today' && leaderboardPeriod === 'current') {
+        if (valA > 0) {
+          const wakeDiff = compareAscTs(a.wakeupTime, b.wakeupTime);
+          if (wakeDiff !== 0) return wakeDiff;
+          const startDiff = compareAscTs(a.workStartedTime, b.workStartedTime);
+          if (startDiff !== 0) return startDiff;
+        } else {
+          // Among 0m users today, more recently active users stay ahead of dormant ones
+          const activeDiff = compareDescTs(a.lastActiveAt, b.lastActiveAt);
+          if (activeDiff !== 0) return activeDiff;
+          const wakeDiff = compareAscTs(a.wakeupTime, b.wakeupTime);
+          if (wakeDiff !== 0) return wakeDiff;
+          const startDiff = compareAscTs(a.workStartedTime, b.workStartedTime);
+          if (startDiff !== 0) return startDiff;
+        }
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+        const weekDiff = safeMins(b.thisWeekFocused) - safeMins(a.thisWeekFocused);
+        if (weekDiff !== 0) return weekDiff;
+        const monthDiff = safeMins(b.thisMonthFocused) - safeMins(a.thisMonthFocused);
+        if (monthDiff !== 0) return monthDiff;
+      } else if (leaderboardFilter === 'today' && leaderboardPeriod === 'previous') {
+        const yWakeDiff = compareAscTs(a.yesterdayWakeupTime, b.yesterdayWakeupTime);
+        if (yWakeDiff !== 0) return yWakeDiff;
+        const yStartDiff = compareAscTs(a.yesterdayWorkStartedTime, b.yesterdayWorkStartedTime);
+        if (yStartDiff !== 0) return yStartDiff;
+        const lastWeekDiff = safeMins(b.lastWeekFocused) - safeMins(a.lastWeekFocused);
+        if (lastWeekDiff !== 0) return lastWeekDiff;
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+      } else if (leaderboardFilter === 'week' && leaderboardPeriod === 'current') {
+        const todayDiff = safeMins(b.todayFocused) - safeMins(a.todayFocused);
+        if (todayDiff !== 0) return todayDiff;
+        const monthDiff = safeMins(b.thisMonthFocused) - safeMins(a.thisMonthFocused);
+        if (monthDiff !== 0) return monthDiff;
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+        const activeDiff = compareDescTs(a.lastActiveAt, b.lastActiveAt);
+        if (activeDiff !== 0) return activeDiff;
+      } else if (leaderboardFilter === 'week' && leaderboardPeriod === 'previous') {
+        const lastMonthDiff = safeMins(b.lastMonthFocused) - safeMins(a.lastMonthFocused);
+        if (lastMonthDiff !== 0) return lastMonthDiff;
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+      } else if (leaderboardFilter === 'month' && leaderboardPeriod === 'current') {
+        const weekDiff = safeMins(b.thisWeekFocused) - safeMins(a.thisWeekFocused);
+        if (weekDiff !== 0) return weekDiff;
+        const todayDiff = safeMins(b.todayFocused) - safeMins(a.todayFocused);
+        if (todayDiff !== 0) return todayDiff;
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+        const activeDiff = compareDescTs(a.lastActiveAt, b.lastActiveAt);
+        if (activeDiff !== 0) return activeDiff;
+      } else {
+        // Last Month: keep tie-breakers period-relevant (no today's wakeup/today focus)
+        const lastWeekDiff = safeMins(b.lastWeekFocused) - safeMins(a.lastWeekFocused);
+        if (lastWeekDiff !== 0) return lastWeekDiff;
+        const maxStreakDiff = safeMins(b.maxStreak) - safeMins(a.maxStreak);
+        if (maxStreakDiff !== 0) return maxStreakDiff;
+        const streakDiff = safeMins(b.streak) - safeMins(a.streak);
+        if (streakDiff !== 0) return streakDiff;
+      }
 
-      const streakA = a.streak || 0;
-      const streakB = b.streak || 0;
-      if (streakA !== streakB) return streakB - streakA;
-
-      const weekA = a.thisWeekFocused || 0;
-      const weekB = b.thisWeekFocused || 0;
-      if (weekA !== weekB) return weekB - weekA;
-
-      const monthA = a.thisMonthFocused || 0;
-      const monthB = b.thisMonthFocused || 0;
-      if (monthA !== monthB) return monthB - monthA;
-
-      return 0;
+      // Deterministic final tie-breaker so rows never shuffle across refreshes
+      const nameDiff = String(a.displayName || '').localeCompare(String(b.displayName || ''));
+      if (nameDiff !== 0) return nameDiff;
+      return String(a._id || a.id || '').localeCompare(String(b._id || b.id || ''));
     });
 
-    if (!leaderboardSearch.trim()) return sorted;
-    return sorted.filter(u => u.displayName.toLowerCase().includes(leaderboardSearch.toLowerCase()));
-  }, [mergedLeaderboardData, getVal, leaderboardSearch]);
+    // Compute true shared competition ranks (1, 1, 3) & active count BEFORE search filtering
+    let prevVal: number | null = null;
+    let currentRank = 0;
+    const ranked = sorted.map((user, idx) => {
+      const val = getVal(user);
+      if (prevVal === null || val !== prevVal) {
+        currentRank = idx + 1;
+        prevVal = val;
+      }
+      return { user, rank: currentRank, rankIndex: idx, val };
+    });
+
+    const totalActive = ranked.filter((item) => item.val > 0).length;
+    const q = leaderboardSearch.trim().toLowerCase();
+    const filtered = q
+      ? ranked.filter((item) => String(item.user.displayName || '').toLowerCase().includes(q))
+      : ranked;
+
+    return { rankedFiltered: filtered, totalActiveAll: totalActive };
+  }, [mergedLeaderboardData, getVal, leaderboardFilter, leaderboardPeriod, leaderboardSearch]);
 
   const tierSummary = useMemo(() => {
     let active = 0;
@@ -529,14 +642,12 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
           ) : (
             <div className="flex-1 relative overflow-hidden min-h-0 w-full pb-1">
               <ScrollableWithArrows className="flex flex-col gap-1 sm:gap-1.5 w-full min-w-0 pr-1 h-full pb-10">
-                {sortedAndFilteredData.length === 0 ? (
+                {rankedFiltered.length === 0 ? (
                   <p className="text-white/40 italic text-center py-2 text-[9px] md:text-xs">No user found.</p>
                 ) : (
                   (() => {
-                    const totalActive = sortedAndFilteredData.filter((item) => (getVal(item) || 0) > 0).length;
-                    return sortedAndFilteredData.map((user, index) => {
-                      const val = getVal(user) || 0;
-                      const isTop3 = index < 3 && val > 0;
+                    return rankedFiltered.map(({ user, rank, rankIndex, val }) => {
+                      const isTop3 = rank <= 3 && val > 0;
                       const isUserMe = Boolean(user.isMe && !hideYouInLeaderboard);
                       const safeId = user._id || user.id;
                       const displayName =
@@ -544,9 +655,15 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                           ? (user.stealthName || user.displayName.replace(/\s*\(You\)\s*/gi, '').replace(/\s*\(.*?\)\s*/g, ''))
                           : user.displayName.replace(/\s*\(.*?\)\s*/g, '');
                       const rowSkin = user.isMe ? myGrindBotSkin : (user.grindBotSkin || 'orb');
+                      const lastActiveTs = parseValidTs(user.lastActiveAt);
+                      const nowMs = Date.now();
+                      const isOnlineNow =
+                        lastActiveTs !== null &&
+                        lastActiveTs <= nowMs + 60_000 &&
+                        nowMs - lastActiveTs <= 10 * 60 * 1000;
                       const rowMood = computeLeaderboardMood({
-                        rankIndex: index,
-                        totalActive,
+                        rankIndex,
+                        totalActive: totalActiveAll,
                         focusedMins: val,
                       });
                       const rowChar = getCompanionMeta(rowSkin);
@@ -554,17 +671,17 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                       const cardHighlightClass = isUserMe
                         ? 'bg-gradient-to-r from-blue-500/15 via-indigo-500/10 to-black/50 border-blue-400/45 shadow-[0_0_14px_rgba(59,130,246,0.16)] z-10'
                         : isTop3
-                          ? index === 0
+                          ? rank === 1
                             ? 'bg-gradient-to-r from-amber-500/15 via-yellow-500/5 to-black/55 border-amber-400/40 shadow-[0_0_16px_rgba(245,158,11,0.12)]'
-                            : index === 1
+                            : rank === 2
                               ? 'bg-gradient-to-r from-slate-300/10 via-white/[0.03] to-black/50 border-slate-300/30'
                               : 'bg-gradient-to-r from-orange-500/12 via-amber-700/5 to-black/50 border-amber-600/35'
                           : 'bg-black/45 border-white/10 hover:bg-black/65 hover:border-white/20';
 
                       const rankCornerClass = isTop3
-                        ? index === 0
+                        ? rank === 1
                           ? 'bg-yellow-400 text-slate-950 border-yellow-300 shadow-[0_0_10px_rgba(250,204,21,0.5)]'
-                          : index === 1
+                          : rank === 2
                             ? 'bg-slate-200 text-slate-900 border-slate-100'
                             : 'bg-amber-500 text-slate-950 border-amber-400'
                         : 'bg-white/10 text-white/80 border-white/15';
@@ -578,7 +695,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                           <span
                             className={`absolute top-0 left-0 z-20 px-1.5 py-0.5 rounded-tl-[11px] rounded-br-lg border-r border-b font-black text-[9.5px] sm:text-[11px] leading-none tracking-tighter ${rankCornerClass}`}
                           >
-                            #{index + 1}
+                            #{rank}
                           </span>
 
                           {/* LEFT COLUMN: Profile/Companion Slot (Larger on Desktop) */}
@@ -594,7 +711,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                                     skin: rowSkin,
                                     mood: rowMood,
                                     displayName,
-                                    rank: index + 1,
+                                    rank,
                                     focusMins: val,
                                     profilePicture: user.profilePicture,
                                   });
@@ -644,11 +761,21 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                 <span
                                   className={`font-extrabold text-[13px] sm:text-base md:text-[17px] tracking-normal break-words whitespace-normal leading-snug min-w-0 ${
-                                    isUserMe ? 'text-sky-300' : isTop3 && index === 0 ? 'text-amber-100' : 'text-white'
+                                    isUserMe ? 'text-sky-300' : isTop3 && rank === 1 ? 'text-amber-100' : 'text-white'
                                   }`}
                                 >
                                   {displayName}
                                 </span>
+                                {isOnlineNow && (
+                                  <span
+                                    className="relative flex h-2 w-2 shrink-0"
+                                    title="Online (active within last 10m)"
+                                    aria-label="Online now"
+                                  >
+                                    <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]" />
+                                  </span>
+                                )}
                                 {isUserMe && (
                                   <span className="text-[8.5px] sm:text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 shrink-0 leading-none">
                                     You
@@ -677,7 +804,7 @@ export default React.memo(function LeaderboardTab({ setSelectedImageOverlay, isA
                                 <span
                                   className={`font-mono font-black text-xl sm:text-2xl md:text-[26px] tracking-tight leading-none ${
                                     val > 0
-                                      ? isTop3 && index === 0
+                                      ? isTop3 && rank === 1
                                         ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]'
                                         : 'text-emerald-300'
                                       : 'text-white/40'

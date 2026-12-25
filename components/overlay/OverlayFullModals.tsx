@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { X, CalendarDays } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { useIsMobile } from '@/hooks';
 import { ensureGlobalFilePickerListeners, isFilePickerActive } from '@/lib/filePickerGuard';
@@ -299,24 +299,18 @@ export default function OverlayFullModals({
             ref={timetableCardRef}
             data-overlay-interactive="true"
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto relative w-fit max-w-[95vw] max-h-[90dvh] flex flex-col gap-2 rounded-3xl bg-[#040b1a]/95 border border-sky-400/45 ring-1 ring-sky-400/15 p-3 sm:p-4 animate-in zoom-in-95 duration-200 overflow-auto"
+            className="pointer-events-auto relative w-fit max-w-[95vw] max-h-[92dvh] flex flex-col items-center gap-2 bg-transparent animate-in zoom-in-95 duration-200"
           >
-            <div className="flex items-center justify-between px-1 shrink-0">
-              <div className="flex items-center gap-2 text-sky-300 text-xs font-black uppercase tracking-widest">
-                <CalendarDays className="w-4 h-4 text-sky-400" />
-                <span>Timetable</span>
-              </div>
-              <button
-                type="button"
-                onClick={onCloseTimetable}
-                aria-label="Close Timetable"
-                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 hover:text-white cursor-pointer transition-all active:scale-95"
-                title="Close (Esc)"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
             <DynamicTimetable />
+            <button
+              type="button"
+              onClick={onCloseTimetable}
+              aria-label="Close Timetable"
+              className="bg-black/40 backdrop-blur-md border border-white/10 rounded-full p-2.5 text-white/70 hover:text-white hover:bg-black/60 transition-colors flex items-center justify-center shadow-xl cursor-pointer active:scale-95"
+              title="Close (Esc)"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}

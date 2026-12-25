@@ -1,11 +1,31 @@
 'use client';
 import { useDashboardStore } from '@/store/dashboardStore';
-import { Sunrise, Sparkles, Moon, Coffee, Check, X, AlertTriangle, Clock, RefreshCw, Loader2, WifiOff } from 'lucide-react';
+import {
+  Sunrise,
+  Sparkles,
+  Moon,
+  Coffee,
+  Check,
+  X,
+  AlertTriangle,
+  Clock,
+  RefreshCw,
+  Loader2,
+  WifiOff,
+  ChevronUp,
+  ChevronDown,
+} from 'lucide-react';
 import { getLocalDateString } from '@/utils/date';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getSyncToken } from '@/store/dashboardStore/helpers';
 import { isDemoSessionActive } from '@/lib/demoSession';
+
+const QUICK_SNOOZE_OPTIONS = [
+  { label: '30m', hours: 0.5 },
+  { label: '1h', hours: 1 },
+  { label: '2h', hours: 2 },
+];
 
 export default function DayStartModal() {
   const {
@@ -334,9 +354,19 @@ export default function DayStartModal() {
     }
   };
 
-  const handleSnooze = () => {
-    const parsedHours = parseFloat(snoozeHours);
+  const adjustSnoozeHours = (delta: number) => {
+    const current = parseFloat(snoozeHours);
+    const base = Number.isFinite(current) && current > 0 ? current : 2;
+    const next = Math.min(24, Math.max(0.25, Math.round((base + delta) * 4) / 4));
+    setSnoozeHours(String(next));
+  };
+
+  const handleSnooze = (overrideHours?: number) => {
+    const parsedHours = typeof overrideHours === 'number' ? overrideHours : parseFloat(snoozeHours);
     const clampedHours = Number.isFinite(parsedHours) && parsedHours > 0 ? Math.min(24, Math.max(0.1, parsedHours)) : 2;
+    if (typeof overrideHours === 'number') {
+      setSnoozeHours(String(clampedHours));
+    }
     if (typeof window !== 'undefined') {
       const snoozeDuration = Math.round(clampedHours * 60 * 60 * 1000);
       const snoozeUntil = Date.now() + snoozeDuration;
@@ -509,7 +539,8 @@ export default function DayStartModal() {
                     </div>
                   ) : (
                     <div className="flex flex-col gap-2.5">
-                      <div className="flex flex-col sm:flex-row justify-between items-center gap-2">
+                      {/* Primary Wake-Up Action Row */}
+                      <div className="flex justify-between items-center gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0 shadow-sm">
                             <Coffee className="w-4 h-4 text-sky-300 animate-bounce" style={{ animationDuration: '2.5s' }} />
@@ -520,8 +551,42 @@ export default function DayStartModal() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0 flex-wrap justify-center">
-                          <div className="inline-flex items-center rounded-xl bg-zinc-800/80 border border-white/10 overflow-hidden">
+                        <button
+                          onClick={handleTimeAction}
+                          className="text-xs font-bold px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-xl transition-all shadow-[0_0_15px_rgba(56,189,248,0.5)] active:scale-95 border border-sky-400/30 flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Sunrise className="w-4 h-4 animate-bounce" /> Log Now
+                        </button>
+                      </div>
+
+                      {/* Snooze Section: 3 Quick Presets + Custom Stepper */}
+                      <div className="p-2.5 rounded-xl bg-zinc-900/70 border border-white/10 flex flex-col gap-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-sky-400/80" />
+                            Quick Snooze
+                          </span>
+                          <span className="text-[10px] text-zinc-500">This device only</span>
+                        </div>
+
+                        <div className="flex flex-nowrap w-full items-center justify-between gap-0.5 md:gap-1">
+                          {/* 3 Quick Snooze Buttons */}
+                          <div className="flex items-center gap-1">
+                            {QUICK_SNOOZE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() => handleSnooze(opt.hours)}
+                                title={`Snooze for ${opt.label} (this device only)`}
+                                className="p-1 md:px-2.5 md:py-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 border border-white/10 hover:border-sky-400/40 text-xs font-mono font-bold text-zinc-200 hover:text-sky-200 transition-all active:scale-95 cursor-pointer"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Custom Stepper + Snooze Button */}
+                          <div className="inline-flex items-center rounded-lg bg-zinc-950/80 border border-white/15 focus-within:border-sky-400/50 overflow-hidden transition-colors">
                             <input
                               type="number"
                               min="0.25"
@@ -529,26 +594,48 @@ export default function DayStartModal() {
                               step="0.5"
                               value={snoozeHours}
                               onChange={(e) => setSnoozeHours(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSnooze();
+                                }
+                              }}
                               title="Custom snooze hours (this device only)"
-                              aria-label="Snooze hours"
-                              className="w-12 bg-transparent pl-2.5 pr-1 py-2 text-xs font-mono font-bold text-white outline-none text-center"
+                              aria-label="Custom snooze hours"
+                              className="w-11 bg-transparent pl-2 pr-0.5 py-1.5 text-xs font-mono font-bold text-white outline-none text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
-                            <span className="text-[10px] font-bold text-zinc-400 pr-1.5">h</span>
+                            <span className="text-[10px] font-bold text-zinc-400 pr-1 select-none">h</span>
+
+                            <div className="flex flex-col border-l border-white/10">
+                              <button
+                                type="button"
+                                onClick={() => adjustSnoozeHours(0.5)}
+                                title="Increase by 0.5h"
+                                aria-label="Increase snooze hours"
+                                className="px-1.5 py-0.5 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors cursor-pointer flex items-center justify-center"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => adjustSnoozeHours(-0.5)}
+                                title="Decrease by 0.5h"
+                                aria-label="Decrease snooze hours"
+                                className="px-1.5 py-0.5 border-t border-white/10 hover:bg-white/10 text-zinc-400 hover:text-white transition-colors cursor-pointer flex items-center justify-center"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                            </div>
+
                             <button
                               type="button"
-                              onClick={handleSnooze}
-                              className="text-xs font-bold px-2.5 py-2 bg-zinc-700/70 hover:bg-zinc-600/80 text-zinc-200 border-l border-white/10 transition-all active:scale-95 cursor-pointer flex items-center gap-1"
-                              title="Snooze on this device only (not synced to cloud)"
+                              onClick={() => handleSnooze()}
+                              className="text-xs font-bold px-2.5 py-1.5 md:w-2xl bg-blue-800/90 hover:bg-blue-700 rounded-xl flex justify-center items-center text-zinc-100 border-l border-white/10 transition-all active:scale-95 cursor-pointer flex items-center gap-1"
+                              title="Snooze for custom hours (this device only)"
                             >
-                              <Clock className="w-3.5 h-3.5" /> Snooze
+                              Snooze
                             </button>
                           </div>
-                          <button
-                            onClick={handleTimeAction}
-                            className="text-xs font-bold px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-xl transition-all shadow-[0_0_15px_rgba(56,189,248,0.5)] active:scale-95 border border-sky-400/30 flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Sunrise className="w-4 h-4 animate-bounce" /> Log Now
-                          </button>
                         </div>
                       </div>
 

@@ -219,6 +219,79 @@ function DirectionalFlowDiagram({
   );
 }
 
+// [TEMP-CONFLICT-PREVIEW] START
+declare global {
+  interface Window {
+    __gbPreviewConflict?: () => void;
+    __gbClearPreviewConflict?: () => void;
+  }
+}
+
+function buildMockConflictSnapshot(): SettingsConflictSnapshot {
+  const now = Date.now();
+  return {
+    id: `preview_conflict_${now}`,
+    diffs: [
+      {
+        key: 'customDesktopWallpapers',
+        label: 'Custom Desktop Wallpapers',
+        localValue: ['wp-local-01.webp'],
+        cloudValue: [],
+        reason: 'overwrite_risk',
+      },
+      {
+        key: 'generalSettings.idleOverlayEnabled',
+        label: 'Idle Overlay',
+        localValue: true,
+        cloudValue: false,
+        reason: 'overwrite_risk',
+      },
+      {
+        key: 'generalSettings.timerCompleteQuoteEnabled',
+        label: 'Timer Complete Quote Enabled',
+        localValue: true,
+        cloudValue: false,
+        reason: 'overwrite_risk',
+      },
+      {
+        key: 'generalSettings.theme',
+        label: 'Theme',
+        localValue: 'dark',
+        cloudValue: 'light',
+        reason: 'both_changed',
+      },
+      {
+        key: 'generalSettings.idleThresholdMins',
+        label: 'Idle Threshold (min)',
+        localValue: 20,
+        cloudValue: 15,
+        reason: 'both_changed',
+      },
+      {
+        key: 'generalSettings.alarmDurationSecs',
+        label: 'Alarm Duration (s)',
+        localValue: 90,
+        cloudValue: 60,
+        reason: 'both_changed',
+      },
+      {
+        key: 'generalSettings.grindBotDailyFocusGoalMins',
+        label: 'Daily Focus Goal (min)',
+        localValue: 300,
+        cloudValue: 240,
+        reason: 'both_changed',
+      },
+    ],
+    localUpdatedAt: now - 2 * 60 * 1000,
+    cloudLastModified: now - 18 * 60 * 1000,
+    cloudData: {},
+    localUpdates: {},
+    sentSerialized: [],
+    notice: 'Preview mode (no real writes): simulated conflict comparing populated Local settings vs. Cloud defaults.',
+  };
+}
+// [TEMP-CONFLICT-PREVIEW] END
+
 export default function SettingsConflictModal() {
   const [snapshot, setSnapshot] = useState<SettingsConflictSnapshot | null>(null);
   const [step, setStep] = useState<ModalStep>('compare');
@@ -239,6 +312,9 @@ export default function SettingsConflictModal() {
   const commitTokenRef = useRef(0);
   const isUnloadingOrSleepingRef = useRef(false);
   const savedDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // [TEMP-CONFLICT-PREVIEW] START
+  const isPreviewModeRef = useRef(false);
+  // [TEMP-CONFLICT-PREVIEW] END
 
   // Subscribe to global conflict snapshots
   useEffect(() => {
@@ -247,6 +323,9 @@ export default function SettingsConflictModal() {
     if (initial) setSnapshot(initial);
 
     return subscribeSettingsConflict((next) => {
+      // [TEMP-CONFLICT-PREVIEW] START
+      if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) return;
+      // [TEMP-CONFLICT-PREVIEW] END
       setSnapshot(next);
       setErrorMsg(null);
       if (next) {
@@ -260,6 +339,62 @@ export default function SettingsConflictModal() {
       }
     });
   }, []);
+
+  // [TEMP-CONFLICT-PREVIEW] START
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') return;
+
+    const openPreview = () => {
+      isUnloadingOrSleepingRef.current = false;
+      commitTokenRef.current += 1;
+      if (savedDismissTimerRef.current) clearTimeout(savedDismissTimerRef.current);
+      rollbackRef.current = null;
+      reopenToReviewRef.current = false;
+      isPreviewModeRef.current = true;
+      setPillPhase('idle');
+      setPillSnapshot(null);
+      setErrorMsg(null);
+      setShowDiffs(true);
+      setStep('compare');
+      setDirection('local');
+      setMinimized(false);
+      setSnapshot(buildMockConflictSnapshot());
+      console.log('[conflict-preview] opened Step 1 (Compare)');
+    };
+
+    const clearPreview = () => {
+      commitTokenRef.current += 1;
+      if (savedDismissTimerRef.current) clearTimeout(savedDismissTimerRef.current);
+      rollbackRef.current = null;
+      reopenToReviewRef.current = false;
+      isPreviewModeRef.current = false;
+      setPillPhase('idle');
+      setPillSnapshot(null);
+      setSnapshot(getPendingSettingsConflict());
+      setMinimized(false);
+      setStep('compare');
+      setErrorMsg(null);
+      console.log('[conflict-preview] cleared');
+    };
+
+    window.__gbPreviewConflict = openPreview;
+    window.__gbClearPreviewConflict = clearPreview;
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('previewConflict') === '1') {
+        openPreview();
+      }
+    } catch {
+      /* ignore URL parse error */
+    }
+
+    return () => {
+      if (window.__gbPreviewConflict === openPreview) delete window.__gbPreviewConflict;
+      if (window.__gbClearPreviewConflict === clearPreview) delete window.__gbClearPreviewConflict;
+    };
+  }, []);
+  // [TEMP-CONFLICT-PREVIEW] END
 
   // Safety guardrail: NEVER auto-commit an unconfirmed overwrite on unload, refresh, or Sleep Mode
   useEffect(() => {
@@ -305,6 +440,22 @@ export default function SettingsConflictModal() {
   // Execute permanent commit once timer hits 0s or user clicks Save Now (✓)
   const executeCommit = (choice: MergeDirection, targetSnap: SettingsConflictSnapshot) => {
     if (isUnloadingOrSleepingRef.current) return;
+    // [TEMP-CONFLICT-PREVIEW] START
+    if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+      commitTokenRef.current += 1;
+      console.log(`[conflict-preview] committed (${choice === 'local' ? 'Local -> Cloud' : 'Cloud -> Local'}) — simulated, zero writes`);
+      setPillPhase('saved');
+      setSnapshot(null);
+      if (savedDismissTimerRef.current) clearTimeout(savedDismissTimerRef.current);
+      savedDismissTimerRef.current = setTimeout(() => {
+        isPreviewModeRef.current = false;
+        setPillPhase('idle');
+        setPillSnapshot(null);
+        console.log('[conflict-preview] dismissed Saved pill');
+      }, 1200);
+      return;
+    }
+    // [TEMP-CONFLICT-PREVIEW] END
     const myToken = ++commitTokenRef.current;
     setPillPhase('committing');
     setErrorMsg(null);
@@ -359,6 +510,11 @@ export default function SettingsConflictModal() {
   }
 
   const openReview = (choice: MergeDirection) => {
+    // [TEMP-CONFLICT-PREVIEW] START
+    if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+      console.log(`[conflict-preview] step 2 review (${choice === 'local' ? 'Keep Local' : 'Use Cloud'})`);
+    }
+    // [TEMP-CONFLICT-PREVIEW] END
     setErrorMsg(null);
     setDirection(choice);
     setStep('review');
@@ -368,6 +524,20 @@ export default function SettingsConflictModal() {
     if (!snapshot) return;
     isUnloadingOrSleepingRef.current = false;
     commitTokenRef.current += 1;
+    // [TEMP-CONFLICT-PREVIEW] START
+    if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+      rollbackRef.current = null;
+      setPillChoice(direction);
+      setPillSnapshot(snapshot);
+      setRemainingMs(COMMIT_SECONDS * 1000);
+      pillDeadlineRef.current = Date.now() + COMMIT_SECONDS * 1000;
+      setPillPhase('counting');
+      setErrorMsg(null);
+      setMinimized(true);
+      console.log(`[conflict-preview] apply preview (${direction === 'local' ? 'Local -> Cloud' : 'Cloud -> Local'}) — 10s pill started, zero writes`);
+      return;
+    }
+    // [TEMP-CONFLICT-PREVIEW] END
     const rollback = applySettingsConflictPreview(direction, snapshot);
     rollbackRef.current = rollback;
     setPillChoice(direction);
@@ -384,6 +554,17 @@ export default function SettingsConflictModal() {
     isUnloadingOrSleepingRef.current = false;
     commitTokenRef.current += 1;
     if (savedDismissTimerRef.current) clearTimeout(savedDismissTimerRef.current);
+    // [TEMP-CONFLICT-PREVIEW] START
+    if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+      setPillPhase('idle');
+      setPillSnapshot(null);
+      setDirection(pillChoice);
+      setStep('review');
+      setMinimized(false);
+      console.log('[conflict-preview] reverted from pill -> reopened Step 2');
+      return;
+    }
+    // [TEMP-CONFLICT-PREVIEW] END
     const snapToReopen = pillSnapshot;
     const rb = rollbackRef.current;
     rollbackRef.current = null;
@@ -434,7 +615,7 @@ export default function SettingsConflictModal() {
           data-desktop-interactive="true"
           role="status"
           aria-live="polite"
-          className={`fixed top-4 left-4 z-[99999] pointer-events-auto overflow-hidden rounded-xl border bg-zinc-950/92 backdrop-blur-xl text-zinc-100 shadow-[0_12px_36px_rgba(0,0,0,0.55)] ${
+          className={`fixed top-16 right-2.5 sm:top-4 sm:right-4 z-[99999] pointer-events-auto origin-top-right scale-[0.86] sm:scale-100 overflow-hidden rounded-xl border bg-zinc-950/92 backdrop-blur-xl text-zinc-100 shadow-[0_12px_36px_rgba(0,0,0,0.55)] ${
             pillPhase === 'saved'
               ? 'border-emerald-400/55'
               : isLocalToCloud
@@ -535,7 +716,7 @@ export default function SettingsConflictModal() {
         type="button"
         data-desktop-interactive="true"
         onClick={() => setMinimized(false)}
-        className="fixed top-4 left-4 z-[99999] pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-amber-400/50 bg-zinc-950/92 backdrop-blur-xl px-3 py-2 text-[11px] font-semibold text-amber-200 shadow-2xl hover:bg-zinc-900 transition-colors cursor-pointer"
+        className="fixed top-16 right-2.5 sm:top-4 sm:right-4 z-[99999] pointer-events-auto origin-top-right scale-[0.86] sm:scale-100 inline-flex items-center gap-2 rounded-xl border border-amber-400/50 bg-zinc-950/92 backdrop-blur-xl px-3 py-2 text-[11px] font-semibold text-amber-200 shadow-2xl hover:bg-zinc-900 transition-colors cursor-pointer"
       >
         <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
         <span>
@@ -572,7 +753,7 @@ export default function SettingsConflictModal() {
                 </h2>
                 <p className="text-[10.5px] text-zinc-300/85 leading-snug mt-0.5">
                   {step === 'compare'
-                    ? `${snapshot.diffs.length} core field${snapshot.diffs.length === 1 ? '' : 's'} differ — sync paused (${isSettingsSyncFrozen() ? 'protected' : 'active'}).`
+                    ? `${snapshot.diffs.length} core field${snapshot.diffs.length === 1 ? '' : 's'} differ — sync paused (${isPreviewModeRef.current && process.env.NODE_ENV !== 'production' ? 'preview' : isSettingsSyncFrozen() ? 'protected' : 'active'}).`
                     : 'Verify exactly what will change before previewing for 10 seconds.'}
                 </p>
               </div>
@@ -752,7 +933,14 @@ export default function SettingsConflictModal() {
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => setStep('compare')}
+                  onClick={() => {
+                    // [TEMP-CONFLICT-PREVIEW] START
+                    if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+                      console.log('[conflict-preview] back to Step 1');
+                    }
+                    // [TEMP-CONFLICT-PREVIEW] END
+                    setStep('compare');
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-700 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -762,7 +950,17 @@ export default function SettingsConflictModal() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setDirection((d) => (d === 'local' ? 'cloud' : 'local'))}
+                    onClick={() =>
+                      setDirection((d) => {
+                        const next = d === 'local' ? 'cloud' : 'local';
+                        // [TEMP-CONFLICT-PREVIEW] START
+                        if (process.env.NODE_ENV !== 'production' && isPreviewModeRef.current) {
+                          console.log(`[conflict-preview] swapped direction -> ${next === 'local' ? 'Local -> Cloud' : 'Cloud -> Local'}`);
+                        }
+                        // [TEMP-CONFLICT-PREVIEW] END
+                        return next;
+                      })
+                    }
                     className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors cursor-pointer"
                   >
                     <ArrowLeftRight className="h-3.5 w-3.5" />

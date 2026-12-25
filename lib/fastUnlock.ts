@@ -4,7 +4,7 @@ import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 import { clearDemoSessionStorage, isDemoSessionActive } from '@/lib/demoSession';
 
 export const FAST_UNLOCK_STORAGE_KEY = 'grindboard_fast_unlock_v1';
-export const PBKDF2_ITERATIONS = 600_000;
+export const PBKDF2_ITERATIONS = 50_000;
 
 export interface FastUnlockRecord {
   enabled: boolean;
@@ -48,7 +48,7 @@ export function readFastUnlockRecord(): FastUnlockRecord | null {
       enabled: Boolean(parsed.enabled),
       saltHex: parsed.saltHex,
       hashHex: parsed.hashHex,
-      iterations: Math.max(100_000, Number(parsed.iterations) || PBKDF2_ITERATIONS),
+      iterations: Math.max(10_000, Math.min(600_000, Number(parsed.iterations) || PBKDF2_ITERATIONS)),
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   } catch {

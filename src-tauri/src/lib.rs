@@ -2392,18 +2392,20 @@ mod win_wallpaper {
         // Password typing inside zero-WebView WorkerW sleep screen (only when desktop focused)
         if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
             if crate::native_sleep::SLEEP_PASSWORD_OPEN.load(Ordering::Relaxed) {
-                let sleep_raw = {
-                    let w = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
-                    if w != 0 {
-                        w
-                    } else {
-                        crate::native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed)
-                    }
-                };
-                if sleep_raw != 0 {
-                    let fg = GetForegroundWindow();
-                    let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
-                    if fg == sleep_hwnd || is_desktop_shell_window(fg) {
+                        let sleep_raw = {
+                            let c = crate::native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+                            if c != 0 {
+                                c
+                            } else {
+                                crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed)
+                            }
+                        };
+                        let wall_raw = crate::native_sleep::NATIVE_SLEEP_HWND.load(Ordering::Relaxed);
+                        if sleep_raw != 0 {
+                            let fg = GetForegroundWindow();
+                            let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
+                            let wall_match = wall_raw != 0 && fg == HWND(wall_raw as *mut std::ffi::c_void);
+                            if fg == sleep_hwnd || wall_match || is_desktop_shell_window(fg) {
                         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
                         let is_down = (kb.flags.0 & LLKHF_UP.0) == 0;
                         let injected = (kb.flags.0 & 0x12) != 0;
@@ -4463,20 +4465,50 @@ mod fast_unlock {
     }
 
     // Standard FIPS 180-4 SHA-256 (zero external crate deps)
+    const SHA256_K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    const SHA256_IV: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+
+    #[inline(always)]
+    fn sha256_compress(h: &mut [u32; 8], chunk: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA256_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g; g = f; f = e; e = d.wrapping_add(t1);
+            d = c; c = b; b = a; a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e); h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g); h[7] = h[7].wrapping_add(hh);
+    }
+
     fn sha256(msg: &[u8]) -> [u8; 32] {
-        const K: [u32; 64] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-        ];
-        let mut h: [u32; 8] = [
-            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-        ];
+        let mut h = SHA256_IV;
         let bit_len = (msg.len() as u64) * 8;
         let mut data = msg.to_vec();
         data.push(0x80);
@@ -4484,35 +4516,40 @@ mod fast_unlock {
             data.push(0);
         }
         data.extend_from_slice(&bit_len.to_be_bytes());
-
         for chunk in data.chunks_exact(64) {
-            let mut w = [0u32; 64];
-            for i in 0..16 {
-                w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
-            }
-            for i in 16..64 {
-                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-                w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-            }
-            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-            for i in 0..64 {
-                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-                let ch = (e & f) ^ ((!e) & g);
-                let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-                let maj = (a & b) ^ (a & c) ^ (b & c);
-                let t2 = s0.wrapping_add(maj);
-                hh = g; g = f; f = e; e = d.wrapping_add(t1);
-                d = c; c = b; b = a; a = t1.wrapping_add(t2);
-            }
-            h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);
-            h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);
-            h[4] = h[4].wrapping_add(e); h[5] = h[5].wrapping_add(f);
-            h[6] = h[6].wrapping_add(g); h[7] = h[7].wrapping_add(hh);
+            let mut blk = [0u8; 64];
+            blk.copy_from_slice(chunk);
+            sha256_compress(&mut h, &blk);
         }
         let mut out = [0u8; 32];
         for (i, word) in h.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    // Zero-allocation HMAC-SHA256 for 32-byte messages using precomputed ipad/opad midstates
+    #[inline(always)]
+    fn hmac_sha256_32_precomputed(ipad_state: [u32; 8], opad_state: [u32; 8], msg: &[u8; 32]) -> [u8; 32] {
+        let mut blk = [0u8; 64];
+        blk[..32].copy_from_slice(msg);
+        blk[32] = 0x80;
+        // Total inner message length = 64 (ipad) + 32 (msg) = 96 bytes = 768 bits
+        blk[56..64].copy_from_slice(&768u64.to_be_bytes());
+        let mut inner_h = ipad_state;
+        sha256_compress(&mut inner_h, &blk);
+
+        let mut outer_blk = [0u8; 64];
+        for (i, word) in inner_h.iter().enumerate() {
+            outer_blk[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        outer_blk[32] = 0x80;
+        outer_blk[56..64].copy_from_slice(&768u64.to_be_bytes());
+        let mut outer_h = opad_state;
+        sha256_compress(&mut outer_h, &outer_blk);
+
+        let mut out = [0u8; 32];
+        for (i, word) in outer_h.iter().enumerate() {
             out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
         }
         out
@@ -4547,14 +4584,32 @@ mod fast_unlock {
         if salt.is_empty() || expected.len() != 32 {
             return false;
         }
-        let iters = rec.iterations.max(100_000);
+        let key = password.as_bytes();
+        let mut k_pad = [0u8; 64];
+        if key.len() > 64 {
+            k_pad[..32].copy_from_slice(&sha256(key));
+        } else {
+            k_pad[..key.len()].copy_from_slice(key);
+        }
+        let mut ipad = [0x36u8; 64];
+        let mut opad = [0x5cu8; 64];
+        for i in 0..64 {
+            ipad[i] ^= k_pad[i];
+            opad[i] ^= k_pad[i];
+        }
+        let mut ipad_state = SHA256_IV;
+        let mut opad_state = SHA256_IV;
+        sha256_compress(&mut ipad_state, &ipad);
+        sha256_compress(&mut opad_state, &opad);
+
+        let iters = rec.iterations.clamp(10_000, 600_000);
         let mut salt_block = Vec::with_capacity(salt.len() + 4);
         salt_block.extend_from_slice(&salt);
         salt_block.extend_from_slice(&1u32.to_be_bytes());
-        let mut u = hmac_sha256(password.as_bytes(), &salt_block);
+        let mut u = hmac_sha256(key, &salt_block);
         let mut t = u;
         for _ in 1..iters {
-            u = hmac_sha256(password.as_bytes(), &u);
+            u = hmac_sha256_32_precomputed(ipad_state, opad_state, &u);
             for i in 0..32 {
                 t[i] ^= u[i];
             }
@@ -5083,12 +5138,15 @@ mod native_sleep {
     pub const WM_APP_SLEEP_UP: u32 = WM_APP + 22;
     pub const WM_APP_SLEEP_KEY: u32 = WM_APP + 24;
     pub const WM_APP_SLEEP_CHAR: u32 = WM_APP + 25;
+    pub const WM_APP_SLEEP_VERIFY_RESULT: u32 = WM_APP + 26;
 
     pub static NATIVE_SLEEP_HWND: AtomicIsize = AtomicIsize::new(0);
     pub static NATIVE_CONTROLS_HWND: AtomicIsize = AtomicIsize::new(0);
     pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
     static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    static SLEEP_PASSWORD_VISIBLE: AtomicBool = AtomicBool::new(false);
+    static SLEEP_VERIFYING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
 
     static SLEEP_APP_HANDLE: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
@@ -5125,6 +5183,7 @@ mod native_sleep {
     const HIT_RESET_CONFIRM: u8 = 7;
     const HIT_RESET_BACK: u8 = 8;
     const HIT_CLOCK: u8 = 9;
+    const HIT_PASS_EYE: u8 = 10;
 
 
     #[repr(C)]
@@ -5153,6 +5212,7 @@ mod native_sleep {
         start: FRect,
         pass_card: FRect,
         pass_box: FRect,
+        pass_eye: FRect,
         pass_cancel: FRect,
         pass_submit: FRect,
         pass_forgot: FRect,
@@ -5488,11 +5548,16 @@ mod native_sleep {
         let clock_h = 122.0 * s;
         let clock_top = (mh as f32) * 0.25;
 
+        let pass_box = FRect { x: card_x + pad, y: card_y + 50.0 * s, w: card_w - pad * 2.0, h: 40.0 * s };
+        let eye_w = 34.0 * s;
+        let pass_eye = FRect { x: pass_box.x + pass_box.w - eye_w - 3.0 * s, y: pass_box.y + 3.0 * s, w: eye_w, h: pass_box.h - 6.0 * s };
+
         SleepUiRects {
             icons: FRect { x: cx - icons_w * 0.5, y: icons_y, w: icons_w, h: icons_h },
             start: FRect { x: cx - start_w * 0.5, y: start_y, w: start_w, h: start_h },
             pass_card: FRect { x: card_x, y: card_y, w: card_w, h: card_h },
-            pass_box: FRect { x: card_x + pad, y: card_y + 50.0 * s, w: card_w - pad * 2.0, h: 40.0 * s },
+            pass_box,
+            pass_eye,
             pass_cancel: FRect { x: card_x + pad, y: card_y + 118.0 * s, w: btn_w, h: 36.0 * s },
             pass_submit: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 118.0 * s, w: btn_w, h: 36.0 * s },
             pass_forgot: FRect { x: card_x + pad, y: card_y + 166.0 * s, w: card_w - pad * 2.0, h: 26.0 * s },
@@ -5514,6 +5579,7 @@ mod native_sleep {
                 if rects.reset_confirm.contains(lx, ly) { return HIT_RESET_CONFIRM; }
                 if rects.reset_back.contains(lx, ly) { return HIT_RESET_BACK; }
             } else {
+                if rects.pass_eye.contains(lx, ly) { return HIT_PASS_EYE; }
                 if rects.pass_box.contains(lx, ly) { return HIT_PASS_BOX; }
                 if rects.pass_submit.contains(lx, ly) { return HIT_PASS_SUBMIT; }
                 if rects.pass_cancel.contains(lx, ly) { return HIT_PASS_CANCEL; }
@@ -5557,6 +5623,8 @@ mod native_sleep {
         let ctrl_raw = NATIVE_CONTROLS_HWND.swap(0, Ordering::SeqCst);
         NATIVE_CONTROLS_ULW_OK.store(false, Ordering::SeqCst);
         SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+        SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
+        SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         if ctrl_raw != 0 {
@@ -6515,18 +6583,28 @@ mod native_sleep {
                             s,
                         );
                         draw_rounded_rect(gfx, rects.pass_box, 10.0 * s, 0xC40B101B, 0x6E38BDF8, 1.2 * s);
-                        let pw_len = pass_text_store().lock().map(|t| t.chars().count()).unwrap_or(0);
+                        let pw_visible = SLEEP_PASSWORD_VISIBLE.load(Ordering::Relaxed);
+                        let pw_raw = pass_text_store().lock().map(|t| t.clone()).unwrap_or_default();
+                        let pw_len = pw_raw.chars().count();
                         let caret_on = (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) / 10) % 2 == 0;
-                        let mask = if pw_len == 0 {
+                        let display_pw = if pw_len == 0 {
                             if caret_on { "Type password...|" } else { "Type password..." }.to_string()
+                        } else if pw_visible {
+                            let chars: Vec<char> = pw_raw.chars().collect();
+                            let tail: String = if chars.len() > 26 {
+                                chars[chars.len() - 26..].iter().collect()
+                            } else {
+                                pw_raw
+                            };
+                            if caret_on { format!("{tail}|") } else { tail }
                         } else {
-                            let dots: String = std::iter::repeat('•').take(pw_len.min(36)).collect();
+                            let dots: String = std::iter::repeat('•').take(pw_len.min(32)).collect();
                             if caret_on { format!("{dots}|") } else { dots }
                         };
                         draw_text_styled(
                             gfx,
-                            &mask,
-                            FRect { x: rects.pass_box.x + 12.0 * s, y: rects.pass_box.y, w: rects.pass_box.w - 24.0 * s, h: rects.pass_box.h },
+                            &display_pw,
+                            FRect { x: rects.pass_box.x + 12.0 * s, y: rects.pass_box.y, w: rects.pass_box.w - 46.0 * s, h: rects.pass_box.h },
                             13.5 * s,
                             false,
                             false,
@@ -6534,6 +6612,18 @@ mod native_sleep {
                             0,
                             false,
                             s,
+                        );
+                        if hover == HIT_PASS_EYE {
+                            draw_rounded_rect(gfx, rects.pass_eye, 7.0 * s, 0x26FFFFFF, 0x00000000, 0.0);
+                        }
+                        draw_eye_icon(
+                            gfx,
+                            rects.pass_eye.x + rects.pass_eye.w * 0.5,
+                            rects.pass_eye.y + rects.pass_eye.h * 0.5,
+                            s * 0.95,
+                            !pw_visible,
+                            if hover == HIT_PASS_EYE { 0xFFE0F2FE } else { 0xB8CBD5E1 },
+                            0xC40B101B,
                         );
                         let err_txt = error_store().lock().map(|e| e.clone()).unwrap_or_default();
                         if !err_txt.is_empty() {
@@ -6550,10 +6640,29 @@ mod native_sleep {
                                 s,
                             );
                         }
-                        draw_rounded_rect(gfx, rects.pass_cancel, 10.0 * s, if hover == HIT_PASS_CANCEL { 0x38FFFFFF } else { 0x1EFFFFFF }, 0x30FFFFFF, 1.0 * s);
-                        draw_text_styled(gfx, "Cancel", rects.pass_cancel, 12.5 * s, true, false, 0xFFF1F5F9, 1, false, s);
-                        draw_rounded_rect(gfx, rects.pass_submit, 10.0 * s, if hover == HIT_PASS_SUBMIT { 0xFF7DD3FC } else { 0xFF38BDF8 }, 0x00000000, 0.0);
-                        draw_text_styled(gfx, "Unlock", rects.pass_submit, 12.5 * s, true, false, 0xFF0B1120, 1, false, s);
+                        let is_verifying = SLEEP_VERIFYING.load(Ordering::Relaxed);
+                        let anim_dots = match (SLEEP_ANIM_PHASE.load(Ordering::Relaxed) / 6) % 4 {
+                            0 => "",
+                            1 => ".",
+                            2 => "..",
+                            _ => "...",
+                        };
+                        draw_rounded_rect(gfx, rects.pass_cancel, 10.0 * s, if is_verifying { 0x10FFFFFF } else if hover == HIT_PASS_CANCEL { 0x38FFFFFF } else { 0x1EFFFFFF }, 0x30FFFFFF, 1.0 * s);
+                        draw_text_styled(gfx, "Cancel", rects.pass_cancel, 12.5 * s, true, false, if is_verifying { 0x80F1F5F9 } else { 0xFFF1F5F9 }, 1, false, s);
+                        draw_rounded_rect(
+                            gfx,
+                            rects.pass_submit,
+                            10.0 * s,
+                            if is_verifying { 0xCC0284C7 } else if hover == HIT_PASS_SUBMIT { 0xFF7DD3FC } else { 0xFF38BDF8 },
+                            0x00000000,
+                            0.0,
+                        );
+                        let submit_label = if is_verifying {
+                            format!("Checking{anim_dots}")
+                        } else {
+                            "Unlock".to_string()
+                        };
+                        draw_text_styled(gfx, &submit_label, rects.pass_submit, 12.5 * s, true, false, if is_verifying { 0xFFF8FAFC } else { 0xFF0B1120 }, 1, false, s);
                         draw_text_styled(
                             gfx,
                             "Forgot password? Reset & Sign in",
@@ -6671,6 +6780,8 @@ mod native_sleep {
             }
         }
         SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+        SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
+        SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
@@ -6702,18 +6813,34 @@ mod native_sleep {
     }
 
     fn verify_and_unlock(hwnd: HWND) {
+        if SLEEP_VERIFYING.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let pw = pass_text_store().lock().map(|t| t.clone()).unwrap_or_default();
         if let Some(rec) = fast_unlock::load_verifier() {
-            if fast_unlock::verify_password(&pw, &rec) {
-                finish_unlock(hwnd, false);
-            } else {
-                if let Ok(mut e) = error_store().lock() {
-                    *e = "Incorrect GrindBoard account password.".to_string();
-                }
-                if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
-                unsafe { refresh_controls(hwnd); }
+            if let Ok(mut e) = error_store().lock() { e.clear(); }
+            let target_raw = {
+                let c = NATIVE_CONTROLS_HWND.load(Ordering::Relaxed);
+                if c != 0 { c } else { hwnd.0 as isize }
+            };
+            unsafe {
+                refresh_controls(HWND(target_raw as *mut c_void));
             }
+            // Verify PBKDF2 off the Win32 UI thread so the Sleep Screen stays responsive with live Checking... feedback
+            std::thread::spawn(move || {
+                let ok = fast_unlock::verify_password(&pw, &rec);
+                let target = HWND(target_raw as *mut c_void);
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(target),
+                        WM_APP_SLEEP_VERIFY_RESULT,
+                        WPARAM(if ok { 1 } else { 0 }),
+                        LPARAM(0),
+                    );
+                }
+            });
         } else {
+            SLEEP_VERIFYING.store(false, Ordering::SeqCst);
             finish_unlock(hwnd, false);
         }
     }
@@ -6771,9 +6898,13 @@ mod native_sleep {
                 let next_state = apply_desktop_icons_visibility(app, !cur);
                 eprintln!("[sleep] toggled desktop icons hidden={}", next_state.enabled);
             }
+        } else if pressed == HIT_PASS_EYE && hit == HIT_PASS_EYE {
+            let prev = SLEEP_PASSWORD_VISIBLE.load(Ordering::Relaxed);
+            SLEEP_PASSWORD_VISIBLE.store(!prev, Ordering::SeqCst);
         } else if (pressed == HIT_START && hit == HIT_START) || swiped_up {
             if fast_unlock::load_verifier().is_some() {
                 SLEEP_PASSWORD_OPEN.store(true, Ordering::SeqCst);
+                SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
                 SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
                 if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
                 if let Ok(mut e) = error_store().lock() { e.clear(); }
@@ -6782,7 +6913,11 @@ mod native_sleep {
                 return;
             }
         } else if pressed == HIT_PASS_CANCEL && hit == HIT_PASS_CANCEL {
+            if SLEEP_VERIFYING.load(Ordering::Relaxed) {
+                return;
+            }
             SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+            SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
             SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
             if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
             if let Ok(mut e) = error_store().lock() { e.clear(); }
@@ -6938,19 +7073,44 @@ mod native_sleep {
             }
             WM_APP_SLEEP_KEY => {
                 let vk = wparam.0 as u32;
+                if SLEEP_VERIFYING.load(Ordering::Relaxed) {
+                    return LRESULT(0);
+                }
                 if vk == 0x08 {
-                    if let Ok(mut p) = pass_text_store().lock() { p.pop(); }
+                    if !SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
+                        if let Ok(mut p) = pass_text_store().lock() { p.pop(); }
+                    }
                 } else if vk == 0x0D {
-                    verify_and_unlock(hwnd);
+                    if !SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
+                        verify_and_unlock(hwnd);
+                    }
                     return LRESULT(0);
                 } else if vk == 0x1B {
                     SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+                    SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
                     SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
                 }
                 refresh_controls(hwnd);
                 LRESULT(0)
             }
+            WM_APP_SLEEP_VERIFY_RESULT => {
+                SLEEP_VERIFYING.store(false, Ordering::SeqCst);
+                if wparam.0 != 0 {
+                    finish_unlock(hwnd, false);
+                } else {
+                    if let Ok(mut e) = error_store().lock() {
+                        *e = "Incorrect GrindBoard account password.".to_string();
+                    }
+                    if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
+                    SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
+                    refresh_controls(hwnd);
+                }
+                LRESULT(0)
+            }
             WM_APP_SLEEP_CHAR => {
+                if SLEEP_VERIFYING.load(Ordering::Relaxed) || SLEEP_FORGOT_CONFIRM.load(Ordering::Relaxed) {
+                    return LRESULT(0);
+                }
                 if let Some(ch) = char::from_u32(wparam.0 as u32) {
                     if let Ok(mut p) = pass_text_store().lock() {
                         if p.chars().count() < 128 {
@@ -7305,6 +7465,7 @@ mod native_sleep {
     pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
     static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    static SLEEP_PASSWORD_VISIBLE: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
     pub fn point_in_any_control(_sx: i32, _sy: i32) -> bool { false }
     pub fn focus_if_open() -> bool { false }

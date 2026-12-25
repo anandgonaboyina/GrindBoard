@@ -40,33 +40,53 @@ export async function GET(request: Request) {
       }).toArray()
     ]);
 
-    const friendIds = new Set(friendships.map(f => 
-      decoded && f.senderId === decoded.userId ? f.receiverId : f.senderId
-    ));
+    const friendIds = new Set(friendships.map(f => {
+      const sId = f.senderId?.toString?.() ?? '';
+      const rId = f.receiverId?.toString?.() ?? '';
+      return decoded && sId === decoded.userId ? rId : sId;
+    }).filter(Boolean));
 
     const userHistories: Record<string, Record<string, number>> = {};
     const userDailyTimes: Record<string, Record<string, any>> = {};
     const userSkins: Record<string, string> = {};
     
     stats.forEach(stat => {
-      userHistories[stat.userId] = stat.history || {};
+      const uid = stat.userId?.toString?.();
+      if (uid) userHistories[uid] = stat.history || {};
     });
 
     dailyRoutines.forEach(routine => {
-      userDailyTimes[routine.userId] = routine.dailyTimes || {};
+      const uid = routine.userId?.toString?.();
+      if (uid) userDailyTimes[uid] = routine.dailyTimes || {};
     });
 
     settingsDocs.forEach(setting => {
-      if (setting.userId && setting.grindBotSkin) {
-        userSkins[setting.userId] = setting.grindBotSkin;
+      const uid = setting.userId?.toString?.();
+      if (uid && setting.grindBotSkin) {
+        userSkins[uid] = setting.grindBotSkin;
       }
     });
 
     const url = new URL(request.url);
     const clientOffsetParam = url.searchParams.get('offset');
-    const clientOffset = clientOffsetParam ? parseInt(clientOffsetParam, 10) : new Date().getTimezoneOffset();
+    const parsedOffset = clientOffsetParam !== null ? Number(clientOffsetParam) : NaN;
+    const clientOffset =
+      Number.isFinite(parsedOffset) && parsedOffset >= -840 && parsedOffset <= 840
+        ? Math.trunc(parsedOffset)
+        : new Date().getTimezoneOffset();
+
+    const safeMins = (v: unknown): number => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    };
+    const safePastTs = (v: unknown, maxTs: number): number | null => {
+      if (v === undefined || v === null || v === '') return null;
+      const ms = new Date(v as string | number).getTime();
+      return Number.isFinite(ms) && ms > 0 && ms <= maxTs ? ms : null;
+    };
 
     const now = Date.now();
+    const maxValidTs = now + 5 * 60 * 1000;
     const localMs = now - (clientOffset * 60 * 1000);
     const getStr = (ms: number) => new Date(ms).toISOString().split('T')[0];
     const todayStr = getStr(localMs);
@@ -106,10 +126,11 @@ export async function GET(request: Request) {
       lastMonthDays.push(getStr(Date.UTC(year, month - 1, i)));
     }
 
-    const leaderboard = users.map((u, index) => {
+    const leaderboard = users.map((u) => {
       const uIdStr = u._id.toString();
       const history = userHistories[uIdStr] || {};
       const dailyTimes = userDailyTimes[uIdStr] || {};
+      const anonTag = `User-${uIdStr.slice(-4).toUpperCase()}`;
       
       const yesterdayMs = localMs - 86400000;
       const yesterdayStr = getStr(yesterdayMs);
@@ -117,35 +138,27 @@ export async function GET(request: Request) {
       
       let userBedTime = 0;
       Object.values(dailyTimes).forEach((daily: any) => {
-        if (daily.bedTime && daily.bedTime > userBedTime) {
-          userBedTime = daily.bedTime;
+        const bt = safePastTs(daily?.bedTime, maxValidTs);
+        if (bt && bt > userBedTime) {
+          userBedTime = bt;
         }
       });
-      if (userBedTime === 0) userBedTime = null as any;
+      const resolvedBedTime = userBedTime > 0 ? userBedTime : null;
 
       const yesterdayDaily = dailyTimes[yesterdayStr] || {};
-      let yesterdayBedTime = yesterdayDaily.bedTime || null;
-      if (!yesterdayBedTime) {
-        const yDate = new Date(yesterdayMs);
-        const yYear = yDate.getUTCFullYear();
-        const yMonth = yDate.getUTCMonth();
-        const yDay = yDate.getUTCDate();
-        
-        const y10pmLocalMapped = Date.UTC(yYear, yMonth, yDay, 22, 0, 0, 0);
-        yesterdayBedTime = y10pmLocalMapped + (clientOffset * 60 * 1000);
-      }
+      const yesterdayBedTime = safePastTs(yesterdayDaily.bedTime, maxValidTs);
 
-      const todayFocused = history[todayStr] || 0;
-      const yesterdayFocused = history[yesterdayStr] || 0;
-      const thisWeekFocused = thisWeekDays.reduce((acc, date) => acc + (history[date] || 0), 0);
-      const lastWeekFocused = lastWeekDays.reduce((acc, date) => acc + (history[date] || 0), 0);
-      const thisMonthFocused = thisMonthDays.reduce((acc, date) => acc + (history[date] || 0), 0);
-      const lastMonthFocused = lastMonthDays.reduce((acc, date) => acc + (history[date] || 0), 0);
+      const todayFocused = safeMins(history[todayStr]);
+      const yesterdayFocused = safeMins(history[yesterdayStr]);
+      const thisWeekFocused = thisWeekDays.reduce((acc, d) => acc + safeMins(history[d]), 0);
+      const lastWeekFocused = lastWeekDays.reduce((acc, d) => acc + safeMins(history[d]), 0);
+      const thisMonthFocused = thisMonthDays.reduce((acc, d) => acc + safeMins(history[d]), 0);
+      const lastMonthFocused = lastMonthDays.reduce((acc, d) => acc + safeMins(history[d]), 0);
 
       const isMe = Boolean(decoded && uIdStr === decoded.userId);
       const isFriend = Boolean(decoded && friendIds.has(uIdStr));
       
-      let displayName = `User${index + 1000}`;
+      let displayName = anonTag;
       if (isMe) {
         displayName = u.alias ? `${u.alias} (You)` : `${u.username} (You)`;
       } else if (isFriend) {
@@ -156,40 +169,42 @@ export async function GET(request: Request) {
 
       let currentStreak = 0;
       let maxStreak = 0;
+      const dateKeyRe = /^\d{4}-\d{2}-\d{2}$/;
+      const parseUtcDayMs = (dStr: string) => {
+        const [y, m, d] = dStr.split('-').map(Number);
+        return Date.UTC(y, m - 1, d);
+      };
+      const sortedDates = Object.keys(history).filter((k) => dateKeyRe.test(k)).sort();
       
-      if (Object.keys(history).length > 0) {
+      if (sortedDates.length > 0) {
         let tempStreak = 0;
-        const sortedDates = Object.keys(history).sort(); // String sort is slightly faster here
+        let prevStreakDayMs: number | null = null;
         
         for (let i = 0; i < sortedDates.length; i++) {
           const dStr = sortedDates[i];
-          if (history[dStr] >= 60) {
-            if (i > 0) {
-              const prevDate = new Date(sortedDates[i-1]);
-              const currDate = new Date(dStr);
-              const diffDays = Math.round((currDate.getTime() - prevDate.getTime()) / 86400000);
-              if (diffDays === 1) {
-                tempStreak++;
-              } else {
-                tempStreak = 1;
-              }
+          if (safeMins(history[dStr]) >= 60) {
+            const currDayMs = parseUtcDayMs(dStr);
+            if (prevStreakDayMs !== null && Math.round((currDayMs - prevStreakDayMs) / 86400000) === 1) {
+              tempStreak++;
             } else {
               tempStreak = 1;
             }
+            prevStreakDayMs = currDayMs;
             if (tempStreak > maxStreak) maxStreak = tempStreak;
           } else {
             tempStreak = 0;
+            prevStreakDayMs = null;
           }
         }
 
         let activeMs = localMs;
-        if (!history[todayStr] || history[todayStr] < 60) {
+        if (safeMins(history[todayStr]) < 60) {
           activeMs -= 86400000;
         }
 
         while (true) {
           const activeStr = getStr(activeMs);
-          if (history[activeStr] && history[activeStr] >= 60) {
+          if (safeMins(history[activeStr]) >= 60) {
             currentStreak++;
             activeMs -= 86400000;
           } else {
@@ -200,14 +215,14 @@ export async function GET(request: Request) {
         if (currentStreak > maxStreak) maxStreak = currentStreak;
       }
 
-      const lastActiveMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : 0;
+      const lastActiveMs = safePastTs(u.lastActiveAt, maxValidTs) || 0;
       const tier = getEffectivePlan(u);
       const isActiveRecently = Boolean((lastActiveMs && now - lastActiveMs <= 15 * 60 * 1000) || todayFocused > 0);
 
       return {
         id: uIdStr,
         displayName,
-        stealthName: u.alias || `User${index + 1000}`,
+        stealthName: u.alias || anonTag,
         isMe,
         tier,
         isActiveRecently,
@@ -218,10 +233,12 @@ export async function GET(request: Request) {
         lastWeekFocused,
         thisMonthFocused,
         lastMonthFocused,
-        wakeupTime: todayDaily.wakeupTime || null,
-        workStartedTime: todayDaily.workStartedTime || null,
-        bedTime: userBedTime,
-        yesterdayBedTime: yesterdayBedTime,
+        wakeupTime: safePastTs(todayDaily.wakeupTime, maxValidTs),
+        workStartedTime: safePastTs(todayDaily.workStartedTime, maxValidTs),
+        yesterdayWakeupTime: safePastTs(yesterdayDaily.wakeupTime, maxValidTs),
+        yesterdayWorkStartedTime: safePastTs(yesterdayDaily.workStartedTime, maxValidTs),
+        bedTime: resolvedBedTime,
+        yesterdayBedTime,
         profilePicture: u.profilePicture || null,
         customCompanionUrl: u.customCompanionUrl || null,
         grindBotSkin: userSkins[uIdStr] || 'orb',
