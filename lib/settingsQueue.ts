@@ -31,11 +31,51 @@ export interface SettingsConflictSnapshot {
   notice?: string | null;
 }
 
+export type SettingsGuardAction =
+  | 'pull-blocked'
+  | 'push-blocked'
+  | 'preview-applied'
+  | 'reverted'
+  | 'committed-local'
+  | 'committed-cloud';
+
+export function isPrimaryDashboardRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.startsWith('/dashboard');
+}
+
+/** Console-only diagnostic logger (never prints tokens or secrets). */
+export function logSettingsGuard(
+  action: SettingsGuardAction,
+  detail: {
+    fieldCount?: number;
+    localTs?: number;
+    cloudTs?: number;
+    reason?: string;
+    route?: string;
+  } = {},
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    console.warn('[settings-guard]', {
+      route: detail.route ?? window.location.pathname,
+      action,
+      fieldCount: detail.fieldCount ?? 0,
+      localTs: detail.localTs ?? 0,
+      cloudTs: detail.cloudTs ?? 0,
+      reason: detail.reason ?? 'unspecified',
+    });
+  } catch {
+    /* ignore logging errors */
+  }
+}
+
 export interface FlushSettingsQueueOptions {
   isExcluded?: () => boolean;
   getIsBootSynced: () => boolean;
   ensureBootSynced?: () => Promise<boolean>;
   getBaseLastModified: () => number;
+  getBaselineState?: () => Record<string, any> | null;
   sanitizeAction?: (action: SettingsQueueAction) => SettingsQueueAction;
   onSuccess?: (lastModified: number | null, queueEmpty: boolean) => void;
   onConflict?: (cloudData: Record<string, any> | null, cloudLastModified: number | null) => void;
@@ -46,12 +86,12 @@ let syncFrozen = false;
 let pendingConflict: SettingsConflictSnapshot | null = null;
 const conflictListeners = new Set<(c: SettingsConflictSnapshot | null) => void>();
 
-const applyLocalResolvedHandlers: Array<(updates: Record<string, any>, lastModified: number) => void> = [];
-const applyCloudResolvedHandlers: Array<(cloudData: Record<string, any>, lastModified: number) => void> = [];
+const applyLocalResolvedHandlers: Array<(updates: Record<string, any>, lastModified: number, opts?: { isPreview?: boolean }) => void> = [];
+const applyCloudResolvedHandlers: Array<(cloudData: Record<string, any>, lastModified: number, opts?: { isPreview?: boolean }) => void> = [];
 
 export function registerConflictResolutionHandlers(handlers: {
-  applyLocal?: (updates: Record<string, any>, lastModified: number) => void;
-  applyCloud?: (cloudData: Record<string, any>, lastModified: number) => void;
+  applyLocal?: (updates: Record<string, any>, lastModified: number, opts?: { isPreview?: boolean }) => void;
+  applyCloud?: (cloudData: Record<string, any>, lastModified: number, opts?: { isPreview?: boolean }) => void;
 }) {
   if (handlers.applyLocal && !applyLocalResolvedHandlers.includes(handlers.applyLocal)) {
     applyLocalResolvedHandlers.push(handlers.applyLocal);
@@ -595,8 +635,200 @@ export function detectRefreshWipeConflict(
       notice ||
       'Refresh blocked a potential reset to defaults. Review your local vs. cloud settings before applying.',
   };
+  logSettingsGuard('pull-blocked', {
+    fieldCount: diffs.length,
+    localTs: snapshot.localUpdatedAt,
+    cloudTs: snapshot.cloudLastModified,
+    reason: 'detectRefreshWipeConflict',
+  });
   emitConflict(snapshot);
   return snapshot;
+}
+
+/**
+ * Outbound empty-overwrite / wipe-risk guard (same rules as inbound).
+ * Blocks automatic or manual pushes before sending if the outgoing state shrinks
+ * populated arrays to empty or flips multiple enabled features back to defaults.
+ */
+export function detectOutboundWipeConflict(
+  baselineState: Record<string, any> | null | undefined,
+  outgoingState: Record<string, any> | null | undefined,
+  cloudLastModified: number,
+  reason: string,
+  sentSerialized: string[] = [],
+): SettingsConflictSnapshot | null {
+  if (typeof window === 'undefined' || isDemoSessionActive()) return null;
+  if (!baselineState || !outgoingState) return null;
+
+  const flatBase = flattenSettingsForCompare(baselineState);
+  const flatOut = flattenSettingsForCompare(outgoingState);
+  const allKeys = new Set([...Object.keys(flatBase), ...Object.keys(flatOut)]);
+  const diffs: ConflictFieldDiff[] = [];
+  const localUpdates: Record<string, any> = {};
+
+  for (const key of allKeys) {
+    const base = key
+      .replace(/^generalSettings\./, '')
+      .replace(/^displaySettings\./, '');
+    if (ROUTINE_EXCLUDED_CONFLICT_KEYS.has(base) || base.startsWith('widgetPositions.')) continue;
+    if (!(key in flatOut)) continue;
+
+    const baseVal = flatBase[key];
+    const outVal = flatOut[key];
+    if (areValuesEqual(baseVal, outVal)) continue;
+
+    // Only flag destructive/default-reset outbound writes (populated -> empty/default)
+    const wipingBaseline =
+      !isDefaultOrEmptyValue(key, baseVal) && isDefaultOrEmptyValue(key, outVal);
+    if (wipingBaseline) {
+      diffs.push({
+        key,
+        label: humanizeSettingKey(key),
+        localValue: outVal,
+        cloudValue: baseVal,
+        reason: 'overwrite_risk',
+      });
+      localUpdates[key] = outVal;
+    }
+  }
+
+  if (!isFullWipeConflict(diffs)) return null;
+
+  const snapshot: SettingsConflictSnapshot = {
+    id: `outbound_conflict_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    diffs,
+    cloudLastModified: Number.isFinite(cloudLastModified) ? cloudLastModified : 0,
+    localUpdatedAt: Number(outgoingState.lastModified || Date.now()),
+    cloudData: baselineState,
+    localUpdates,
+    sentSerialized,
+    notice: `Outbound push blocked (${reason}): local state appears to reset populated settings to defaults.`,
+  };
+  logSettingsGuard('push-blocked', {
+    fieldCount: diffs.length,
+    localTs: snapshot.localUpdatedAt,
+    cloudTs: snapshot.cloudLastModified,
+    reason,
+  });
+  emitConflict(snapshot);
+  return snapshot;
+}
+
+export interface SettingsPreviewRollback {
+  choice: 'local' | 'cloud';
+  dashboardStorageRaw: string | null;
+  settingsStorageRaw: string | null;
+  lastModifiedRaw: string | null;
+  queueRaw: string | null;
+  previousLocalState: Record<string, any>;
+}
+
+/**
+ * Stages a conflict resolution choice as a LOCAL PREVIEW ONLY (zero cloud push, sync stays paused).
+ * Saves `settings-storage.preconflict.bak` and returns an exact rollback copy for instant Revert.
+ */
+export function applySettingsConflictPreview(
+  choice: 'local' | 'cloud',
+  snapshot: SettingsConflictSnapshot,
+): SettingsPreviewRollback | null {
+  if (typeof window === 'undefined' || isDemoSessionActive()) return null;
+
+  const dashboardStorageRaw = localStorage.getItem('dashboard-storage');
+  const settingsStorageRaw = localStorage.getItem('settings-storage');
+  const lastModifiedRaw = localStorage.getItem('dashboard_last_modified');
+  const queueRaw = localStorage.getItem(SETTINGS_OFFLINE_QUEUE_KEY);
+
+  let previousLocalState: Record<string, any> = {};
+  if (dashboardStorageRaw) {
+    try {
+      previousLocalState = JSON.parse(dashboardStorageRaw)?.state || {};
+    } catch {
+      previousLocalState = {};
+    }
+  }
+
+  savePreConflictBackup({
+    stage: 'preview',
+    chosenSide: choice,
+    losingSide: choice === 'local' ? 'cloud' : 'local',
+    cloudLastModified: snapshot.cloudLastModified,
+    localUpdatedAt: snapshot.localUpdatedAt,
+    cloudData: snapshot.cloudData,
+    localUpdates: snapshot.localUpdates,
+    diffs: snapshot.diffs,
+    dashboardStorageRaw,
+    settingsStorageRaw,
+    lastModifiedRaw,
+    queueRaw,
+  });
+
+  // Keep sync frozen while the 10s top-left preview pill counts down
+  syncFrozen = true;
+  if (choice === 'cloud') {
+    applyCloudResolvedHandlers.forEach((fn) =>
+      fn(snapshot.cloudData, snapshot.cloudLastModified, { isPreview: true }),
+    );
+  } else {
+    applyLocalResolvedHandlers.forEach((fn) =>
+      fn(snapshot.localUpdates, snapshot.localUpdatedAt || Date.now(), { isPreview: true }),
+    );
+  }
+
+  logSettingsGuard('preview-applied', {
+    fieldCount: snapshot.diffs.length,
+    localTs: snapshot.localUpdatedAt,
+    cloudTs: snapshot.cloudLastModified,
+    reason: choice === 'local' ? 'preview-local-to-cloud' : 'preview-cloud-to-local',
+  });
+
+  return {
+    choice,
+    dashboardStorageRaw,
+    settingsStorageRaw,
+    lastModifiedRaw,
+    queueRaw,
+    previousLocalState,
+  };
+}
+
+/**
+ * Reverts a staged conflict preview back to the exact pre-apply snapshot, keeps sync frozen,
+ * and re-emits the conflict snapshot so the modal reopens cleanly on Step 2.
+ */
+export function revertSettingsConflictPreview(
+  rollback: SettingsPreviewRollback | null,
+  snapshot: SettingsConflictSnapshot,
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (rollback) {
+      if (rollback.dashboardStorageRaw !== null) {
+        localStorage.setItem('dashboard-storage', rollback.dashboardStorageRaw);
+      }
+      if (rollback.settingsStorageRaw !== null) {
+        localStorage.setItem('settings-storage', rollback.settingsStorageRaw);
+      }
+      if (rollback.lastModifiedRaw !== null) {
+        localStorage.setItem('dashboard_last_modified', rollback.lastModifiedRaw);
+      }
+      if (rollback.queueRaw !== null) {
+        localStorage.setItem(SETTINGS_OFFLINE_QUEUE_KEY, rollback.queueRaw);
+      }
+      applyCloudResolvedHandlers.forEach((fn) =>
+        fn(rollback.previousLocalState, Number(rollback.lastModifiedRaw || 0), { isPreview: true }),
+      );
+    }
+  } catch {
+    /* ignore storage restore error */
+  }
+  syncFrozen = true;
+  logSettingsGuard('reverted', {
+    fieldCount: snapshot.diffs.length,
+    localTs: snapshot.localUpdatedAt,
+    cloudTs: snapshot.cloudLastModified,
+    reason: 'user-revert-to-step2',
+  });
+  emitConflict(snapshot);
 }
 
 function savePreConflictBackup(payload: Record<string, any>) {
@@ -660,6 +892,12 @@ export async function commitSettingsConflictChoice(
     pruneAcknowledgedItems(snapshot.sentSerialized);
     localStorage.setItem('dashboard_last_modified', String(snapshot.cloudLastModified));
     applyCloudResolvedHandlers.forEach((fn) => fn(snapshot.cloudData, snapshot.cloudLastModified));
+    logSettingsGuard('committed-cloud', {
+      fieldCount: snapshot.diffs.length,
+      localTs: snapshot.localUpdatedAt,
+      cloudTs: snapshot.cloudLastModified,
+      reason: 'commitSettingsConflictChoice',
+    });
     emitConflict(null);
     return { ok: true };
   }
@@ -723,6 +961,12 @@ export async function commitSettingsConflictChoice(
     localStorage.setItem('dashboard_last_modified', String(newLm));
     pruneAcknowledgedItems(snapshot.sentSerialized);
     applyLocalResolvedHandlers.forEach((fn) => fn(snapshot.localUpdates, newLm));
+    logSettingsGuard('committed-local', {
+      fieldCount: snapshot.diffs.length,
+      localTs: snapshot.localUpdatedAt,
+      cloudTs: newLm,
+      reason: 'commitSettingsConflictChoice',
+    });
     emitConflict(null);
     window.dispatchEvent(new CustomEvent('app_sync_now'));
     return { ok: true };
@@ -741,6 +985,7 @@ export async function flushSettingsOfflineQueue(
   opts: FlushSettingsQueueOptions,
 ): Promise<void> {
   if (typeof window === 'undefined' || !navigator.onLine || isDemoSessionActive()) return;
+  if (!isPrimaryDashboardRoute()) return;
   if (syncFrozen) return;
   if (opts.isExcluded?.()) return;
   if (isFlushingSettingsQueue) return;
@@ -774,6 +1019,23 @@ export async function flushSettingsOfflineQueue(
       const payloadActions = opts.sanitizeAction
         ? snapshot.map(opts.sanitizeAction)
         : snapshot;
+
+      // Outbound wipe-risk check before dispatching PATCH /api/settings
+      const baselineState = opts.getBaselineState?.() ?? null;
+      if (baselineState) {
+        const { updates: flatUpdates } = flattenQueuedUpdates(payloadActions);
+        const simulatedOut = applyDotUpdatesToObject(baselineState, flatUpdates);
+        const outboundConflict = detectOutboundWipeConflict(
+          baselineState,
+          simulatedOut,
+          baseLastModified,
+          'flushSettingsOfflineQueue',
+          sentSerialized,
+        );
+        if (outboundConflict) {
+          return;
+        }
+      }
 
       const res = await fetch('/api/settings', {
         method: 'PATCH',

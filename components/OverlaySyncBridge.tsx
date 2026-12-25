@@ -8,7 +8,7 @@ import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
 import { attachGlobalAudioUnlockListeners, forceStopNativeTauriAudio, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
-import { forcePushTimerState, rehydrateDashboardFromLocalOnly, triggerInstantSave } from '@/store/dashboardStore/sync';
+import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
 import { clearQuotePrompt } from '@/lib/idleState';
 import {
@@ -357,8 +357,11 @@ export default function OverlaySyncBridge({
           break;
         case 'DASHBOARD_CLOUD_SYNC_REQUEST':
           void rehydrateDashboardFromLocalOnly().then(() => {
-            void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
-            triggerInstantSave(350);
+            void import('@/lib/settingsQueue').then((q) => {
+              if (q.readSettingsOfflineQueue().length > 0 && !q.isSettingsSyncFrozen()) {
+                void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
+              }
+            }).catch(() => {});
           });
           break;
         case 'SHARED_MODALS_SYNC': {
@@ -411,8 +414,11 @@ export default function OverlaySyncBridge({
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === 'dashboard-storage') {
         void rehydrateDashboardFromLocalOnly().then(() => {
-          void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
-          triggerInstantSave(450);
+          void import('@/lib/settingsQueue').then((q) => {
+            if (q.readSettingsOfflineQueue().length > 0 && !q.isSettingsSyncFrozen()) {
+              void import('@/store/dashboardStore').then((m) => m.syncSettingsQueue()).catch(() => {});
+            }
+          }).catch(() => {});
         });
       } else if (ev.key === 'notes-storage') {
         void useNoteStore.persist.rehydrate();

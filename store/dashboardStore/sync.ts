@@ -4,8 +4,10 @@ import { getSyncToken, getSyncLastModified, setSyncLastModified, mergeDailyTimes
 import { DEMO_STORAGE_KEYS, isDemoSessionActive } from '@/lib/demoSession';
 import {
   applyDotUpdatesToObject,
+  detectOutboundWipeConflict,
   detectRefreshWipeConflict,
   flattenQueuedUpdates,
+  isPrimaryDashboardRoute,
   isSettingsSyncFrozen,
   readSettingsOfflineQueue,
 } from '@/lib/settingsQueue';
@@ -38,10 +40,7 @@ let inFlightStoreFetch: Promise<{
 } | null> | null = null;
 
 export const isOverlaySyncDisabled = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window.location.pathname.startsWith('/overlay') ||
-    window.location.pathname.startsWith('/idle-overlay') ||
-    window.location.pathname.startsWith('/notes'));
+  typeof window !== 'undefined' && !isPrimaryDashboardRoute();
 
 export const setSyncingFromCloud = (val: boolean) => {
   isSyncingFromCloud = val;
@@ -553,13 +552,36 @@ export const performSave = async () => {
       modifiedCollections.push('Settings');
     }
 
-    // Also guard against sending empty/unhydrated payloads to /api/store when boot cloud hydration hasn't completed
-    if (!hasHydratedFromCloud && lastSavedValue === null) {
-      console.warn('[Sync] Blocked automatic POST /api/store before initial cloud hydration succeeded.');
+    // Strict guard: never push before BOTH initial cloud hydration finished AND user made an explicit edit.
+    if (!hasHydratedFromCloud || !hasUserMutated) {
       isSaving = false;
       isSyncing = false;
-      scheduleCloudReconcileRetry();
+      if (!hasHydratedFromCloud) scheduleCloudReconcileRetry();
       return;
+    }
+
+    // Outbound empty-overwrite / wipe-risk guard (same rules as inbound)
+    if (lastSavedValue) {
+      try {
+        const baselineObj = JSON.parse(lastSavedValue)?.state;
+        const outgoingObj = JSON.parse(valueToSave)?.state;
+        const outboundConflict = detectOutboundWipeConflict(
+          baselineObj,
+          outgoingObj,
+          lastModified,
+          'performSave',
+        );
+        if (outboundConflict) {
+          isSaving = false;
+          isSyncing = false;
+          pendingValue = null;
+          hasUnsavedChanges = false;
+          saveTimeout = null;
+          return;
+        }
+      } catch {
+        /* continue if baseline JSON cannot be parsed */
+      }
     }
 
     const payload = JSON.stringify({ 
@@ -611,6 +633,21 @@ export const performSave = async () => {
         history: parsedCloud.state?.history || parsedLocal.state?.history || {},
         dailyTimes: mergeDailyTimes(parsedLocal.state?.dailyTimes || {}, parsedCloud.state?.dailyTimes || {}),
       };
+      // Check if cloud 409 response would overwrite populated local settings with defaults
+      const conflict409 = detectRefreshWipeConflict(
+        parsedLocal.state,
+        parsedCloud?.state,
+        Number(json.cloudLastModified || 0),
+        'Server returned a conflict containing defaults that would overwrite your local settings.',
+      );
+      if (conflict409) {
+        isSaving = false;
+        isSyncing = false;
+        pendingValue = null;
+        hasUnsavedChanges = false;
+        saveTimeout = null;
+        return;
+      }
       // Preserve offline-queued edits across all settings sections (matches Notes/Roadmaps resilience)
       const mergedState =
         pendingQueueOn409.length > 0
@@ -1372,9 +1409,13 @@ export const fileStorage = createJSONStorage(() => ({
   },
   setItem: async (_name: string, value: string): Promise<void> => {
     if (typeof window === 'undefined' || isSyncingFromCloud || isRemoteHydration || isAuthTransition) return;
-    // /idle-overlay is read-only (only renders ThemeProvider + modal); never let its mount
-    // hydration write dashboard-storage or broadcast DASHBOARD_CLOUD_SYNC_REQUEST.
-    if (window.location.pathname.startsWith('/idle-overlay')) return;
+    // Read-only secondary windows never write dashboard-storage or broadcast sync requests.
+    if (
+      window.location.pathname.startsWith('/idle-overlay') ||
+      window.location.pathname.startsWith('/admin')
+    ) {
+      return;
+    }
     if (useDashboardStore?.getState && !useDashboardStore.getState()._hasHydrated) return;
 
     if (isDemoSessionActive()) {
@@ -1407,6 +1448,9 @@ export const fileStorage = createJSONStorage(() => ({
 
     if (!hasHydratedFromCloud) {
       scheduleCloudReconcileRetry();
+      return;
+    }
+    if (isSettingsSyncFrozen()) {
       return;
     }
 

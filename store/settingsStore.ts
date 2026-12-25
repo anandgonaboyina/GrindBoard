@@ -5,6 +5,7 @@ import {
     appendSettingsDelta,
     detectRefreshWipeConflict,
     flushSettingsOfflineQueue,
+    isPrimaryDashboardRoute,
     isSettingsSyncFrozen,
     readSettingsOfflineQueue,
     registerConflictResolutionHandlers,
@@ -36,10 +37,7 @@ let inFlightSettingsFetch: Promise<void> | null = null;
 let lastSettingsFetchAt = 0;
 let syncSettingsTimeout: ReturnType<typeof setTimeout> | null = null;
 
-const isExcludedPath = () => {
-    const path = window.location.pathname;
-    return path.startsWith('/overlay') || path.startsWith('/idle-overlay') || path.startsWith('/notes');
-};
+const isExcludedPath = () => !isPrimaryDashboardRoute();
 
 const readPendingQueue = (): SettingsAction[] => readSettingsOfflineQueue();
 
@@ -58,6 +56,16 @@ export const syncSettingsQueue = async () => {
         isExcluded: isExcludedPath,
         getIsBootSynced: () => hasFetchedSettingsFromCloud,
         getBaseLastModified: () => Number(useSettingsStore.getState().lastModified || 0),
+        getBaselineState: () => {
+            const st = useSettingsStore.getState();
+            return {
+                wallpaper: st.wallpaper,
+                theme: st.theme,
+                hideConfig: st.hideConfig,
+                customDesktopWallpapers: st.customDesktopWallpapers,
+                lastModified: st.lastModified,
+            };
+        },
         sanitizeAction: (action) => {
             if (action.type === 'UPDATE_SETTINGS' && action.updates) {
                 const { userGroups, selectedGroupId, viewingFriend, ...cleanUpdates } = action.updates;
@@ -131,6 +139,7 @@ registerConflictResolutionHandlers({
 
 if (typeof window !== 'undefined') {
     const onSettingsSyncReady = () => {
+        if (isExcludedPath() || isSettingsSyncFrozen()) return;
         if (!hasFetchedSettingsFromCloud) {
             void useSettingsStore.getState().fetchSettings();
         } else {
@@ -176,7 +185,7 @@ export const useSettingsStore = create<SettingsState>()(
             },
 
             fetchSettings: async () => {
-                if (isDemoSessionActive() || isSettingsSyncFrozen()) return;
+                if (typeof window === 'undefined' || isExcludedPath() || isDemoSessionActive() || isSettingsSyncFrozen()) return;
                 if (inFlightSettingsFetch) return inFlightSettingsFetch;
                 if (Date.now() - lastSettingsFetchAt < 15_000 && hasFetchedSettingsFromCloud) return;
                 if (typeof window !== 'undefined' && !navigator.onLine) return;

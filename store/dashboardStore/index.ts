@@ -75,6 +75,7 @@ export const syncSettingsQueue = () =>
         getIsBootSynced: () => hasHydratedFromCloud,
         ensureBootSynced: reconcileCloudAfterBootFailure,
         getBaseLastModified: () => getSyncLastModified(),
+        getBaselineState: () => useDashboardStore.getState() as unknown as Record<string, any>,
         onSuccess: (lm, queueEmpty) => {
             if (lm) setSyncLastModified(lm);
             if (!queueEmpty) {
@@ -120,8 +121,8 @@ export const queueSettingsAction = (updates: Record<string, any>) => {
 };
 
 registerConflictResolutionHandlers({
-    applyCloud: (cloudData, lm) => {
-        setSyncLastModified(lm);
+    applyCloud: (cloudData, lm, opts) => {
+        if (!opts?.isPreview) setSyncLastModified(lm);
         setSyncingFromCloud(true);
         try {
             useDashboardStore.setState({ ...(cloudData as any), lastModified: lm });
@@ -129,8 +130,8 @@ registerConflictResolutionHandlers({
             setTimeout(() => setSyncingFromCloud(false), 300);
         }
     },
-    applyLocal: (updates, lm) => {
-        setSyncLastModified(lm);
+    applyLocal: (updates, lm, opts) => {
+        if (!opts?.isPreview) setSyncLastModified(lm);
         const cur = useDashboardStore.getState() as unknown as Record<string, any>;
         const patched = applyDotUpdatesToObject(cur, updates);
         setSyncingFromCloud(true);
