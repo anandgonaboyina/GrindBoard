@@ -30,14 +30,25 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
 
     const { id } = await params;
     const body = await request.json();
-    const { title, content, broadcastDate, media } = body;
+    const { title, content, broadcastDate, media, category, version } = body;
 
     const client = await clientPromise;
     const db = client.db();
 
+    const updateFields: Record<string, any> = { title, content, broadcastDate, media: media || {} };
+    const validCategories = ['feature', 'improvement', 'fix'];
+    if (typeof category === 'string' && validCategories.includes(category.toLowerCase())) {
+      updateFields.category = category.toLowerCase();
+    } else if (category === null || category === '') {
+      updateFields.category = null;
+    }
+    if (typeof version === 'string') {
+      updateFields.version = version.trim() ? version.trim().slice(0, 24) : null;
+    }
+
     await db.collection('News').updateOne(
       { _id: new ObjectId(id) },
-      { $set: { title, content, broadcastDate, media } }
+      { $set: updateFields }
     );
 
     return NextResponse.json({ success: true });

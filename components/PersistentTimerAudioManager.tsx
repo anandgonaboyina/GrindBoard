@@ -13,6 +13,7 @@ import {
   stopAlarmPlayback,
   stopIntervalChime,
   unlockAlarmAudio,
+  updateLiveAudioVolume,
 } from '@/lib/alarmAudio';
 import {
   processStopwatchChunks,
@@ -160,19 +161,6 @@ export default function PersistentTimerAudioManager() {
       timerIntervalTimeoutRef.current = null;
     }
     st.setIsTimerIntervalRinging(true);
-    if (st.intervalQuoteEnabled) {
-      const intvMins = st.activeTaskId ? st.taskIntervalAlertMins || 5 : st.timerIntervalMins || 5;
-      const totalMins = st.timerInitialMins || 0;
-      const remSecs = st.timerEndAt ? Math.max(0, Math.floor((st.timerEndAt - Date.now()) / 1000)) : 0;
-      const doneMins = Math.max(0, Math.floor((totalMins * 60 - remSecs) / 60));
-      showQuotePrompt({
-        kind: 'interval',
-        channel: 'timer',
-        headline: `${intvMins}m INTERVAL`,
-        subtitle:
-          totalMins > 0 ? `${doneMins}m / ${totalMins}m completed • Keep going` : 'Interval check • Keep going',
-      });
-    }
     if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
@@ -202,18 +190,6 @@ export default function PersistentTimerAudioManager() {
       swIntervalTimeoutRef.current = null;
     }
     st.setIsStopwatchIntervalRinging(true);
-    if (st.intervalQuoteEnabled) {
-      const intvMins = st.stopwatchIntervalMins || 5;
-      const elapsedMins = st.stopwatchStartTime
-        ? Math.max(0, Math.floor((Date.now() - st.stopwatchStartTime) / 60000))
-        : 0;
-      showQuotePrompt({
-        kind: 'interval',
-        channel: 'stopwatch',
-        headline: `${intvMins}m INTERVAL`,
-        subtitle: `${elapsedMins}m elapsed • Keep pushing`,
-      });
-    }
     if (soundEnabled) {
       void playIntervalChime({
         soundUrl: st.alarmSound,
@@ -417,11 +393,16 @@ export default function PersistentTimerAudioManager() {
     }
     void startAlarmLoop({
       soundUrl: alarmSound,
-      volume: alarmVolume ?? 1,
+      volume: useDashboardStore.getState().alarmVolume ?? 1,
       isOverlayWindow: false,
       source: 'timer',
     });
-  }, [isAlarmPlaying, enableAlarmSound, alarmSound, alarmVolume]);
+  }, [isAlarmPlaying, enableAlarmSound, alarmSound]);
+
+  // Adjust currently playing alarm/chime/preview volume live without restarting playback
+  useEffect(() => {
+    updateLiveAudioVolume(alarmVolume ?? 1);
+  }, [alarmVolume]);
 
   useEffect(() => {
     if (!isTimerIntervalRinging) {

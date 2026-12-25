@@ -115,7 +115,7 @@ export default function IdleOverlayModal({
         : 'border-amber-400/35 ring-1 ring-amber-400/15';
 
   const cardWidthClass = isStandaloneWindow
-    ? 'w-[calc(100vw-16px)] max-w-[404px] p-3.5 gap-2'
+    ? 'w-full h-full justify-between p-3.5 gap-2'
     : 'w-[88vw] max-w-[340px] sm:w-full sm:max-w-[400px] md:max-w-[420px] p-3.5 sm:p-4 gap-2 sm:gap-2.5';
 
   const quoteTextSizeClass = isStandaloneWindow
@@ -128,7 +128,11 @@ export default function IdleOverlayModal({
 
   const card = (
     <div
-      className={`relative rounded-2xl sm:rounded-3xl border bg-slate-950/96 text-white flex flex-col select-none overflow-hidden shadow-2xl ${accentBorder} ${cardWidthClass}`}
+      className={`relative text-white flex flex-col select-none overflow-hidden border ${
+        isStandaloneWindow
+          ? 'rounded-[24px] bg-[#020617] shadow-none'
+          : 'rounded-2xl sm:rounded-3xl bg-slate-950/96 shadow-2xl'
+      } ${accentBorder} ${cardWidthClass}`}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Subtle top accent glow */}
@@ -360,7 +364,7 @@ export default function IdleOverlayModal({
 
   if (isStandaloneWindow) {
     return (
-      <div className="w-screen h-screen flex items-center justify-center bg-transparent overflow-hidden">
+      <div className="w-screen h-screen bg-transparent overflow-hidden">
         {card}
       </div>
     );

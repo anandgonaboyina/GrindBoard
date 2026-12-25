@@ -11,11 +11,14 @@ import {
   Flame,
   ChevronDown,
   VolumeX,
+  Check,
   Lock,
   Unlock,
   RotateCcw,
   X,
 } from 'lucide-react';
+import { forceStopNativeTauriAudio, stopIntervalChime } from '@/lib/alarmAudio';
+import { clearQuotePrompt } from '@/lib/idleState';
 import {
   broadcastOverlayMessage,
   isTauriDesktop,
@@ -37,6 +40,8 @@ export interface TopFloatingPillProps {
   overlayStopwatchStartTime?: number | null;
   overlayStopwatchPausedSecs?: number;
   overlayAlarmPlaying?: boolean;
+  overlayIntervalRinging?: boolean;
+  overlayIntervalSpanMins?: number | null;
   onExpandChange?: (expanded: boolean) => void;
   onDragStateChange?: (dragging: boolean) => void;
   onDragPreviewChange?: (preview: { dx: number; y: number } | null) => void;
@@ -52,6 +57,8 @@ export function TopFloatingPill({
   overlayStopwatchStartTime,
   overlayStopwatchPausedSecs = 0,
   overlayAlarmPlaying,
+  overlayIntervalRinging,
+  overlayIntervalSpanMins,
   onExpandChange,
   onDragStateChange,
   onDragPreviewChange,
@@ -64,6 +71,12 @@ export function TopFloatingPill({
   const storeTimerPausedLeft = useDashboardStore((state) => state.timerPausedLeft);
   const storeStopwatchStartTime = useDashboardStore((state) => state.stopwatchStartTime);
   const storeIsAlarmPlaying = useDashboardStore((state) => state.isAlarmPlaying);
+  const storeIsTimerIntervalRinging = useDashboardStore((state) => state.isTimerIntervalRinging);
+  const storeIsStopwatchIntervalRinging = useDashboardStore((state) => state.isStopwatchIntervalRinging);
+  const storeActiveTaskId = useDashboardStore((state) => state.activeTaskId);
+  const storeTaskIntervalAlertMins = useDashboardStore((state) => state.taskIntervalAlertMins);
+  const storeTimerIntervalMins = useDashboardStore((state) => state.timerIntervalMins);
+  const storeStopwatchIntervalMins = useDashboardStore((state) => state.stopwatchIntervalMins);
   const isPanicHidden = useDashboardStore((state) => state.isPanicHidden);
   const baseHideConfig = useDashboardStore((state) => state.hideConfig);
   const mobileHideConfig = useDashboardStore((state) => state.mobileHideConfig);
@@ -96,6 +109,21 @@ export function TopFloatingPill({
   const effectiveAlarmPlaying = isOverlayMode
     ? Boolean(overlayAlarmPlaying ?? storeIsAlarmPlaying)
     : storeIsAlarmPlaying;
+  const effectiveIntervalRinging = isOverlayMode
+    ? Boolean(overlayIntervalRinging ?? (storeIsTimerIntervalRinging || storeIsStopwatchIntervalRinging))
+    : Boolean(storeIsTimerIntervalRinging || storeIsStopwatchIntervalRinging);
+  const effectiveIntervalSpanMins = isOverlayMode
+    ? (overlayIntervalSpanMins ??
+        (storeIsTimerIntervalRinging
+          ? storeActiveTaskId
+            ? storeTaskIntervalAlertMins || 5
+            : storeTimerIntervalMins || 5
+          : storeStopwatchIntervalMins || 5))
+    : storeIsTimerIntervalRinging
+      ? storeActiveTaskId
+        ? storeTaskIntervalAlertMins || 5
+        : storeTimerIntervalMins || 5
+      : storeStopwatchIntervalMins || 5;
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
@@ -499,8 +527,30 @@ export function TopFloatingPill({
     e.stopPropagation();
     if (isOverlayMode) {
       broadcastOverlayMessage({ type: 'STOP_ALARM' });
+      if (isTauriDesktop()) {
+        void tauriInvoke('stop_alarm_sound', { reason: 'overlay_stop_alarm' }).catch(() => {});
+      }
     } else {
       useDashboardStore.getState().setIsAlarmPlaying(false);
+    }
+  };
+
+  const handleContinueInterval = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isOverlayMode) {
+      broadcastOverlayMessage({ type: 'CONTINUE_INTERVAL_QUOTE' });
+      if (!effectiveAlarmPlaying && isTauriDesktop()) {
+        void tauriInvoke('stop_alarm_sound', { reason: 'overlay_stop_interval' }).catch(() => {});
+      }
+    } else {
+      const st = useDashboardStore.getState();
+      clearQuotePrompt('interval');
+      st.setIsTimerIntervalRinging(false);
+      st.setIsStopwatchIntervalRinging(false);
+      stopIntervalChime();
+      if (!st.isAlarmPlaying) {
+        forceStopNativeTauriAudio('CONTINUE_INTERVAL_QUOTE');
+      }
     }
   };
 
@@ -581,7 +631,9 @@ export function TopFloatingPill({
                   ? 'cursor-grab active:cursor-grabbing ring-2 ring-dashed ring-amber-400 border-amber-300'
                   : effectiveAlarmPlaying
                     ? 'cursor-pointer border-red-500 ring-1 ring-red-500 animate-pulse'
-                    : idlePointingNow
+                    : effectiveIntervalRinging
+                      ? 'cursor-pointer border-sky-400 ring-1 ring-sky-400/70 animate-pulse'
+                      : idlePointingNow
                       ? 'cursor-pointer border-amber-400 ring-1 ring-sky-400 animate-pulse'
                       : isExpanded
                         ? 'cursor-pointer border-sky-400/80'
@@ -636,6 +688,19 @@ export function TopFloatingPill({
                   : formatPillTime(activeStopwatchSecs!)}
               </span>
             </div>
+          )}
+
+          {!effectiveAlarmPlaying && effectiveIntervalRinging && (
+            <button
+              type="button"
+              data-no-pill-drag="true"
+              onClick={handleContinueInterval}
+              title={`Acknowledge ${effectiveIntervalSpanMins}m interval span & silence chime`}
+              className="px-2.5 py-1.5 rounded-full bg-sky-500 hover:bg-sky-400 text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition-all cursor-pointer animate-pulse shrink-0 border border-sky-300/40 whitespace-nowrap"
+            >
+              <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.75} />
+              <span>{effectiveIntervalSpanMins}m Span Done</span>
+            </button>
           )}
         </div>
         </div>

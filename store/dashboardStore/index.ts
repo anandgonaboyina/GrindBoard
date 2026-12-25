@@ -782,7 +782,7 @@ export const useDashboardStore = create<DashboardState>()(
         return { customAlarmSounds: updatedList, alarmSound: activeSound };
       }),
 
-      alarmVolume: 1,
+      alarmVolume: 0.8,
       setTimerEndAt: (time) => set({ timerEndAt: time, timerLastUpdated: Date.now() }),
       setTimerPausedLeft: (time) => set({ timerPausedLeft: time, timerLastUpdated: Date.now() }),
       setTimerInitialMins: (mins) => set({ timerInitialMins: mins, timerLastUpdated: Date.now() }),

@@ -6,8 +6,7 @@ export async function GET() {
   try {
     const client = await clientPromise;
     const db = client.db();
-//.limit(5) so it only fetches the most recent announcements!
-const news = await db.collection('News').find({}).sort({ createdAt: -1 }).limit(5).toArray();
+const news = await db.collection('News').find({}).sort({ broadcastDate: -1, createdAt: -1 }).limit(30).toArray();
     return NextResponse.json({ news });
   } catch (error) {
     console.error('Failed to fetch news:', error);
@@ -36,18 +35,28 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { title, content, broadcastDate, media } = body;
+    const { title, content, broadcastDate, media, category, version } = body;
 
     if (!title || !content || !broadcastDate) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const newPost = {
+    const validCategories = ['feature', 'improvement', 'fix'];
+    const cleanCategory =
+      typeof category === 'string' && validCategories.includes(category.toLowerCase())
+        ? category.toLowerCase()
+        : undefined;
+    const cleanVersion =
+      typeof version === 'string' && version.trim() ? version.trim().slice(0, 24) : undefined;
+
+    const newPost: Record<string, any> = {
       title,
       content,
       broadcastDate,
       media: media || {},
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      ...(cleanCategory ? { category: cleanCategory } : {}),
+      ...(cleanVersion ? { version: cleanVersion } : {}),
     };
 
     const result = await db.collection('News').insertOne(newPost);

@@ -1236,6 +1236,9 @@ useEffect(() => {
           onSleep={() => {
             if (isOverlayMode) {
               broadcastOverlayMessage({ type: 'ENTER_SLEEP_MODE' });
+              if (isTauriDesktop()) {
+                void tauriInvoke('set_sleep_power_save', { active: true }).catch(() => {});
+              }
             } else {
               window.dispatchEvent(new CustomEvent('grindboard-enter-sleep'));
             }

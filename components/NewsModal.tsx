@@ -1,11 +1,25 @@
 'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useRouter, usePathname } from 'next/navigation';
+import {
+  Check,
+  Clock,
+  Loader2,
+  Megaphone,
+  Newspaper,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+  Wrench,
+  X,
+  Zap,
+  Maximize2,
+} from 'lucide-react';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { dedupJsonFetch } from '@/lib/dedupFetch';
 import { setSyncingFromCloud } from '@/store/dashboardStore/sync';
-import { Newspaper, X, Check, Loader2, Plus, Clock, ShieldAlert, Sparkles, Megaphone } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useRouter, usePathname } from 'next/navigation';
 import type { NewsPost as AdminNewsPost } from './admin/News/AdminNewsManager';
 import { syncNewsMediaCache } from '@/lib/newsMediaCache';
 import ScrollableWithArrows from '@/components/ScrollableWithArrows';
@@ -13,15 +27,85 @@ import { getEmbedVideoUrl } from '@/components/NewsCardStack';
 import { isDemoSessionActive } from '@/lib/demoSession';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
 
-interface NewsPost extends AdminNewsPost {
-  mediaUrl?: string; // Kept for backward compatibility with older posts
-  createdAt?: number; 
+type NewsCategory = 'feature' | 'improvement' | 'fix';
+type FilterCategory = 'all' | NewsCategory;
+
+interface NewsPost extends Omit<AdminNewsPost, 'category'> {
+  mediaUrl?: string; // Backward compatibility with older posts
+  category?: NewsCategory | string;
+  version?: string;
+  createdAt?: number;
 }
 
+function resolveCategory(post: NewsPost): NewsCategory {
+  const raw = (post.category || '').toLowerCase();
+  if (raw === 'feature' || raw === 'improvement' || raw === 'fix') return raw;
+  const text = `${post.title} ${post.content}`.toLowerCase();
+  if (/\b(fix|bug|crash|patch|resolve|repair|hotfix|wipe|ghost)\b/.test(text)) return 'fix';
+  if (/\b(new|launch|introduc|release|add|sleep mode|updater|latex|windows tab)\b/.test(text)) return 'feature';
+  return 'improvement';
+}
+
+function extractVersion(post: NewsPost): string | null {
+  if (post.version && post.version.trim()) return post.version.trim();
+  const match = post.title.match(/\bv\d+\.\d+(?:\.\d+)?\b/i);
+  return match ? match[0] : null;
+}
+
+function formatDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (!Number.isFinite(d.getTime())) return dateStr;
+  return d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+const CATEGORY_META: Record<
+  NewsCategory,
+  {
+    label: string;
+    icon: typeof Sparkles;
+    pillDark: string;
+    pillLight: string;
+    dot: string;
+  }
+> = {
+  feature: {
+    label: 'Feature',
+    icon: Sparkles,
+    pillDark: 'bg-sky-500/15 border-sky-400/35 text-sky-300',
+    pillLight: 'bg-sky-50 border-sky-200 text-sky-700',
+    dot: 'bg-sky-400',
+  },
+  improvement: {
+    label: 'Improvement',
+    icon: Zap,
+    pillDark: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300',
+    pillLight: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    dot: 'bg-emerald-400',
+  },
+  fix: {
+    label: 'Fix',
+    icon: Wrench,
+    pillDark: 'bg-amber-500/15 border-amber-400/35 text-amber-300',
+    pillLight: 'bg-amber-50 border-amber-200 text-amber-700',
+    dot: 'bg-amber-400',
+  },
+};
+
 export default function NewsModal() {
-  const { 
-    isNewsOpen, toggleNews, hasUnreadNews, setHasUnreadNews,
-    lastSeenNewsTime = 0, updateLastSeenNews, _hasHydrated, theme, isDemoMode
+  const {
+    isNewsOpen,
+    toggleNews,
+    hasUnreadNews,
+    setHasUnreadNews,
+    lastSeenNewsTime = 0,
+    updateLastSeenNews,
+    _hasHydrated,
+    theme,
+    isDemoMode,
   } = useDashboardStore();
 
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
@@ -32,20 +116,24 @@ export default function NewsModal() {
   const [showWarning, setShowWarning] = useState(false);
   const [loading, setLoading] = useState(true);
   const [news, setNews] = useState<NewsPost[]>([]);
-  
+  const [activeCategory, setActiveCategory] = useState<FilterCategory>('all');
+  const [failedMediaIds, setFailedMediaIds] = useState<Set<string>>(() => new Set());
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+
   const [localHighWaterMark, setLocalHighWaterMark] = useState<number>(0);
   const [unreadCount, setUnreadCount] = useState(0);
-  
   const [marking, setMarking] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
-  
+
   const router = useRouter();
   const pathname = usePathname();
   const isRouteAdmin = pathname?.startsWith('/admin');
   const isOverlayRoute = Boolean(pathname?.startsWith('/overlay'));
   const suppressPortalInMainDesktop = isTauriDesktop() && !isOverlayRoute;
 
-  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (theme === 'auto') {
@@ -62,7 +150,11 @@ export default function NewsModal() {
     if (isDemoMode || isDemoSessionActive()) {
       setLoading(false);
       setSyncingFromCloud(true);
-      try { setHasUnreadNews(false); } finally { setSyncingFromCloud(false); }
+      try {
+        setHasUnreadNews(false);
+      } finally {
+        setSyncingFromCloud(false);
+      }
       return;
     }
 
@@ -84,7 +176,7 @@ export default function NewsModal() {
             const userData = await dedupJsonFetch(
               `api:users:${token.slice(-12)}`,
               async () => {
-                const userRes = await fetch('/api/users', { headers: { 'Authorization': `Bearer ${token}` } });
+                const userRes = await fetch('/api/users', { headers: { Authorization: `Bearer ${token}` } });
                 return userRes.ok ? userRes.json() : null;
               },
               30_000,
@@ -96,7 +188,9 @@ export default function NewsModal() {
                 if (me.isAdmin === true || me.isAdmin === 'true') setIsAdmin(true);
               }
             }
-          } catch (err) { console.warn('Unable to fetch user data for news:', err); }
+          } catch (err) {
+            console.warn('Unable to fetch user data for news:', err);
+          }
         }
 
         const absoluteHighWaterMark = Math.max(localLastSeen, cloudLastSeen);
@@ -113,8 +207,14 @@ export default function NewsModal() {
           );
           if (newsData?.news) {
             const now = Date.now();
-            const broadcasted = newsData.news.filter((n: NewsPost) => new Date(n.broadcastDate).getTime() <= now);
-            const sortedNews = broadcasted.sort((a: NewsPost, b: NewsPost) => new Date(b.broadcastDate).getTime() - new Date(a.broadcastDate).getTime());
+            const broadcasted = newsData.news.filter(
+              (n: NewsPost) => new Date(n.broadcastDate).getTime() <= now,
+            );
+            const sortedNews = broadcasted.sort((a: NewsPost, b: NewsPost) => {
+              const dDiff = new Date(b.broadcastDate).getTime() - new Date(a.broadcastDate).getTime();
+              if (dDiff !== 0) return dDiff;
+              return (b.createdAt || 0) - (a.createdAt || 0);
+            });
             const unreadPosts = sortedNews.filter((n: NewsPost) => (n.createdAt || 0) > absoluteHighWaterMark);
 
             setNews(sortedNews);
@@ -130,8 +230,14 @@ export default function NewsModal() {
             }
             syncNewsMediaCache(broadcasted);
           }
-        } catch (err) { console.warn('Unable to fetch news feed:', err); }
-      } catch (e) { console.error(e); } finally { setLoading(false); }
+        } catch (err) {
+          console.warn('Unable to fetch news feed:', err);
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setLoading(false);
+      }
     }
     initNews();
   }, [_hasHydrated, lastSeenNewsTime, setHasUnreadNews, isDemoMode]);
@@ -152,20 +258,33 @@ export default function NewsModal() {
     if (!isNewsOpen || !isAutoOpened || timeLeft <= 0) return;
     const interval = setInterval(() => {
       setTimeLeft((prev) => {
-        if (prev <= 1) { clearInterval(interval); setShowWarning(false); return 0; }
+        if (prev <= 1) {
+          clearInterval(interval);
+          setShowWarning(false);
+          return 0;
+        }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
   }, [isNewsOpen, isAutoOpened, timeLeft]);
 
-  useEffect(() => { if (!isNewsOpen) setShowWarning(false); }, [isNewsOpen]);
+  useEffect(() => {
+    if (!isNewsOpen) {
+      setShowWarning(false);
+      setLightboxImage(null);
+    }
+  }, [isNewsOpen]);
 
   useEffect(() => {
     if (!isNewsOpen || suppressPortalInMainDesktop) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        if (lightboxImage) {
+          setLightboxImage(null);
+          return;
+        }
         if (isAutoOpened && timeLeft > 0) {
           setShowWarning(true);
           setTimeout(() => setShowWarning(false), 3500);
@@ -180,7 +299,7 @@ export default function NewsModal() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isNewsOpen, suppressPortalInMainDesktop, isAutoOpened, timeLeft, unreadCount]);
+  }, [isNewsOpen, suppressPortalInMainDesktop, isAutoOpened, timeLeft, unreadCount, lightboxImage]);
 
   const handleAttemptClose = (onCanClose: () => void) => {
     if (isAutoOpened && timeLeft > 0) {
@@ -188,25 +307,31 @@ export default function NewsModal() {
       setTimeout(() => setShowWarning(false), 3500);
       return;
     }
-    if (unreadCount > 0) handleMarkAsRead(); else onCanClose();
+    if (unreadCount > 0) handleMarkAsRead();
+    else onCanClose();
   };
 
   const handleMarkAsRead = async () => {
-    if (news.length === 0) { toggleNews(); return; }
+    if (news.length === 0) {
+      toggleNews();
+      return;
+    }
     setMarking(true);
     try {
-      const highestTimestamp = Math.max(...news.map(n => n.createdAt || 0));
-      const { isDemoSessionActive } = await import('@/lib/demoSession');
-      const inDemo = isDemoSessionActive();
-      if (typeof window !== 'undefined' && !inDemo) localStorage.setItem('grindboard_last_seen_news', highestTimestamp.toString());
+      const highestTimestamp = Math.max(...news.map((n) => n.createdAt || 0));
+      const { isDemoSessionActive: checkDemo } = await import('@/lib/demoSession');
+      const inDemo = checkDemo();
+      if (typeof window !== 'undefined' && !inDemo) {
+        localStorage.setItem('grindboard_last_seen_news', highestTimestamp.toString());
+      }
       if (updateLastSeenNews && !inDemo) updateLastSeenNews(highestTimestamp);
 
       const token = !inDemo ? localStorage.getItem('dashboard_sync_token') : null;
       if (token) {
         await fetch('/api/users', {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ lastSeenNewsTime: highestTimestamp })
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ lastSeenNewsTime: highestTimestamp }),
         });
       }
 
@@ -214,8 +339,26 @@ export default function NewsModal() {
       setUnreadCount(0);
       setHasUnreadNews(false);
       toggleNews();
-    } catch (e) { console.error(e); toggleNews(); } finally { setMarking(false); }
+    } catch (e) {
+      console.error(e);
+      toggleNews();
+    } finally {
+      setMarking(false);
+    }
   };
+
+  const filteredNews = useMemo(() => {
+    if (activeCategory === 'all') return news;
+    return news.filter((post) => resolveCategory(post) === activeCategory);
+  }, [news, activeCategory]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = { all: news.length, feature: 0, improvement: 0, fix: 0 };
+    for (const post of news) {
+      counts[resolveCategory(post)] += 1;
+    }
+    return counts;
+  }, [news]);
 
   if (isRouteAdmin || isDemoMode || isDemoSessionActive()) return null;
   if (suppressPortalInMainDesktop) return null;
@@ -224,128 +367,372 @@ export default function NewsModal() {
   return createPortal(
     <div
       data-portal-modal="true"
+      data-desktop-interactive="true"
       onClick={() => handleAttemptClose(() => toggleNews())}
-      className="fixed inset-0 z-[100005] flex items-center justify-center p-1 sm:p-2 bg-transparent animate-in fade-in duration-200"
+      className={`fixed inset-0 z-[100005] flex items-center justify-center p-1.5 sm:p-4 animate-in fade-in duration-200 pointer-events-auto ${
+        isOverlayRoute ? 'bg-transparent' : 'bg-black/45 backdrop-blur-[2px]'
+      }`}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="whats-new-title"
         data-overlay-interactive="true"
+        data-desktop-interactive="true"
         onClick={(e) => e.stopPropagation()}
-        className={`w-full h-[96vh] md:h-[85vh] max-w-2xl rounded-2xl md:rounded-3xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border transition-colors ${
-          isLight ? 'bg-slate-50 border-slate-300 ring-1 ring-black/10' : 'bg-[#090e17] border-slate-800 ring-1 ring-white/10'
+        className={`w-[97vw] sm:w-[94vw] max-w-5xl xl:max-w-6xl h-[90dvh] sm:h-[86vh] rounded-2xl sm:rounded-3xl flex flex-col relative overflow-hidden animate-in zoom-in-95 duration-200 border ${
+          isOverlayRoute ? 'shadow-none' : 'shadow-[0_18px_50px_rgba(0,0,0,0.45)]'
+        } ${
+          isLight
+            ? 'bg-slate-50 border-slate-300 ring-1 ring-black/10'
+            : 'bg-[#090f1d] border-slate-700/80 ring-1 ring-white/10'
         }`}
       >
-        <div className={`absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r ${isLight ? 'from-blue-400 to-indigo-500' : 'from-cyan-400 to-blue-600'} z-50`} />
+        {/* Top gradient hairline */}
+        <div
+          className={`absolute top-0 left-0 w-full h-[3px] bg-gradient-to-r z-50 ${
+            isLight ? 'from-sky-400 via-blue-500 to-indigo-500' : 'from-cyan-400 via-sky-500 to-indigo-500'
+          }`}
+        />
 
-        <div className={`px-4 py-3 md:py-4 flex justify-between items-center border-b shrink-0 z-40 ${isLight ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-800'}`}>
-          <div className="flex items-center gap-3">
-            <div className={`p-2 rounded-xl border ${isLight ? 'bg-blue-50 border-blue-200 text-blue-600' : 'bg-blue-500/20 border-blue-500/30 text-blue-400'}`}>
-              <Megaphone className="w-4 h-4 md:w-5 md:h-5" />
-            </div>
-            <h2 className={`text-lg md:text-xl font-black tracking-tight ${isLight ? 'text-slate-800' : 'text-white'}`}>GrindBoard Updates</h2>
-            {unreadCount > 0 && (
-              <span className={`px-2 py-0.5 rounded-md text-[9px] md:text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 animate-pulse border ${isLight ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-blue-500/20 text-blue-400 border-blue-500/30'}`}>
-                <Sparkles className="w-3 h-3" /> {unreadCount} New
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 md:gap-2">
-            {isAdmin && (
-              <>
-              <p className="text-green-400 font-bold bg-white p-1 rounded-xl" >Admin : </p>
-              <button
-                onClick={() => {
-                  toggleNews();
-                  if (isTauriDesktop()) {
-                    void tauriInvoke('open_admin_window');
-                  } else {
-                    router.push('/admin');
-                  }
-                }}
-                className={`p-1.5 md:p-2 rounded-xl transition-colors ${isLight ? 'hover:bg-emerald-50 text-emerald-600' : 'hover:bg-slate-800 text-emerald-400'}`}
-                title="Add News"
+        {/* Header */}
+        <div
+          className={`px-3 sm:px-6 pt-3 sm:pt-4 pb-2.5 sm:pb-3 flex flex-col gap-2 sm:gap-3 border-b shrink-0 z-40 ${
+            isLight ? 'bg-white border-slate-200' : 'bg-[#0c1426] border-slate-800/90'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div
+                className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl border shrink-0 ${
+                  isLight
+                    ? 'bg-sky-50 border-sky-200 text-sky-600'
+                    : 'bg-sky-500/15 border-sky-400/30 text-sky-300'
+                }`}
               >
-                <Plus className="w-4 h-4 md:w-5 md:h-5" />
+                <Megaphone className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                  <h2
+                    id="whats-new-title"
+                    className={`text-sm sm:text-lg font-black tracking-tight leading-none ${
+                      isLight ? 'text-slate-900' : 'text-white'
+                    }`}
+                  >
+                    What&apos;s New
+                  </h2>
+                  {unreadCount > 0 && (
+                    <span
+                      className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-black uppercase tracking-wider inline-flex items-center gap-1 border ${
+                        isLight
+                          ? 'bg-sky-100 text-sky-700 border-sky-200'
+                          : 'bg-sky-500/20 text-sky-300 border-sky-400/35'
+                      }`}
+                    >
+                      <Sparkles className="w-2.5 h-2.5" /> {unreadCount} New
+                    </span>
+                  )}
+                </div>
+                <p className={`text-[10px] sm:text-[11.5px] mt-0.5 sm:mt-1 truncate ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Recent releases, desktop upgrades, and fixes in GrindBoard.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleNews();
+                    if (isTauriDesktop()) {
+                      void tauriInvoke('open_admin_window');
+                    } else {
+                      router.push('/admin');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[10px] sm:text-[10.5px] font-bold border transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                      : 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/25'
+                  }`}
+                  title="Manage Updates in Admin"
+                >
+                  <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden sm:inline">Manage</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleAttemptClose(() => toggleNews())}
+                aria-label="Close What's New"
+                className={`p-1.5 sm:p-2 rounded-lg sm:rounded-xl transition-colors cursor-pointer ${
+                  isLight
+                    ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-900'
+                    : 'hover:bg-white/10 text-slate-400 hover:text-white'
+                }`}
+              >
+                <X className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
-              </>
-            )}
-            <button onClick={() => handleAttemptClose(() => toggleNews())} className={`p-1.5 md:p-2 rounded-xl transition-colors ${isLight ? 'hover:bg-slate-100 text-slate-500' : 'hover:bg-slate-800 text-slate-400 hover:text-white'}`}>
-              <X className="w-4 h-4 md:w-5 md:h-5" />
-            </button>
+            </div>
+          </div>
+
+          {/* Category filter chips */}
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {([
+              { id: 'all', label: 'All' },
+              { id: 'feature', label: 'Feature' },
+              { id: 'improvement', label: 'Improvement' },
+              { id: 'fix', label: 'Fix' },
+            ] as const).map((chip) => {
+              const active = activeCategory === chip.id;
+              const count = categoryCounts[chip.id];
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setActiveCategory(chip.id)}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9.5px] sm:text-[10.5px] font-bold border transition-all shrink-0 cursor-pointer ${
+                    active
+                      ? isLight
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white/15 text-white border-white/25 shadow-sm'
+                      : isLight
+                        ? 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        : 'bg-white/[0.03] text-slate-400 border-white/10 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  <span
+                    className={`text-[8.5px] sm:text-[9.5px] tabular-nums ${
+                      active ? 'opacity-80' : 'opacity-50'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div className={`flex-1 flex flex-col overflow-hidden min-h-0 ${isLight ? 'bg-slate-50' : 'bg-gradient-to-b from-[#090e17] to-slate-900/50'}`}>
+        {/* Feed body */}
+        <div
+          className={`flex-1 relative overflow-hidden min-h-0 ${
+            isLight ? 'bg-slate-50' : 'bg-gradient-to-b from-[#090f1d] to-[#070b15]'
+          }`}
+        >
           {loading ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 opacity-60">
-              <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-              <p className={`text-xs font-bold tracking-wider uppercase ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>Loading Feed...</p>
+            <div className="p-4 sm:p-6 space-y-4">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className={`rounded-2xl border p-4 space-y-2.5 animate-pulse ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-white/[0.03] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="h-4 w-20 rounded-full bg-white/10" />
+                    <div className="h-4 w-14 rounded-full bg-white/10" />
+                  </div>
+                  <div className="h-5 w-2/3 rounded bg-white/10" />
+                  <div className="h-3.5 w-full rounded bg-white/5" />
+                  <div className="h-3.5 w-4/5 rounded bg-white/5" />
+                </div>
+              ))}
             </div>
-          ) : news.length === 0 ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 opacity-50">
-              <div className={`p-6 rounded-full border-2 border-dashed ${isLight ? 'bg-slate-100 border-slate-300 text-slate-400' : 'bg-white/5 border-white/10 text-white/40'}`}>
-                <Newspaper className="w-10 h-10" />
+          ) : filteredNews.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <div
+                className={`p-4 rounded-2xl border border-dashed ${
+                  isLight
+                    ? 'bg-slate-100 border-slate-300 text-slate-400'
+                    : 'bg-white/[0.03] border-white/15 text-slate-500'
+                }`}
+              >
+                <Newspaper className="w-8 h-8" />
               </div>
-              <p className={`text-xs font-bold tracking-wider uppercase ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>You're all caught up</p>
+              <div>
+                <p className={`text-sm font-bold ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+                  {activeCategory === 'all' ? "You're all caught up" : `No ${activeCategory} updates yet`}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {activeCategory === 'all'
+                    ? 'New releases and improvements will show up here.'
+                    : 'Try switching back to All to view every release note.'}
+                </p>
+              </div>
             </div>
           ) : (
-            <ScrollableWithArrows className="absolute inset-0 w-full h-full p-4 md:p-6 lg:p-8 custom-scrollbar">
-              <div className={`relative border-l-2 ml-3 md:ml-4 pb-4 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-                <div className="space-y-6 md:space-y-10">
-                  {news.map((n) => {
+            <ScrollableWithArrows className="absolute inset-0 w-full h-full p-2.5 sm:p-5 lg:px-7 lg:py-5 custom-scrollbar">
+              <div className={`relative border-l ml-1 sm:ml-2.5 pb-4 ${isLight ? 'border-slate-200' : 'border-slate-800/90'}`}>
+                <div className="space-y-2.5 sm:space-y-4">
+                  {filteredNews.map((n) => {
+                    const postId = String(n._id || n.title);
                     const isUnread = (n.createdAt || 0) > localHighWaterMark;
+                    const category = resolveCategory(n);
+                    const catMeta = CATEGORY_META[category];
+                    const CatIcon = catMeta.icon;
+                    const version = extractVersion(n);
+
+                    const legacyVideo = n.mediaUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? n.mediaUrl : null;
+                    const videoSrc =
+                      n.media?.videoUrl ||
+                      legacyVideo ||
+                      (n.media?.imageUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? n.media.imageUrl : null);
+                    const rawImgSrc = !videoSrc ? n.media?.imageUrl || n.mediaUrl || n.media?.svgUrl || '' : '';
+                    const imgSrc = rawImgSrc && !failedMediaIds.has(postId) ? rawImgSrc : '';
+                    const hasMedia = Boolean(videoSrc || imgSrc);
+
                     return (
-                      <div key={n._id} className="relative pl-5 md:pl-8 group">
-                        <div className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-4 z-10 transition-colors ${
-                          isLight ? 'border-slate-50' : 'border-[#090e17]'
-                        } ${isUnread ? 'bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.6)]' : isLight ? 'bg-slate-300' : 'bg-slate-700'}`}>
-                          {isUnread && <span className="absolute inset-0 rounded-full animate-ping bg-blue-400 opacity-60" />}
-                        </div>
-                        <div className={`flex flex-col gap-3 p-1 md:p-2 rounded-2xl border transition-all ${
-                          isUnread 
-                            ? isLight ? 'bg-white border-blue-200 shadow-sm' : 'bg-slate-800/80 border-blue-500/40 shadow-[0_4px_20px_rgba(59,130,246,0.1)]' 
-                            : isLight ? 'bg-white border-slate-200 shadow-sm opacity-80 hover:opacity-100' : 'bg-slate-900/60 border-white/5 opacity-80 hover:opacity-100 hover:bg-slate-800/60'
-                        }`}>
-                          <div className="flex flex-col gap-1">
-                            <span className={`text-[9px] md:text-[10px] font-black uppercase tracking-widest ${isUnread ? 'text-blue-500' : isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                              {new Date(n.broadcastDate).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
-                            </span>
-                            <h3 className={`text-base md:text-xl font-black tracking-tight leading-tight ${isUnread ? (isLight ? 'text-slate-900' : 'text-white') : (isLight ? 'text-slate-700' : 'text-slate-200')}`}>
-                              {n.title}
-                            </h3>
-                          </div>
-                          
-                          {/* MEDIA RENDERING BLOCK */}
-                          {(n.media?.imageUrl || n.media?.videoUrl || n.media?.svgUrl || n.mediaUrl) && (
-                            <div className={`w-[60%] rounded-xl overflow-hidden mt-1 border ${isLight ? 'border-slate-100 bg-slate-100' : 'border-white/5 bg-black/40'}`}>
-                              {(() => {
-                                const legacyVideo = n.mediaUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? n.mediaUrl : null;
-                                const videoSrc = n.media?.videoUrl || legacyVideo || (n.media?.imageUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? n.media.imageUrl : null);
-                                
-                                if (videoSrc) {
+                      <article key={postId} className="relative pl-3.5 sm:pl-6 group">
+                        {/* Timeline node dot */}
+                        <span
+                          className={`absolute -left-[5.5px] top-3.5 sm:top-4 w-2.5 h-2.5 rounded-full ring-4 z-10 ${
+                            isLight ? 'ring-slate-50' : 'ring-[#090f1d]'
+                          } ${
+                            isUnread ? `${catMeta.dot} shadow-[0_0_10px_rgba(56,189,248,0.65)]` : isLight ? 'bg-slate-300' : 'bg-slate-700'
+                          }`}
+                        />
+
+                        <div
+                          className={`p-2.5 sm:p-4 lg:p-5 rounded-xl sm:rounded-2xl border transition-all ${
+                            hasMedia
+                              ? 'grid grid-cols-1 md:grid-cols-[minmax(260px,360px)_1fr] lg:grid-cols-[minmax(300px,420px)_1fr] gap-2.5 sm:gap-4 lg:gap-6 items-center'
+                              : 'flex flex-col gap-1.5 sm:gap-2'
+                          } ${
+                            isUnread
+                              ? isLight
+                                ? 'bg-white border-sky-200 shadow-sm'
+                                : 'bg-slate-900/90 border-sky-500/35 shadow-[0_6px_24px_rgba(14,165,233,0.1)]'
+                              : isLight
+                                ? 'bg-white/90 border-slate-200 hover:border-slate-300'
+                                : 'bg-white/[0.025] border-white/[0.08] hover:bg-white/[0.045] hover:border-white/15'
+                          }`}
+                        >
+                          {/* Optional Media — Left column on desktop, stacked above on mobile */}
+                          {hasMedia && (
+                            <div
+                              className={`relative w-full aspect-video rounded-lg sm:rounded-xl overflow-hidden border shrink-0 ${
+                                isLight ? 'border-slate-200 bg-slate-100' : 'border-white/10 bg-black/40'
+                              }`}
+                            >
+                              {videoSrc ? (
+                                (() => {
                                   const parsed = getEmbedVideoUrl(videoSrc);
-                                  if (parsed.type === 'iframe') return <iframe src={parsed.embedUrl} title={n.title} className="w-full max-h-[220px] md:max-h-[300px] border-0 object-cover pointer-events-auto" allowFullScreen />;
-                                  return <video src={parsed.embedUrl} controls playsInline className="w-full max-h-[220px] md:max-h-[300px] object-cover" />;
-                                }
-                                
-                                const imgSrc = n.media?.imageUrl || n.mediaUrl;
-                                if (imgSrc) return <img src={imgSrc} alt={n.title} className=" max-h-[120px] md:max-h-[200px] object-cover" loading="lazy" />;
-                                
-                                if (n.media?.svgUrl) return <img src={n.media?.svgUrl} alt={n.title} className="w-full max-h-[220px] md:max-h-[300px] object-contain p-2" />;
-                                
-                                return null;
-                              })()}
+                                  if (parsed.type === 'iframe') {
+                                    return (
+                                      <iframe
+                                        src={parsed.embedUrl}
+                                        title={n.title}
+                                        className="w-full h-full border-0"
+                                        allowFullScreen
+                                      />
+                                    );
+                                  }
+                                  return (
+                                    <video
+                                      src={parsed.embedUrl}
+                                      controls
+                                      playsInline
+                                      className="w-full h-full object-cover"
+                                    />
+                                  );
+                                })()
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxImage({ url: imgSrc, title: n.title })}
+                                  className="group/img relative w-full h-full block cursor-zoom-in"
+                                  aria-label={`Expand image for ${n.title}`}
+                                >
+                                  <img
+                                    src={imgSrc}
+                                    alt={n.title}
+                                    loading="lazy"
+                                    onError={() =>
+                                      setFailedMediaIds((prev) => {
+                                        const next = new Set(prev);
+                                        next.add(postId);
+                                        return next;
+                                      })
+                                    }
+                                    className="w-full h-full object-cover transition-transform duration-300 group-hover/img:scale-[1.02]"
+                                  />
+                                  <span className="absolute right-2 bottom-2 p-1.5 rounded-lg bg-black/60 text-white/80 opacity-0 group-hover/img:opacity-100 transition-opacity backdrop-blur-sm">
+                                    <Maximize2 className="w-3.5 h-3.5" />
+                                  </span>
+                                </button>
+                              )}
                             </div>
                           )}
 
-                          <div 
-                            className={`text-xs md:text-sm leading-relaxed mt-1 
-                              [&>p]:mb-2 [&>ul]:list-disc [&>ul]:ml-4 [&>ul]:mb-2 [&>ol]:list-decimal [&>ol]:ml-4 [&>ol]:mb-2 
-                              ${isLight ? 'text-slate-600 [&>a]:text-blue-600 [&>strong]:text-slate-900' : 'text-slate-300 [&>a]:text-blue-400 [&>strong]:text-white'}
-                              [&>a]:underline font-medium`}
-                            dangerouslySetInnerHTML={{ __html: n.content }} 
-                          />
+                          {/* Info column — Right side on desktop when media exists, full width otherwise */}
+                          <div className="flex flex-col gap-1.5 sm:gap-2 min-w-0">
+                            {/* Meta pills row */}
+                            <div className="flex items-center flex-wrap gap-1 sm:gap-1.5">
+                              <span
+                                className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider px-1.5 sm:px-2 py-0.5 rounded-md border ${
+                                  isLight
+                                    ? 'bg-slate-100 border-slate-200 text-slate-600'
+                                    : 'bg-white/[0.05] border-white/10 text-slate-300'
+                                }`}
+                              >
+                                {formatDate(n.broadcastDate)}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-md border ${
+                                  isLight ? catMeta.pillLight : catMeta.pillDark
+                                }`}
+                              >
+                                <CatIcon className="w-2.5 h-2.5" />
+                                {catMeta.label}
+                              </span>
+                              {version && (
+                                <span
+                                  className={`text-[9px] sm:text-[10px] font-mono font-bold px-1.5 sm:px-2 py-0.5 rounded-md border ${
+                                    isLight
+                                      ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                                      : 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
+                                  }`}
+                                >
+                                  {version}
+                                </span>
+                              )}
+                              {isUnread && (
+                                <span className="ml-auto text-[8.5px] sm:text-[9px] font-black uppercase tracking-widest text-sky-400">
+                                  New
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Title */}
+                            <h3
+                              className={`text-[13px] sm:text-base lg:text-[17px] font-extrabold tracking-tight leading-snug ${
+                                isLight ? 'text-slate-900' : 'text-white'
+                              }`}
+                            >
+                              {n.title}
+                            </h3>
+
+                            {/* Body */}
+                            <div
+                              className={`text-[11.5px] sm:text-[13px] lg:text-[13.5px] leading-relaxed break-words
+                                [&>p]:mb-1 [&>p:last-child]:mb-0
+                                [&>ul]:list-disc [&>ul]:ml-4 [&>ul]:space-y-0.5 [&>ul]:sm:space-y-1 [&>ul]:my-1
+                                [&>ol]:list-decimal [&>ol]:ml-4 [&>ol]:space-y-0.5 [&>ol]:sm:space-y-1 [&>ol]:my-1
+                                [&>a]:underline
+                                ${
+                                  isLight
+                                    ? 'text-slate-600 [&>a]:text-sky-600 [&>strong]:text-slate-900 [&>b]:text-slate-900'
+                                    : 'text-slate-300/90 [&>a]:text-sky-400 [&>strong]:text-white [&>b]:text-white'
+                                }`}
+                              dangerouslySetInnerHTML={{ __html: n.content }}
+                            />
+                          </div>
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
                 </div>
@@ -354,47 +741,67 @@ export default function NewsModal() {
           )}
         </div>
 
-        <div className={`mt-auto shrink-0 relative border-t ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/95 border-white/10'}`}>
+        {/* Footer */}
+        <div
+          className={`mt-auto shrink-0 relative border-t ${
+            isLight ? 'bg-white border-slate-200' : 'bg-[#0c1426]/95 border-slate-800/90'
+          }`}
+        >
           {showWarning && (
-            <div className={`absolute bottom-[100%] left-0 w-full p-2.5 border-t backdrop-blur-md flex items-center justify-center gap-2 animate-in slide-in-from-bottom-2 fade-in ${isLight ? 'bg-amber-100 border-amber-200' : 'bg-amber-500/20 border-amber-500/30'}`}>
-              <ShieldAlert className={`w-4 h-4 animate-bounce ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
-              <span className={`text-[10px] md:text-xs font-bold uppercase tracking-widest ${isLight ? 'text-amber-800' : 'text-amber-200'}`}>Please read updates before closing</span>
+            <div
+              className={`absolute bottom-full left-0 w-full p-2 border-t backdrop-blur-md flex items-center justify-center gap-2 animate-in slide-in-from-bottom-2 fade-in ${
+                isLight ? 'bg-amber-100 border-amber-200' : 'bg-amber-500/20 border-amber-500/30'
+              }`}
+            >
+              <ShieldAlert className={`w-3.5 h-3.5 ${isLight ? 'text-amber-600' : 'text-amber-400'}`} />
+              <span className={`text-[10.5px] font-bold uppercase tracking-wider ${isLight ? 'text-amber-800' : 'text-amber-200'}`}>
+                Please read updates before closing
+              </span>
             </div>
           )}
-          <div className="p-3 md:p-4 flex flex-col sm:flex-row justify-between items-center gap-3">
-            <div className="flex items-center">
+          <div className="px-3 sm:px-5 py-2 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center min-w-0">
               {!showWarning && isAutoOpened && timeLeft > 0 ? (
-                <div className={`text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border ${isLight ? 'text-slate-600 bg-slate-100 border-slate-200' : 'text-slate-400 bg-white/5 border-white/10'}`}>
+                <div
+                  className={`text-[10.5px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
+                    isLight
+                      ? 'text-slate-600 bg-slate-100 border-slate-200'
+                      : 'text-slate-300 bg-white/5 border-white/10'
+                  }`}
+                >
                   <Clock className="w-3.5 h-3.5" /> Unlocks in {timeLeft}s
                 </div>
               ) : (
-                <span className={`text-[10px] font-black uppercase tracking-widest hidden sm:block ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
-                  You are up to date
+                <span className={`text-[10.5px] font-semibold hidden sm:block ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {filteredNews.length} update{filteredNews.length === 1 ? '' : 's'} shown
                 </span>
               )}
             </div>
+
             {unreadCount > 0 ? (
               <button
+                type="button"
                 onClick={() => handleAttemptClose(() => handleMarkAsRead())}
                 disabled={marking || (isAutoOpened && timeLeft > 0)}
-                className={`w-full sm:w-auto px-6 py-3 md:py-3.5 rounded-xl text-[11px] md:text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-md
-                  ${marking || (isAutoOpened && timeLeft > 0) 
-                    ? isLight ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed' 
-                    : 'bg-blue-600 hover:bg-blue-500 text-white shadow-[0_4px_15px_rgba(37,99,235,0.3)] active:scale-95 cursor-pointer'
-                  }`}
+                className={`px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isLight
+                    ? 'bg-sky-600 hover:bg-sky-500 text-white'
+                    : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-[0_4px_16px_rgba(14,165,233,0.3)]'
+                }`}
               >
-                {marking ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                {marking ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} strokeWidth={2.75} />}
                 {marking ? 'Syncing...' : 'Mark as Read & Close'}
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => handleAttemptClose(() => toggleNews())}
                 disabled={isAutoOpened && timeLeft > 0}
-                className={`w-full sm:w-auto px-6 py-3 md:py-3.5 rounded-xl text-[11px] md:text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all
-                  ${(isAutoOpened && timeLeft > 0)
-                    ? isLight ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
-                    : isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 active:scale-95 cursor-pointer' : 'bg-white/10 hover:bg-white/20 text-white border border-white/20 active:scale-95 cursor-pointer'
-                  }`}
+                className={`px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isLight
+                    ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                    : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                }`}
               >
                 Close
               </button>
@@ -402,7 +809,44 @@ export default function NewsModal() {
           </div>
         </div>
       </div>
+
+      {/* Image preview lightbox */}
+      {lightboxImage && (
+        <div
+          data-portal-modal="true"
+          data-desktop-interactive="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxImage(null);
+          }}
+          className={`fixed inset-0 z-[100010] flex items-center justify-center p-2 sm:p-4 ${
+            isOverlayRoute ? 'bg-black/60' : 'bg-black/80 backdrop-blur-sm'
+          }`}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-5xl w-full rounded-2xl border border-white/15 bg-slate-950 p-2.5 sm:p-3 flex flex-col gap-2 shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-white/90 truncate">{lightboxImage.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close image preview"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              className="w-full max-h-[76vh] object-contain rounded-xl"
+            />
+          </div>
+        </div>
+      )}
     </div>,
-    document.body
+    document.body,
   );
 }

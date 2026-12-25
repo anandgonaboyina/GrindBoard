@@ -47,7 +47,31 @@ function clampVolume(rawVolume: number | null | undefined): number {
   const v =
     rawVolume === undefined || rawVolume === null || Number.isNaN(rawVolume) ? 1 : rawVolume;
   const scaled = v > 1 ? v / 100 : v;
-  return Math.max(0.05, Math.min(1, scaled));
+  const linear = Math.max(0, Math.min(1, scaled));
+  if (linear <= 0) return 0;
+  // Perceptual (quadratic) curve matching YouTube-style volume control:
+  // 10% -> 0.01, 20% -> 0.04, 50% -> 0.25, 100% -> 1.0 (0% = true mute).
+  return linear * linear;
+}
+
+/** Updates currently playing alarm/chime/preview audio volume immediately (no restart). */
+export function updateLiveAudioVolume(rawVolume: number | null | undefined): void {
+  if (typeof window === 'undefined') return;
+  const s = getSingleton();
+  const baseVol = clampVolume(rawVolume);
+  const effectiveVol =
+    s.activeKind === 'interval-timer' || s.activeKind === 'interval-stopwatch'
+      ? baseVol * 0.65
+      : baseVol;
+
+  if (s.audioEl) {
+    s.audioEl.volume = effectiveVol;
+    s.audioEl.muted = effectiveVol <= 0.0001;
+  }
+
+  if (s.usingNativeAudio && isTauriDesktop()) {
+    void tauriInvoke('set_alarm_volume', { volume: effectiveVol }).catch(() => {});
+  }
 }
 
 interface AlarmSingletonState {
@@ -282,6 +306,7 @@ function stopSynth(): void {
 }
 
 function triggerSingleSynthChime(vol: number): void {
+  if (vol <= 0.0001) return;
   const ctx = getOrCreateAudioContext();
   if (!ctx) return;
 
@@ -296,7 +321,7 @@ function triggerSingleSynthChime(vol: number): void {
         osc.frequency.setValueAtTime(f, now + idx * 0.11);
         gain.gain.setValueAtTime(0.001, now + idx * 0.11);
         gain.gain.exponentialRampToValueAtTime(
-          Math.max(0.08, vol * 0.35),
+          Math.max(0.002, vol * 0.35),
           now + idx * 0.11 + 0.02,
         );
         gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.45);
@@ -613,6 +638,10 @@ export async function startAlarmLoop(opts: {
   s.alarmOwner = opts.source ?? 'timer';
 
   const vol = clampVolume(opts.volume);
+  if (vol <= 0.0001) {
+    stopSingletonPlayback('startAlarmLoop_muted');
+    return;
+  }
   const srcUrl = await resolvePlayableUrlSyncOrAsync(opts.soundUrl, token);
   if (!srcUrl || token !== s.token) return;
 
@@ -667,6 +696,10 @@ export async function playIntervalChime(opts: {
   s.activeKind = opts.channel === 'stopwatch' ? 'interval-stopwatch' : 'interval-timer';
 
   const vol = clampVolume(opts.volume) * 0.65;
+  if (vol <= 0.0001) {
+    stopSingletonPlayback('playIntervalChime_muted');
+    return;
+  }
   const srcUrl = await resolvePlayableUrlSyncOrAsync(opts.soundUrl, token);
   if (!srcUrl || token !== s.token) return;
 
@@ -719,6 +752,11 @@ export async function startPreviewAudio(opts: {
   s.alarmOwner = null;
 
   const vol = clampVolume(opts.volume);
+  if (vol <= 0.0001) {
+    stopSingletonPlayback('startPreviewAudio_muted');
+    opts.onEnded?.();
+    return;
+  }
   const srcUrl = await resolvePlayableUrlSyncOrAsync(opts.soundUrl, token);
   if (!srcUrl || token !== s.token) return;
 

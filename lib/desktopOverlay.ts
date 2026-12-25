@@ -41,6 +41,7 @@ export interface OverlayDashboardSnapshot {
   stopwatchPausedSecs: number;
   isAlarmPlaying: boolean;
   isIntervalRinging: boolean;
+  intervalSpanMins?: number | null;
   todayMins: number;
   isHidden: boolean;
   isPanicHidden: boolean;
@@ -118,6 +119,7 @@ export type OverlayCommand =
   | { type: 'IDLE_STATE_UPDATED'; snapshot: any }
   | { type: 'QUOTE_PROMPT_UPDATED'; prompt: any }
   | { type: 'CONTINUE_INTERVAL_QUOTE'; channel?: 'timer' | 'stopwatch' }
+  | { type: 'SET_ALARM_VOLUME'; volume: number }
   | { type: 'SQUEEZE_IDLE_OVERLAY'; mins?: number; ts?: number }
   | { type: 'IDLE_SQUEEZE_ANIM'; ts: number }
   | { type: 'IDLE_START_FOCUS'; mins?: number }

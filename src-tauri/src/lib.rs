@@ -388,6 +388,17 @@ mod native_alarm_audio {
         Err(format!("Unsupported or uncached sound asset: {sound_url}"))
     }
 
+    pub fn set_alarm_volume(app: &AppHandle, volume: f32) {
+        let clamped = if volume.is_nan() { 1.0 } else { volume.clamp(0.0, 1.0) };
+        if let Some(state) = app.try_state::<NativeAlarmState>() {
+            if let Ok(guard) = state.active_sink.lock() {
+                if let Some(sink) = guard.as_ref() {
+                    sink.set_volume(clamped);
+                }
+            }
+        }
+    }
+
     pub fn stop_alarm_with_reason(app: &AppHandle, _reason: &str) {
         if let Some(state) = app.try_state::<NativeAlarmState>() {
             state.generation.fetch_add(1, Ordering::SeqCst);
@@ -542,7 +553,7 @@ mod native_alarm_audio {
         } else {
             volume
         };
-        let clamped_vol = scaled.clamp(0.05, 1.0);
+        let clamped_vol = scaled.clamp(0.0, 1.0);
 
         let state = app.state::<NativeAlarmState>();
         let my_gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -550,6 +561,9 @@ mod native_alarm_audio {
             if let Some(prev) = guard.take() {
                 prev.stop();
             }
+        }
+        if clamped_vol <= 0.0001 {
+            return Ok(true);
         }
 
         let gen_ref = Arc::clone(&state.generation);
@@ -844,7 +858,7 @@ mod win_wallpaper {
 
     static HOOK_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
-    static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+    pub(crate) static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static RENDER_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static PROGMAN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
     static OVERLAY_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
@@ -2847,7 +2861,22 @@ mod win_wallpaper {
                     let _ = app_handle.run_on_main_thread(move || {
                         if WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed) {
                             if let Some(main_win) = app_clone.get_webview_window("main") {
-                                let _ = attach_window_to_workerw(&app_clone, &main_win);
+                                // Only re-parent/re-attach if explorer restarted or main actually lost WorkerW / visibility.
+                                // Avoids churning a healthy Win11 24H2 WebView2 child window on brief >3s pauses.
+                                let needs_reattach = explorer_restarted
+                                    || main_win
+                                        .hwnd()
+                                        .ok()
+                                        .map(|h| unsafe { main_needs_workerw_reattach(HWND(h.0 as *mut std::ffi::c_void)) })
+                                        .unwrap_or(true);
+                                if needs_reattach {
+                                    crate::sleep_log(&format!("[main] reattaching to WorkerW ({reason})"));
+                                    let _ = attach_window_to_workerw(&app_clone, &main_win);
+                                } else if let Ok(raw) = main_win.hwnd() {
+                                    unsafe {
+                                        let _ = InvalidateRect(Some(HWND(raw.0 as *mut std::ffi::c_void)), None, false);
+                                    }
+                                }
                             }
                         }
                         let _ = reconcile_overlay_window(&app_clone, true);
@@ -2867,6 +2896,64 @@ mod win_wallpaper {
                         let app_clone = app_handle.clone();
                         let _ = app_handle.run_on_main_thread(move || {
                             reassert_overlay_topmost(&app_clone, reason);
+                        });
+                    }
+                }
+
+                // Periodic main desktop health check (never leave stray unresponsive overlays if main dies/detaches)
+                let health_due = if ov_active {
+                    tick_count % 120 == 0 // ~2s
+                } else {
+                    tick_count % 6 == 0 // ~2.1s
+                };
+                if health_due && !SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) && !crate::APP_QUITTING.load(Ordering::Relaxed) {
+                    let main_alive = !main_hwnd.is_invalid() && unsafe { IsWindow(Some(main_hwnd)).as_bool() };
+                    let main_detached_or_hidden = if main_alive && attached {
+                        unsafe { main_needs_workerw_reattach(main_hwnd) }
+                    } else {
+                        false
+                    };
+                    if !main_alive || main_detached_or_hidden {
+                        let app_heal = app_handle.clone();
+                        let _ = app_handle.run_on_main_thread(move || {
+                            if SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) || crate::APP_QUITTING.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            if let Some(main_win) = app_heal.get_webview_window("main") {
+                                if WALLPAPER_ATTACHED_FLAG.load(Ordering::Relaxed) {
+                                    let needs = main_win
+                                        .hwnd()
+                                        .ok()
+                                        .map(|h| unsafe { main_needs_workerw_reattach(HWND(h.0 as *mut std::ffi::c_void)) })
+                                        .unwrap_or(true);
+                                    if needs {
+                                        crate::sleep_log("[main] detached or hidden from WorkerW; reattaching");
+                                        let _ = attach_window_to_workerw(&app_heal, &main_win);
+                                    }
+                                }
+                            } else {
+                                // Main window truly disappeared while NOT sleeping: hide stray overlays immediately & recover
+                                let was_ready = DASHBOARD_READY.swap(false, Ordering::SeqCst);
+                                if was_ready {
+                                    OVERLAY_HAS_OPEN_MODALS.store(false, Ordering::SeqCst);
+                                    let _ = crate::reconcile_overlay_window(&app_heal, true);
+                                    crate::sleep_log("[main] missing while not sleeping; cleared DASHBOARD_READY & hid stray overlay");
+                                }
+                                static LAST_RECOVER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                                let now_ms = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0);
+                                let prev_ms = LAST_RECOVER_MS.load(Ordering::Relaxed);
+                                if now_ms.saturating_sub(prev_ms) > 15_000 {
+                                    LAST_RECOVER_MS.store(now_ms, Ordering::SeqCst);
+                                    crate::sleep_log("[main] auto-recreating missing main dashboard window");
+                                    let app_rec = app_heal.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        crate::recreate_main_after_sleep(&app_rec, false);
+                                    });
+                                }
+                            }
                         });
                     }
                 }
@@ -3014,6 +3101,22 @@ mod win_wallpaper {
         }
     }
 
+    unsafe fn main_needs_workerw_reattach(hwnd: HWND) -> bool {
+        if hwnd.is_invalid() || !IsWindow(Some(hwnd)).as_bool() {
+            return true;
+        }
+        if !IsWindowVisible(hwnd).as_bool() {
+            return true;
+        }
+        match GetParent(hwnd) {
+            Ok(parent) if !parent.is_invalid() => {
+                let cls = get_window_class(parent);
+                !matches!(cls.as_str(), "WorkerW" | "Progman")
+            }
+            _ => true,
+        }
+    }
+
     pub fn attach_window_to_workerw(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
         let raw_hwnd = window
             .hwnd()
@@ -3079,9 +3182,8 @@ mod win_wallpaper {
                 SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
             )
             .map_err(|e| format!("SetWindowPos on WorkerW failed: {e}"))?;
+            let _ = InvalidateRect(Some(hwnd), None, false);
         }
-
-        let _ = window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
 
         Ok(())
     }
@@ -7523,15 +7625,24 @@ fn recreate_main_after_sleep(app: &AppHandle, reset_to_login: bool) {
     .data_directory(data_dir)
     .additional_browser_args(WEBVIEW_BROWSER_ARGS)
     .initialization_script(&init_script)
+    .on_page_load(|window, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+            native_alarm_audio::stop_alarm_with_reason(window.app_handle(), "main_page_load");
+        }
+    })
     .build()
     {
         Ok(main_window) => {
             win_wallpaper::configure_webview_defaults(&main_window, false);
             let _ = main_window.set_position(PhysicalPosition::new(mon_x, mon_y));
             let _ = main_window.set_size(PhysicalSize::new(mon_w as u32, mon_h as u32));
+            #[cfg(target_os = "windows")]
+            if let Ok(raw_hwnd) = main_window.hwnd() {
+                win_wallpaper::MAIN_HWND_RAW.store(raw_hwnd.0 as isize, Ordering::SeqCst);
+            }
             if want_wallpaper_mode {
                 if let Err(err) = win_wallpaper::attach_window_to_workerw(app, &main_window) {
-                    eprintln!("[sleep] WorkerW reattach failed: {err}");
+                    sleep_log(&format!("[sleep] WorkerW reattach failed: {err}"));
                 }
             }
             // Re-apply active Desktop Interactivity & Desktop Icons state after Sleep -> Unlock
@@ -7550,10 +7661,10 @@ fn recreate_main_after_sleep(app: &AppHandle, reset_to_login: bool) {
             if !reset_to_login {
                 let _ = reconcile_overlay_window(app, true);
             }
-            eprintln!("[sleep] dashboard recreated (reset={reset_to_login}, wallpaper={want_wallpaper_mode})");
+            sleep_log(&format!("[sleep] dashboard recreated (reset={reset_to_login}, wallpaper={want_wallpaper_mode})"));
         }
         Err(err) => {
-            eprintln!("[sleep] dashboard recreate FAILED: {err}");
+            sleep_log(&format!("[sleep] dashboard recreate FAILED: {err}"));
         }
     }
 }
@@ -7692,6 +7803,10 @@ fn delete_app_icon_cache(path: String) {
 #[tauri::command]
 fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
     let _guard = sleep_transition_mutex().lock().map_err(|e| e.to_string())?;
+    let was_active = win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed);
+    if active && was_active && native_sleep::NATIVE_CONTROLS_HWND.load(Ordering::Relaxed) != 0 {
+        return Ok(());
+    }
     sleep_log(&format!("[sleep] enter active={active}"));
     win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(active, Ordering::SeqCst);
     if let Some(wm_state) = app.try_state::<WallpaperModeState>() {
@@ -8228,6 +8343,11 @@ fn play_alarm_sound(
 }
 
 #[tauri::command]
+fn set_alarm_volume(app: AppHandle, volume: f32) {
+    native_alarm_audio::set_alarm_volume(&app, volume);
+}
+
+#[tauri::command]
 fn stop_alarm_sound(app: AppHandle, reason: Option<String>) {
     native_alarm_audio::stop_alarm_with_reason(
         &app,
@@ -8308,6 +8428,7 @@ pub fn run() {
             set_file_dialog_active,
             set_overlay_drag_lock,
             play_alarm_sound,
+            set_alarm_volume,
             stop_alarm_sound,
             show_idle_overlay,
             reveal_idle_overlay,

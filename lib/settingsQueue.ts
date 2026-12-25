@@ -276,7 +276,7 @@ const KNOWN_SETTING_DEFAULTS: Record<string, any> = {
   idleOverlayEnabled: false,
   timerCompleteQuoteEnabled: false,
   intervalQuoteEnabled: false,
-  alarmVolume: 1,
+  alarmVolume: 0.8,
   soundEffectVolume: 0.5,
   dashboardScale: 1,
   mobileDashboardScale: 1,

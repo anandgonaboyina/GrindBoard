@@ -6,7 +6,7 @@ import { useNoteStore } from '@/store/noteStore';
 import { useTaskStore } from '@/store/taskStore';
 import { useTimetableStore } from '@/store/timetableStore';
 import { getLocalDateString } from '@/utils/date';
-import { attachGlobalAudioUnlockListeners, forceStopNativeTauriAudio, stopAlarmPlayback, stopIntervalChime } from '@/lib/alarmAudio';
+import { attachGlobalAudioUnlockListeners, forceStopNativeTauriAudio, stopAlarmPlayback, stopIntervalChime, updateLiveAudioVolume } from '@/lib/alarmAudio';
 import { getDeviceId } from '@/utils/deviceId';
 import { forcePushTimerState, rehydrateDashboardFromLocalOnly } from '@/store/dashboardStore/sync';
 import { isTargetCompletedOn, isTargetScheduledForDate } from '@/lib/grindBotEngine';
@@ -48,6 +48,14 @@ function buildSnapshot(): OverlayDashboardSnapshot {
     (t) => isTargetScheduledForDate(t, today) && !isTargetCompletedOn(t, today),
   ).length;
 
+  const isTimerIntervalRinging = Boolean(st.isTimerIntervalRinging);
+  const isStopwatchIntervalRinging = Boolean(st.isStopwatchIntervalRinging);
+  const intervalSpanMins = isTimerIntervalRinging
+    ? (st.activeTaskId ? st.taskIntervalAlertMins || 5 : st.timerIntervalMins || 5)
+    : isStopwatchIntervalRinging
+      ? st.stopwatchIntervalMins || 5
+      : null;
+
   return {
     timerEndAt: st.timerEndAt ?? null,
     timerPausedLeft: st.timerPausedLeft ?? null,
@@ -55,7 +63,8 @@ function buildSnapshot(): OverlayDashboardSnapshot {
     stopwatchStartTime: st.stopwatchStartTime ?? null,
     stopwatchPausedSecs: pausedSw,
     isAlarmPlaying: Boolean(st.isAlarmPlaying),
-    isIntervalRinging: Boolean(st.isTimerIntervalRinging || st.isStopwatchIntervalRinging),
+    isIntervalRinging: isTimerIntervalRinging || isStopwatchIntervalRinging,
+    intervalSpanMins,
     todayMins,
     isHidden: Boolean(st.isHidden),
     isPanicHidden: Boolean(st.isPanicHidden),
@@ -114,6 +123,10 @@ export default function OverlaySyncBridge({
   const timerIntervalMins = useDashboardStore((s) => s.timerIntervalMins);
   const isStopwatchIntervalEnabled = useDashboardStore((s) => s.isStopwatchIntervalEnabled);
   const stopwatchIntervalMins = useDashboardStore((s) => s.stopwatchIntervalMins);
+  const isTimerIntervalRinging = useDashboardStore((s) => s.isTimerIntervalRinging);
+  const isStopwatchIntervalRinging = useDashboardStore((s) => s.isStopwatchIntervalRinging);
+  const activeTaskId = useDashboardStore((s) => s.activeTaskId);
+  const taskIntervalAlertMins = useDashboardStore((s) => s.taskIntervalAlertMins);
   const isAlarmPlaying = useDashboardStore((s) => s.isAlarmPlaying);
   const history = useDashboardStore((s) => s.history);
   const isHidden = useDashboardStore((s) => s.isHidden);
@@ -139,6 +152,10 @@ export default function OverlaySyncBridge({
     timerIntervalMins,
     isStopwatchIntervalEnabled,
     stopwatchIntervalMins,
+    isTimerIntervalRinging,
+    isStopwatchIntervalRinging,
+    activeTaskId,
+    taskIntervalAlertMins,
     isAlarmPlaying,
     history,
     isHidden,
@@ -205,6 +222,19 @@ export default function OverlaySyncBridge({
           if (!ch || ch === 'stopwatch') {
             st.setIsStopwatchIntervalRinging(false);
             stopIntervalChime('stopwatch');
+          }
+          if (!st.isAlarmPlaying) {
+            forceStopNativeTauriAudio('CONTINUE_INTERVAL_QUOTE');
+          }
+          break;
+        }
+        case 'SET_ALARM_VOLUME': {
+          const nextVol = typeof msg.volume === 'number' && Number.isFinite(msg.volume)
+            ? Math.max(0, Math.min(1, msg.volume))
+            : 1;
+          updateLiveAudioVolume(nextVol);
+          if (Math.abs((st.alarmVolume ?? 1) - nextVol) > 0.001) {
+            st.setAlarmVolume(nextVol);
           }
           break;
         }

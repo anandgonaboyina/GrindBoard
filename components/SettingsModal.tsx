@@ -38,7 +38,7 @@ const TAB_LABELS: Record<string, string> = {
   companion: 'Companion',
   wallpaper: 'Wallpapers',
   quotes: 'Quote Settings',
-  sound: 'Sound Settings',
+  sound: 'Alarms & Audio',
   focus: 'Focus / Peek',
   data: 'Data & Backup',
   connect: 'Connect & Ranks',
@@ -326,7 +326,7 @@ export default function SettingsModal() {
       ),
     },
     sound: {
-      title: 'Sound Settings',
+      title: 'Alarms & Audio',
       content: (
         <div className="space-y-3 text-sm text-white/80 pb-2">
           <p className="text-[11px] leading-relaxed">
@@ -527,7 +527,7 @@ export default function SettingsModal() {
                 : 'text-slate-400 hover:bg-white/5 hover:text-white border border-transparent'
             }`}
           >
-            <Bell className="w-4 h-4 shrink-0" /> Sound Settings
+            <Bell className="w-4 h-4 shrink-0" /> Alarms &amp; Audio
           </button>
 
           <button

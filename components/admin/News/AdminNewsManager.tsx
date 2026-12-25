@@ -10,6 +10,8 @@ export interface NewsPost {
   title: string;
   content: string;
   broadcastDate: string;
+  category?: 'feature' | 'improvement' | 'fix';
+  version?: string;
   media?: {
     imageUrl?: string;
     videoUrl?: string;
@@ -207,7 +209,7 @@ export default function AdminNewsManager() {
     }
   };
 
-  const openNewPost = () => { setCurrentPost({ broadcastDate: getLocalDateString(), media: {} }); setIsEditing(true); };
+  const openNewPost = () => { setCurrentPost({ broadcastDate: getLocalDateString(), category: 'improvement', version: '', media: {} }); setIsEditing(true); };
 
   // --- Filtering & Sorting Logic ---
   const filteredPosts = posts.filter(post => {
@@ -307,11 +309,41 @@ export default function AdminNewsManager() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div className="flex flex-col gap-2 md:col-span-2">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Headline *</label>
-                    <input type="text" value={currentPost.title || ''} onChange={e => setCurrentPost({ ...currentPost, title: e.target.value })} className="bg-black/40 border border-slate-700 rounded-xl px-4 py-3 text-sm md:text-base text-white font-bold outline-none focus:border-blue-500 transition-all w-full placeholder:text-slate-600" placeholder="e.g., v3.0: The Performance Update" />
+                    <input type="text" value={currentPost.title || ''} onChange={e => setCurrentPost({ ...currentPost, title: e.target.value })} className="bg-black/40 border border-slate-700 rounded-xl px-4 py-3 text-sm md:text-base text-white font-bold outline-none focus:border-blue-500 transition-all w-full placeholder:text-slate-600" placeholder="e.g., v4.2.0: Sleep Screen & Modal Upgrade" />
                   </div>
                   <div className="flex flex-col gap-2">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1.5"><CalendarIcon size={12} /> Go-Live Date *</label>
                     <input type="date" value={currentPost.broadcastDate || ''} onChange={e => setCurrentPost({ ...currentPost, broadcastDate: e.target.value })} className="bg-black/40 border border-slate-700 rounded-xl px-4 py-3 text-sm md:text-base text-white font-medium outline-none focus:border-blue-500 transition-all w-full [color-scheme:dark]" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="flex flex-col gap-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Category (Optional)</label>
+                    <div className="flex items-center gap-2">
+                      {(['feature', 'improvement', 'fix'] as const).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setCurrentPost({ ...currentPost, category: cat })}
+                          className={`flex-1 py-2 rounded-xl text-xs font-bold capitalize border transition-all cursor-pointer ${
+                            currentPost.category === cat
+                              ? cat === 'feature'
+                                ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                                : cat === 'improvement'
+                                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                  : 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                              : 'bg-black/40 border-slate-700 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Version Tag (Optional)</label>
+                    <input type="text" value={currentPost.version || ''} onChange={e => setCurrentPost({ ...currentPost, version: e.target.value })} className="bg-black/40 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white font-mono outline-none focus:border-blue-500 transition-all w-full placeholder:text-slate-600" placeholder="e.g., v4.2.0" />
                   </div>
                 </div>
 
@@ -321,9 +353,21 @@ export default function AdminNewsManager() {
                 </div>
 
                 <div className="bg-slate-800/30 p-5 rounded-2xl border border-slate-700/50 flex flex-col gap-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Media Attachments</h4>
-                    <span className="text-[9px] font-bold text-slate-500 uppercase">Provide URL OR Upload directly</span>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Media Attachments (Optional)</h4>
+                    <div className="flex items-center gap-2">
+                      {(currentPost.media?.imageUrl || currentPost.media?.videoUrl || currentPost.media?.svgUrl) ? (
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPost({ ...currentPost, media: {}, cloudinaryPublicId: '' })}
+                          className="text-[10px] font-bold text-rose-300 hover:text-rose-200 underline cursor-pointer"
+                        >
+                          Remove media (text-first)
+                        </button>
+                      ) : (
+                        <span className="text-[9.5px] font-semibold text-slate-500">Leave empty for a clean text-first card</span>
+                      )}
+                    </div>
                   </div>
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

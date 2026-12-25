@@ -686,6 +686,8 @@ export default function OverlayPage() {
             overlayStopwatchStartTime={snapshot.stopwatchStartTime}
             overlayStopwatchPausedSecs={snapshot.stopwatchPausedSecs}
             overlayAlarmPlaying={snapshot.isAlarmPlaying}
+            overlayIntervalRinging={snapshot.isIntervalRinging}
+            overlayIntervalSpanMins={snapshot.intervalSpanMins ?? null}
             onExpandChange={setIsPillExpanded}
             onDragStateChange={setIsPillDragging}
             onDragPreviewChange={setPillDragPreview}
