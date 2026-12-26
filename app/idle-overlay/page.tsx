@@ -52,10 +52,6 @@ export default function IdleOverlayRoutePage() {
     };
   }, []);
 
-  if (!mounted) {
-    return <div className="w-screen h-screen bg-transparent" />;
-  }
-
   const hideNativeWithRetry = () => {
     if (!isTauriDesktop()) return;
     void tauriInvoke('hide_idle_overlay').catch(() => {
@@ -64,6 +60,18 @@ export default function IdleOverlayRoutePage() {
       }, 150);
     });
   };
+
+  // Self-heal: if neither an idle alert nor a quote prompt is active, never remain visible in Tauri.
+  useEffect(() => {
+    if (!mounted || !isTauriDesktop()) return;
+    if (!shouldShowNativeIdleOrQuoteWindow()) {
+      hideNativeWithRetry();
+    }
+  }, [mounted, idleState.phase, idleState.updatedAt, quotePrompt]);
+
+  if (!mounted) {
+    return <div className="w-screen h-screen bg-transparent" />;
+  }
 
   const handleSqueeze = (customMins?: number) => {
     const cfg = readIdleConfigSnapshot();

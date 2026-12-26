@@ -408,13 +408,58 @@ export function formatCountdownBrief(remainingMs: number): string {
   return `${mins}m`;
 }
 
-export function getTargetSpentToday(target: GrindTarget, dateKey: string): number {
-  return Math.max(0, Number(target.focusSpentByDate?.[dateKey]) || 0);
+export interface ActiveQuestTimerSnapshot {
+  activeTaskId: string | null;
+  timerInitialMins: number | null;
+  timerEndAt: number | null;
+  timerPausedLeft: number | null;
+  timerLastSavedChunks: number;
 }
 
-export function getTargetRemainingToday(target: GrindTarget, dateKey: string): number {
+/**
+ * Returns unsaved whole minutes elapsed on the currently running or paused timer
+ * for `targetId`, closing the 5-minute chunk-save gap without extra DB writes.
+ */
+export function getLiveTargetUnsavedMins(
+  targetId: string,
+  timer: ActiveQuestTimerSnapshot | null | undefined,
+  nowMs = Date.now()
+): number {
+  if (!timer || !timer.activeTaskId || timer.activeTaskId !== targetId) return 0;
+  const initMins = Number(timer.timerInitialMins) || 0;
+  if (initMins <= 0) return 0;
+
+  let remainingSecs: number | null = null;
+  if (typeof timer.timerEndAt === 'number' && timer.timerEndAt > 0) {
+    remainingSecs = Math.max(0, Math.floor((timer.timerEndAt - nowMs) / 1000));
+  } else if (typeof timer.timerPausedLeft === 'number' && timer.timerPausedLeft >= 0) {
+    remainingSecs = Math.floor(timer.timerPausedLeft);
+  }
+  if (remainingSecs === null) return 0;
+
+  const totalElapsedSecs = Math.max(0, initMins * 60 - remainingSecs);
+  const savedSecs = Math.max(0, (Number(timer.timerLastSavedChunks) || 0) * 300);
+  const unsavedSecs = Math.max(0, totalElapsedSecs - savedSecs);
+  return Math.floor(unsavedSecs / 60);
+}
+
+export function getTargetSpentToday(
+  target: GrindTarget,
+  dateKey: string,
+  liveExtraMins = 0
+): number {
+  const saved = Math.max(0, Number(target.focusSpentByDate?.[dateKey]) || 0);
+  const extra = Math.max(0, Math.floor(Number(liveExtraMins) || 0));
+  return saved + extra;
+}
+
+export function getTargetRemainingToday(
+  target: GrindTarget,
+  dateKey: string,
+  liveExtraMins = 0
+): number {
   const base = Math.max(1, Number(target.durationMins) || 25);
-  const spent = getTargetSpentToday(target, dateKey);
+  const spent = getTargetSpentToday(target, dateKey, liveExtraMins);
   return Math.max(0, base - spent);
 }
 

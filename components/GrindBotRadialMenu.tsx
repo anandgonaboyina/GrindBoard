@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Play, Trophy, Palette, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon, Moon } from 'lucide-react';
+import { Play, Trophy, Palette, GitBranch, EyeOff, Eye, BarChart2, X, StickyNote, ListTodo, CalendarDays, Settings as SettingsIcon, Moon, Target } from 'lucide-react';
 
 export interface RadialMenuItem {
   id: string;
@@ -67,6 +67,13 @@ export default function GrindBotRadialMenu({
 }: GrindBotRadialMenuProps) {
   const items: RadialMenuItem[] = !isMobile
     ? [
+        {
+          id: 'system',
+          label: 'Overview',
+          icon: <Target className="w-4 h-4" />,
+          accent: '#38bdf8',
+          onSelect: onOpenSystem,
+        },
         ...(onOpenNotes
           ? [
               {
@@ -133,6 +140,13 @@ export default function GrindBotRadialMenu({
       ]
     : [
     {
+      id: 'system',
+      label: 'Overview',
+      icon: <Target className="w-4 h-4" />,
+      accent: '#38bdf8',
+      onSelect: onOpenSystem,
+    },
+    {
       id: 'focus',
       label: hasPendingFocus ? 'Focus Quest' : '25m Sprint',
       icon: <Play className="w-4 h-4 fill-current" />,
@@ -169,7 +183,7 @@ export default function GrindBotRadialMenu({
     },
   ];
 
-  const radius = isMobile ? 66 : items.length >= 7 ? 84 : 76;
+  const radius = isMobile ? 74 : items.length >= 7 ? 86 : 76;
   const wheelDia = radius * 2 + 64;
 
   return (

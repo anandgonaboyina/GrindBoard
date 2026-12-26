@@ -123,6 +123,8 @@ export default function IdleOverlayController() {
       if (!cfg.enabled) {
         if (readIdleState().phase !== 'active') {
           markIdleActivity();
+        } else if (isTauriDesktop() && !useDashboardStore.getState().isAlarmPlaying && !quotePrompt) {
+          syncNativeIdleOverlayWindow(false);
         }
         return;
       }
@@ -131,6 +133,8 @@ export default function IdleOverlayController() {
         const current = readIdleState();
         if (current.phase !== 'active' || Date.now() - current.awayFromFocusStartedAt > 1500) {
           markIdleActivity();
+        } else if (isTauriDesktop() && !quotePrompt) {
+          syncNativeIdleOverlayWindow(false);
         }
         return;
       }
@@ -144,11 +148,15 @@ export default function IdleOverlayController() {
         const triggerAt = current.nextIntervalAt ?? awayTs + thresholdMs;
         if (now >= triggerAt) {
           enterIdleAlertState(cfg);
+        } else if (isTauriDesktop() && !quotePrompt) {
+          syncNativeIdleOverlayWindow(false);
         }
       } else if (current.phase === 'snoozed_cooldown') {
         if (current.cooldownUntil && now >= current.cooldownUntil) {
           // Cooldown finished and still idle -> re-trigger with updated cumulative awayFromFocusStartedAt + new quote
           enterIdleAlertState(cfg);
+        } else if (isTauriDesktop() && !quotePrompt) {
+          syncNativeIdleOverlayWindow(false);
         }
       } else if (current.phase === 'idle_alert') {
         // Stays open and keeps counting until user squeezes/skips or starts focus

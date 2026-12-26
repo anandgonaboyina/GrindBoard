@@ -258,7 +258,7 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
           })
             .then((res) => res.json())
             .then((json) => {
-              if (json.updatedHistory) {
+              if (json.updatedHistory && useDashboardStore.getState()._hasHydrated) {
                 setSyncingFromCloud(true);
                 try {
                   useDashboardStore.setState((state: any) => ({
@@ -300,12 +300,21 @@ export default function LoadingScreen({ onFinished }: LoadingScreenProps) {
 
     fetchExtraData();
 
-    // Fallback: If sync/hydration stalls after 5s, execute automated local recovery
-    const safetyMs = 5000;
+    // Fallback: If sync/hydration stalls after 12s, unlock UI safely WITHOUT faking
+    // bypassCloudSync or overwriting localStorage with unhydrated default values.
+    const safetyMs = 12000;
     const timerSafety = setTimeout(() => {
       if (!checkAllStoresHydrated() || isAwaitingCloudInjection) {
-        console.warn("Hydration safety trigger activated: bypassing cloud hang.");
-        setBypassCloudSync(true);
+        console.warn('Hydration safety trigger activated: unlocking UI while keeping local cache protected.');
+        const hasLocal = Boolean(
+          localStorage.getItem('dashboard-storage') ||
+            localStorage.getItem('dashboard-storage.bak'),
+        );
+        if (hasLocal && !useDashboardStore.getState()._hasHydrated) {
+          void import('@/store/dashboardStore/sync')
+            .then((m) => m.rehydrateDashboardFromLocalOnly())
+            .catch(() => {});
+        }
         forceHydrateAllStores();
         setIsExtraDataFetched(true);
         setIsAwaitingCloudInjection(false);

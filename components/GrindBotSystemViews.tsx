@@ -17,6 +17,7 @@ import type {
 import {
   formatCadenceLabel,
   formatDurationHrsMin,
+  getLiveTargetUnsavedMins,
   getLocalDateStr,
   getTargetRemainingToday,
   getTargetSpentToday,
@@ -24,6 +25,7 @@ import {
   isTargetCompletedOn,
   isTargetScheduledForDate,
   addDaysToDateKey,
+  type ActiveQuestTimerSnapshot,
 } from '@/lib/grindBotEngine';
 import GrindBotAvatar from './GrindBotAvatar';
 import {
@@ -261,10 +263,10 @@ export function HeaderDayCountdown({
             </div>
           </div>
 
-          {/* Focus progress + queue count */}
-          <div className="flex items-center gap-3 sm:gap-4 text-xs shrink-0">
+          {/* Focus progress + queue count + cumulative quest time left */}
+          <div className="flex items-center flex-wrap gap-2.5 sm:gap-3 text-xs shrink-0">
             {hasFocusGoal && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 hidden sm:inline">Focus</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-100">
                   {formatDurationHrsMin(todayMins)}
@@ -277,10 +279,17 @@ export function HeaderDayCountdown({
             )}
 
             {typeof openCount === 'number' && (
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                {openCount} open
-                {focusLeftMins && focusLeftMins > 0 ? ` · ${formatDurationHrsMin(focusLeftMins)}` : ''}
-              </span>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-800/80 border border-slate-700/70 text-[11px] font-mono tabular-nums">
+                <span className="text-slate-300 font-semibold">{openCount} open</span>
+                {typeof focusLeftMins === 'number' && openCount > 0 && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className={focusLeftMins > 0 ? 'text-sky-300 font-bold' : 'text-emerald-400 font-bold'}>
+                      {focusLeftMins > 0 ? `${formatDurationHrsMin(focusLeftMins)} left` : 'Target met'}
+                    </span>
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -825,6 +834,8 @@ interface TodaySystemViewProps {
   spotlightId: string | null;
   onSelectSpotlight: (id: string) => void;
   onStartFocus: (target: GrindTarget) => void;
+  activeTimerSnapshot?: ActiveQuestTimerSnapshot | null;
+  nowMs?: number;
   /** Set true once HeaderDayCountdown is mounted in the parent modal header. */
   hideCountdown?: boolean;
 }
@@ -836,24 +847,44 @@ export function TodaySystemView({
   spotlightId,
   onSelectSpotlight,
   onStartFocus,
+  activeTimerSnapshot = null,
+  nowMs,
   hideCountdown = false,
 }: TodaySystemViewProps) {
   const { toggleGrindTargetToday, snoozeGrindTargetToDate } = useDashboardStore();
   const now = useNow(30000);
+  const liveNowMs = nowMs ?? now ?? Date.now();
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [completedModalOpen, setCompletedModalOpen] = useState(false);
 
   const spotlight = pendingToday.find((t) => t.id === spotlightId) || pendingToday[0] || null;
   const sideQueue = spotlight ? pendingToday.filter((t) => t.id !== spotlight.id) : [];
 
+  const getLiveExtra = (id: string) =>
+    getLiveTargetUnsavedMins(id, activeTimerSnapshot, liveNowMs);
+
   const focusLeftMins = useMemo(
-    () => pendingToday.reduce((sum, t) => sum + getTargetRemainingToday(t, todayKey), 0),
-    [pendingToday, todayKey]
+    () =>
+      pendingToday.reduce(
+        (sum, t) => sum + getTargetRemainingToday(t, todayKey, getLiveTargetUnsavedMins(t.id, activeTimerSnapshot, liveNowMs)),
+        0
+      ),
+    [pendingToday, todayKey, activeTimerSnapshot, liveNowMs]
   );
 
+  const sideQueueLeftMins = useMemo(
+    () =>
+      sideQueue.reduce(
+        (sum, t) => sum + getTargetRemainingToday(t, todayKey, getLiveTargetUnsavedMins(t.id, activeTimerSnapshot, liveNowMs)),
+        0
+      ),
+    [sideQueue, todayKey, activeTimerSnapshot, liveNowMs]
+  );
+
+  const spotlightLiveExtra = spotlight ? getLiveExtra(spotlight.id) : 0;
   const spotlightBase = spotlight ? Math.max(1, Number(spotlight.durationMins) || 25) : 25;
-  const spotlightSpent = spotlight ? getTargetSpentToday(spotlight, todayKey) : 0;
-  const spotlightRemaining = spotlight ? getTargetRemainingToday(spotlight, todayKey) : 0;
+  const spotlightSpent = spotlight ? getTargetSpentToday(spotlight, todayKey, spotlightLiveExtra) : 0;
+  const spotlightRemaining = spotlight ? getTargetRemainingToday(spotlight, todayKey, spotlightLiveExtra) : 0;
   const spotlightPct = Math.min(100, Math.round((spotlightSpent / spotlightBase) * 100));
   const spotlightDeadline = spotlight ? getDeadlineView(spotlight.nextDueDate, todayKey, now) : null;
   const spotlightStreak = spotlight ? getTargetStreak(spotlight, todayKey) : 0;
@@ -862,38 +893,40 @@ export function TodaySystemView({
     : 1;
 
   return (
-    <div className="flex-1 min-h-0 h-full overflow-y-auto overscroll-contain md:overflow-hidden custom-scrollbar flex flex-col gap-4">
+    <div className="flex-1 min-h-0 h-full overflow-y-auto overscroll-contain md:overflow-hidden custom-scrollbar flex flex-col gap-4 sm:gap-5">
       {!hideCountdown && (
         <HeaderDayCountdown openCount={pendingToday.length} focusLeftMins={focusLeftMins} />
       )}
 
       {spotlight && spotlightDeadline ? (
-        <div className="flex flex-col gap-4 md:grid md:grid-cols-12 md:grid-rows-[minmax(0,1fr)] md:flex-1 md:min-h-0 md:overflow-hidden">
-          {/* ── Active quest Hero card (7 cols, clean hierarchy, zero internal scroll) ── */}
+        <div className="flex flex-col gap-4 sm:gap-5 md:grid md:grid-cols-12 md:grid-rows-[minmax(0,1fr)] md:flex-1 md:min-h-0 md:overflow-hidden">
+          {/* ── Active quest Hero card (7 cols, airy hierarchy, zero internal scroll) ── */}
           <section
             aria-label="Active priority quest"
-            className="md:col-span-7 flex flex-col justify-between gap-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 sm:p-6 shrink-0 md:shrink md:h-full"
+            className="md:col-span-7 flex flex-col justify-between gap-6 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 sm:p-6 lg:p-7 shrink-0 md:shrink md:h-full"
           >
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-5">
               {/* Quiet eyebrow row: signal state + counter */}
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0 text-xs">
+                <div className="flex items-center flex-wrap gap-2.5 min-w-0 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-sky-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" aria-hidden="true" />
+                    <span className="w-2 h-2 rounded-full bg-sky-400" aria-hidden="true" />
                     Active quest
                   </span>
                   {spotlight.priority === 'high' && (
-                    <span className="font-semibold text-amber-300">★ High</span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 font-semibold text-[11px] text-amber-300">
+                      ★ High
+                    </span>
                   )}
                   {spotlightStreak > 0 && (
-                    <span className="inline-flex items-center gap-0.5 font-mono font-semibold text-slate-400 tabular-nums">
+                    <span className="inline-flex items-center gap-0.5 font-mono font-semibold text-slate-300 tabular-nums">
                       <Flame className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
                       {spotlightStreak}d
                     </span>
                   )}
                 </div>
 
-                <span className="text-xs font-mono font-semibold text-slate-500 shrink-0 tabular-nums">
+                <span className="text-xs font-mono font-semibold text-slate-400 bg-slate-950/60 border border-slate-800 px-2 py-0.5 rounded-lg shrink-0 tabular-nums">
                   {spotlightIndex} / {pendingToday.length}
                 </span>
               </div>
@@ -903,46 +936,62 @@ export function TodaySystemView({
                 {spotlight.title}
               </h3>
 
-              {/* Direct focus & conditional deadline metrics (no nested boxes) */}
-              <div className="flex flex-col gap-2.5 pt-1">
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <span
-                      className={`text-lg sm:text-xl font-mono font-bold tabular-nums ${
+              {/* Clear 3-stat progress breakdown */}
+              <div className="flex flex-col gap-3 rounded-xl border border-slate-800/80 bg-slate-950/50 p-4">
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Remaining
+                    </p>
+                    <p
+                      className={`mt-0.5 text-base sm:text-lg font-mono font-bold tabular-nums ${
                         spotlightRemaining === 0 ? 'text-emerald-400' : 'text-white'
                       }`}
                     >
-                      {spotlightRemaining > 0 ? formatDurationHrsMin(spotlightRemaining) : 'Target met'}
-                    </span>
-                    <span className="text-xs font-mono text-slate-400 tabular-nums">
-                      {spotlightRemaining > 0
-                        ? `left of ${formatDurationHrsMin(spotlightBase)}`
-                        : `${formatDurationHrsMin(spotlightSpent)} logged`}
-                    </span>
+                      {spotlightRemaining > 0 ? formatDurationHrsMin(spotlightRemaining) : '0m'}
+                    </p>
                   </div>
-                  <span className="text-xs font-mono font-semibold text-sky-300 tabular-nums shrink-0">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Logged
+                    </p>
+                    <p className="mt-0.5 text-base sm:text-lg font-mono font-bold tabular-nums text-sky-300">
+                      {formatDurationHrsMin(spotlightSpent)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Target
+                    </p>
+                    <p className="mt-0.5 text-base sm:text-lg font-mono font-bold tabular-nums text-slate-300">
+                      {formatDurationHrsMin(spotlightBase)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <div
+                    role="progressbar"
+                    aria-label="Quest focus progress today"
+                    aria-valuenow={spotlightPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        spotlightPct >= 100 ? 'bg-emerald-400' : 'bg-sky-400'
+                      }`}
+                      style={{ width: `${Math.max(spotlightPct, spotlightSpent > 0 ? 4 : 0)}%` }}
+                    />
+                  </div>
+                  <span className="text-xs font-mono font-bold text-sky-300 tabular-nums shrink-0 w-9 text-right">
                     {spotlightPct}%
                   </span>
                 </div>
 
-                <div
-                  role="progressbar"
-                  aria-label="Quest focus progress today"
-                  aria-valuenow={spotlightPct}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="h-1.5 rounded-full bg-slate-800 overflow-hidden"
-                >
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      spotlightPct >= 100 ? 'bg-emerald-400' : 'bg-sky-400'
-                    }`}
-                    style={{ width: `${Math.max(spotlightPct, spotlightSpent > 0 ? 4 : 0)}%` }}
-                  />
-                </div>
-
                 {(spotlightDeadline.hasDate || spotlightDeadline.isOverdue) && (
-                  <div className="flex items-center gap-2 text-xs pt-0.5">
+                  <div className="flex items-center gap-2 text-xs pt-1 border-t border-slate-800/70">
                     <Calendar
                       className={`w-3.5 h-3.5 shrink-0 ${
                         spotlightDeadline.isOverdue ? 'text-rose-400' : 'text-amber-400'
@@ -1003,14 +1052,19 @@ export function TodaySystemView({
             aria-label="Up next"
             className="md:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/45 flex flex-col md:min-h-0 md:h-full md:overflow-hidden"
           >
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-800/80 shrink-0">
+            <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-slate-800/80 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300 truncate">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200 truncate">
                   Up next
                 </h3>
-                <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                <span className="text-[11px] font-mono font-semibold text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded-md tabular-nums">
                   {sideQueue.length}
                 </span>
+                {sideQueueLeftMins > 0 && (
+                  <span className="text-[11px] font-mono font-semibold text-sky-300 tabular-nums whitespace-nowrap">
+                    · {formatDurationHrsMin(sideQueueLeftMins)}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1045,7 +1099,9 @@ export function TodaySystemView({
               ) : (
                 <ul className="divide-y divide-slate-800/70">
                   {sideQueue.map((item) => {
-                    const rem = getTargetRemainingToday(item, todayKey);
+                    const liveExtra = getLiveExtra(item.id);
+                    const spent = getTargetSpentToday(item, todayKey, liveExtra);
+                    const rem = getTargetRemainingToday(item, todayKey, liveExtra);
                     const dl = getDeadlineView(item.nextDueDate, todayKey, now);
                     return (
                       <li key={item.id}>
@@ -1060,7 +1116,7 @@ export function TodaySystemView({
                               onSelectSpotlight(item.id);
                             }
                           }}
-                          className={`group flex items-center gap-3 px-4 py-3 hover:bg-slate-800/45 cursor-pointer transition-colors ${FOCUS_RING}`}
+                          className={`group flex items-center gap-3 px-4 py-3.5 hover:bg-slate-800/45 cursor-pointer transition-colors ${FOCUS_RING}`}
                         >
                           <button
                             type="button"
@@ -1085,8 +1141,15 @@ export function TodaySystemView({
                               )}
                               {item.title}
                             </p>
-                            <div className="flex items-center gap-2 mt-1 text-[11px] font-mono tabular-nums text-slate-400">
-                              <span>{rem > 0 ? formatDurationHrsMin(rem) : 'Met'}</span>
+                            <div className="flex items-center flex-wrap gap-2 mt-1 text-[11px] font-mono tabular-nums text-slate-400">
+                              <span className={rem === 0 ? 'text-emerald-400 font-semibold' : 'text-sky-300 font-semibold'}>
+                                {rem > 0 ? `${formatDurationHrsMin(rem)} left` : 'Met'}
+                              </span>
+                              {spent > 0 && (
+                                <span className="text-slate-500">
+                                  ({formatDurationHrsMin(spent)} done)
+                                </span>
+                              )}
                               {item.nextDueDate && (
                                 <DeadlineChip view={dl} />
                               )}
@@ -1337,28 +1400,26 @@ export function WeeklyPlannerView({ todayKey }: { todayKey: string }) {
 export interface ManageAndStyleViewProps {
   todayKey?: string;
   onStartFocus?: (target: GrindTarget) => void;
-  onOpenHeroPicker?: () => void;
-  onOpenSettings?: () => void;
+  activeTimerSnapshot?: ActiveQuestTimerSnapshot | null;
+  nowMs?: number;
 }
 
 export function ManageAndStyleView({
   todayKey,
   onStartFocus,
-  onOpenHeroPicker,
-  onOpenSettings,
+  activeTimerSnapshot = null,
+  nowMs,
 }: ManageAndStyleViewProps) {
   const {
     grindTargets,
     updateGrindTarget,
     deleteGrindTarget,
-    grindBotSkin,
-    grindBotDailyFocusGoalMins,
   } = useDashboardStore();
 
   const resolvedTodayKey = todayKey || getLocalDateStr();
-  const activeHero = getCompanionMeta(grindBotSkin);
+  const liveNowMs = nowMs ?? Date.now();
 
-  const [questFilter, setQuestFilter] = useState<'open' | 'all'>('open');
+  const [questFilter, setQuestFilter] = useState<'open' | 'all' | 'paused'>('open');
   const [addModalOpen, setAddModalOpen] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1370,15 +1431,18 @@ export function ManageAndStyleView({
   const [editMinsStr, setEditMinsStr] = useState<string>('25');
   const [editDueDate, setEditDueDate] = useState<string>('');
 
-  const { openTodayCount, totalRemainingTodayMins, displayedTargets } = useMemo(() => {
+  const { openTodayCount, pausedCount, totalRemainingTodayMins, displayedTargets } = useMemo(() => {
     const all = grindTargets || [];
     let openCount = 0;
+    let pCount = 0;
     let remainingSum = 0;
 
     const scored = all.map((t) => {
       const scheduled = !t.paused && isTargetScheduledForDate(t, resolvedTodayKey);
       const done = isTargetCompletedOn(t, resolvedTodayKey);
-      const rem = scheduled && !done ? getTargetRemainingToday(t, resolvedTodayKey) : 0;
+      const liveExtra = getLiveTargetUnsavedMins(t.id, activeTimerSnapshot, liveNowMs);
+      const rem = scheduled && !done ? getTargetRemainingToday(t, resolvedTodayKey, liveExtra) : 0;
+      if (t.paused) pCount += 1;
       if (scheduled && !done) {
         openCount += 1;
         remainingSum += rem;
@@ -1390,17 +1454,20 @@ export function ManageAndStyleView({
     const filtered = (
       questFilter === 'open'
         ? scored.filter((item) => item.scheduled && !item.done)
-        : scored
+        : questFilter === 'paused'
+          ? scored.filter((item) => Boolean(item.t.paused))
+          : scored
     )
       .slice()
       .sort((a, b) => a.rank - b.rank || b.rem - a.rem);
 
     return {
       openTodayCount: openCount,
+      pausedCount: pCount,
       totalRemainingTodayMins: remainingSum,
       displayedTargets: filtered.map((item) => item.t),
     };
-  }, [grindTargets, questFilter, resolvedTodayKey]);
+  }, [grindTargets, questFilter, resolvedTodayKey, activeTimerSnapshot, liveNowMs]);
 
   const startEdit = (t: GrindTarget) => {
     const base = Math.max(1, t.durationMins || 25);
@@ -1430,10 +1497,10 @@ export function ManageAndStyleView({
   };
 
   return (
-    <div className="flex flex-col gap-3.5 flex-1 min-h-0 h-full overflow-hidden">
-      {/* Unboxed toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800/80 shrink-0">
-        <div className="flex items-center gap-3 flex-wrap">
+    <div className="flex flex-col gap-4 flex-1 min-h-0 h-full overflow-hidden">
+      {/* Clean summary & filter toolbar (no duplicate companion settings) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-800/80 shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <div
             role="tablist"
             aria-label="Filter quest list"
@@ -1443,6 +1510,7 @@ export function ManageAndStyleView({
               [
                 { id: 'open', label: `Open (${openTodayCount})` },
                 { id: 'all', label: `All (${(grindTargets || []).length})` },
+                ...(pausedCount > 0 ? [{ id: 'paused' as const, label: `Paused (${pausedCount})` }] : []),
               ] as const
             ).map((tab) => (
               <button
@@ -1451,7 +1519,7 @@ export function ManageAndStyleView({
                 role="tab"
                 aria-selected={questFilter === tab.id}
                 onClick={() => setQuestFilter(tab.id)}
-                className={`min-h-[30px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
+                className={`min-h-[32px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${FOCUS_RING} ${
                   questFilter === tab.id
                     ? 'bg-sky-400 text-slate-950 font-bold'
                     : 'text-slate-300 hover:text-white'
@@ -1462,46 +1530,22 @@ export function ManageAndStyleView({
             ))}
           </div>
 
-          <span className="text-xs font-mono tabular-nums text-slate-400">
-            {totalRemainingTodayMins > 0 ? `${formatDurationHrsMin(totalRemainingTodayMins)} left` : '0m left'}
-          </span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-400/25 text-xs font-mono tabular-nums">
+            <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+            <span className={totalRemainingTodayMins > 0 ? 'text-sky-200 font-bold' : 'text-emerald-400 font-bold'}>
+              {totalRemainingTodayMins > 0 ? `${formatDurationHrsMin(totalRemainingTodayMins)} left today` : 'All caught up'}
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {onOpenHeroPicker && (
-            <button
-              type="button"
-              onClick={onOpenHeroPicker}
-              className={BTN_GHOST}
-              title="Change companion hero"
-            >
-              <Palette className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[100px]">{activeHero.name}</span>
-            </button>
-          )}
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className={BTN_GHOST}
-              title="Companion size, rules and daily goal"
-            >
-              <Settings2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Settings</span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                {formatDurationHrsMin(grindBotDailyFocusGoalMins || 240)}
-              </span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setAddModalOpen(true)}
-            className={BTN_PRIMARY}
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
-            <span>New quest</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setAddModalOpen(true)}
+          className={`${BTN_PRIMARY} self-start sm:self-auto`}
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
+          <span>New quest</span>
+        </button>
       </div>
 
       {/* Scrollable quest catalog */}
@@ -1509,12 +1553,15 @@ export function ManageAndStyleView({
         <section aria-label="Quests" className="divide-y divide-slate-800/70">
           {displayedTargets.length === 0 ? (
             <div className="p-10 text-center flex flex-col items-center gap-3">
+              <CheckCircle2 className="w-6 h-6 text-slate-600" aria-hidden="true" />
               <p className="text-xs sm:text-sm text-slate-400">
                 {questFilter === 'open' && (grindTargets || []).length > 0
                   ? 'All quests scheduled for today are done.'
-                  : 'No quests yet.'}
+                  : questFilter === 'paused'
+                    ? 'No paused quests.'
+                    : 'No quests yet. Add your first quest to get started.'}
               </p>
-              {questFilter === 'open' && (grindTargets || []).length > 0 && (
+              {questFilter !== 'all' && (grindTargets || []).length > 0 && (
                 <button type="button" onClick={() => setQuestFilter('all')} className={BTN_GHOST}>
                   View all ({(grindTargets || []).length})
                 </button>
@@ -1524,9 +1571,10 @@ export function ManageAndStyleView({
             displayedTargets.map((t) => {
               const isScheduledToday = !t.paused && isTargetScheduledForDate(t, resolvedTodayKey);
               const isDoneToday = isTargetCompletedOn(t, resolvedTodayKey);
-              const spentMins = getTargetSpentToday(t, resolvedTodayKey);
+              const liveExtra = getLiveTargetUnsavedMins(t.id, activeTimerSnapshot, liveNowMs);
+              const spentMins = getTargetSpentToday(t, resolvedTodayKey, liveExtra);
               const targetMins = Math.max(1, t.durationMins || 25);
-              const remainingMins = isScheduledToday ? getTargetRemainingToday(t, resolvedTodayKey) : 0;
+              const remainingMins = isScheduledToday ? getTargetRemainingToday(t, resolvedTodayKey, liveExtra) : 0;
               const progressPct = isScheduledToday
                 ? Math.min(100, Math.round((spentMins / targetMins) * 100))
                 : 0;
@@ -1686,40 +1734,63 @@ export function ManageAndStyleView({
                     </div>
                   ) : (
                     <>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-white break-words leading-snug">
-                            {t.priority === 'high' && (
-                              <span className="text-amber-400 mr-1.5">★</span>
-                            )}
-                            {t.title}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-slate-400">
-                            {t.paused ? (
-                              <span className="font-medium text-amber-300">Paused</span>
-                            ) : isDoneToday ? (
-                              <span className="font-medium text-emerald-400">Completed</span>
-                            ) : isScheduledToday ? (
-                              <span className="font-mono font-medium tabular-nums text-sky-300">
-                                {formatDurationHrsMin(remainingMins)} left
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <span
+                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                              t.paused
+                                ? 'bg-amber-400'
+                                : isDoneToday
+                                  ? 'bg-emerald-400'
+                                  : isScheduledToday
+                                    ? 'bg-sky-400'
+                                    : 'bg-slate-600'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-white break-words leading-snug">
+                              {t.priority === 'high' && (
+                                <span className="text-amber-400 mr-1.5">★</span>
+                              )}
+                              {t.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs text-slate-400">
+                              {t.paused ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-semibold text-[11px]">
+                                  Paused
+                                </span>
+                              ) : isDoneToday ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 font-semibold text-[11px]">
+                                  Completed
+                                </span>
+                              ) : isScheduledToday ? (
+                                <span className="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 font-mono font-semibold tabular-nums text-[11px]">
+                                  {remainingMins > 0 ? `${formatDurationHrsMin(remainingMins)} left` : 'Target met'}
+                                </span>
+                              ) : null}
+                              <span className="px-2 py-0.5 rounded-md bg-slate-800/80 text-slate-300 text-[11px]">
+                                {formatCadenceLabel(t)}
                               </span>
-                            ) : null}
-                            <span>· {formatCadenceLabel(t)}</span>
-                            {t.nextDueDate && (
-                              <span className="font-mono tabular-nums text-amber-300/90">
-                                · Due {t.nextDueDate}
+                              <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                                {formatDurationHrsMin(targetMins)} target
                               </span>
-                            )}
+                              {t.nextDueDate && (
+                                <span className="font-mono tabular-nums text-[11px] text-amber-300/90">
+                                  Due {t.nextDueDate}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
                           {onStartFocus && isScheduledToday && !isDoneToday && (
                             <button
                               type="button"
                               aria-label={`Start focus timer for "${t.title}"`}
                               onClick={() => onStartFocus(t)}
-                              className={`min-h-[36px] px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer ${FOCUS_RING}`}
+                              className={`min-h-[36px] px-3 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-colors ${FOCUS_RING}`}
                               title="Start focus timer"
                             >
                               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -1760,18 +1831,18 @@ export function ManageAndStyleView({
                         </div>
                       </div>
 
-                      {isScheduledToday && spentMins > 0 && (
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex-1 h-1 rounded-full bg-slate-800 overflow-hidden">
+                      {isScheduledToday && (spentMins > 0 || !isDoneToday) && (
+                        <div className="flex items-center gap-2.5 pl-5">
+                          <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all duration-300 ${
-                                isDoneToday ? 'bg-emerald-400' : 'bg-sky-400'
+                                isDoneToday || progressPct >= 100 ? 'bg-emerald-400' : 'bg-sky-400'
                               }`}
-                              style={{ width: `${progressPct}%` }}
+                              style={{ width: `${Math.max(progressPct, spentMins > 0 ? 4 : 0)}%` }}
                             />
                           </div>
                           <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
-                            {spentMins}/{targetMins}m
+                            {formatDurationHrsMin(spentMins)} / {formatDurationHrsMin(targetMins)}
                           </span>
                         </div>
                       )}

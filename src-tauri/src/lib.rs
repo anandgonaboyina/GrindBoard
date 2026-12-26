@@ -825,7 +825,7 @@ mod win_wallpaper {
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, InvalidateRect, ScreenToClient,
+        CombineRgn, CreateRectRgn, DeleteObject, InvalidateRect, ScreenToClient,
         SetWindowRgn, RGN_OR,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -846,10 +846,10 @@ mod win_wallpaper {
         GW_HWNDPREV, GW_OWNER, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
         LLKHF_EXTENDED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, SMTO_NORMAL, STYLESTRUCT, SWP_FRAMECHANGED,
         SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
-        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
-        WM_STYLECHANGING, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        SW_HIDE, SW_SHOW, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_ERASEBKGND, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        WM_SETFOCUS, WM_STYLECHANGING, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE,
         WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
         WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
@@ -3310,6 +3310,8 @@ mod win_wallpaper {
             WM_NCCALCSIZE if wparam.0 != 0 => LRESULT(0),
             WM_NCPAINT => LRESULT(0),
             WM_NCACTIVATE => LRESULT(1),
+            // Prevent default window class brush from painting a white/blue strip behind transparent WebView2
+            WM_ERASEBKGND => LRESULT(1),
             WM_STYLECHANGING if (wparam.0 as i32) == GWL_STYLE.0 => {
                 if lparam.0 != 0 {
                     let ss = &mut *(lparam.0 as *mut STYLESTRUCT);
@@ -3333,7 +3335,7 @@ mod win_wallpaper {
         }
     }
 
-    unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
+    unsafe fn enforce_borderless_overlay_hwnd_opts(hwnd: HWND, disable_dwm_nc: bool) -> bool {
         if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
             if !parent.is_invalid() && is_desktop_shell_window(parent) {
                 let _ = SetParent(hwnd, None);
@@ -3356,14 +3358,16 @@ mod win_wallpaper {
             let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, cleaned_style);
         }
 
-        // Disable DWM non-client frame rendering so Windows never composites a glass/white backdrop inside SetWindowRgn
-        let nc_policy = DWMNCRP_DISABLED.0;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_NCRENDERING_POLICY,
-            &nc_policy as *const _ as *const std::ffi::c_void,
-            std::mem::size_of_val(&nc_policy) as u32,
-        );
+        if disable_dwm_nc {
+            // Disable DWM non-client frame rendering so Windows never composites a glass/white backdrop inside SetWindowRgn
+            let nc_policy = DWMNCRP_DISABLED.0;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY,
+                &nc_policy as *const _ as *const std::ffi::c_void,
+                std::mem::size_of_val(&nc_policy) as u32,
+            );
+        }
         let corner_pref = DWMWCP_DONOTROUND.0;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -3388,6 +3392,10 @@ mod win_wallpaper {
         );
 
         style_changed
+    }
+
+    unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
+        enforce_borderless_overlay_hwnd_opts(hwnd, true)
     }
 
     pub fn apply_overlay_win32_styles(
@@ -3693,13 +3701,15 @@ mod win_wallpaper {
         pos: (i32, i32),
         size: (i32, i32),
         reveal_now: bool,
-        scale_factor: f64,
+        _scale_factor: f64,
     ) {
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0 as *mut std::ffi::c_void);
             IDLE_OVERLAY_HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
             unsafe {
-                let _ = enforce_borderless_overlay_hwnd(hwnd);
+                // Keep DWM enabled for true WebView2 DirectComposition per-pixel alpha corners
+                // (DWMNCRP_DISABLED + SetWindowRgn on a focusable popup triggers a classic pale caption strip on click).
+                let _ = enforce_borderless_overlay_hwnd_opts(hwnd, false);
 
                 let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let strip_ex = (WS_EX_APPWINDOW.0
@@ -3713,14 +3723,11 @@ mod win_wallpaper {
                     (ex_style & !strip_ex) | (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0) as isize;
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
 
+                // Clear any previous GDI region so CSS rounded-[24px] renders cleanly via DirectComposition
+                let _ = SetWindowRgn(hwnd, None, reveal_now);
+
                 let w = size.0.max(1);
                 let h = size.1.max(1);
-                let r = ((48.0 * scale_factor).round() as i32).max(24);
-                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-                if SetWindowRgn(hwnd, Some(rgn), reveal_now) == 0 {
-                    let _ = DeleteObject(rgn.into());
-                }
-
                 let flags = if reveal_now {
                     SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_FRAMECHANGED
                 } else {
@@ -4311,6 +4318,8 @@ fn close_single_overlay_window(app: &AppHandle) {
 }
 
 fn close_all_overlay_windows(app: &AppHandle) {
+    IDLE_OVERLAY_SHOULD_SHOW.store(false, Ordering::SeqCst);
+    IDLE_OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
     close_single_overlay_window(app);
     win_wallpaper::clear_idle_overlay_tracking();
     if let Some(idle_win) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
@@ -4396,16 +4405,24 @@ fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), Str
     Ok(())
 }
 
+static IDLE_OVERLAY_SHOULD_SHOW: AtomicBool = AtomicBool::new(false);
+static IDLE_OVERLAY_GEN: AtomicU64 = AtomicU64::new(0);
+
 #[tauri::command]
 async fn show_idle_overlay(app: AppHandle) -> Result<(), String> {
+    IDLE_OVERLAY_SHOULD_SHOW.store(true, Ordering::SeqCst);
+    IDLE_OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
     ensure_idle_overlay_window(&app, true)
 }
 
 #[tauri::command]
 async fn reveal_idle_overlay(app: AppHandle) -> Result<(), String> {
-    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed) {
+    if !win_wallpaper::DASHBOARD_READY.load(Ordering::Relaxed)
+        || !IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+    {
         return Ok(());
     }
+    let my_gen = IDLE_OVERLAY_GEN.load(Ordering::SeqCst);
     let (mon_x, mon_y, mon_w, mon_h) = get_primary_monitor_rect(&app);
     let scale = app
         .primary_monitor()
@@ -4420,6 +4437,12 @@ async fn reveal_idle_overlay(app: AppHandle) -> Result<(), String> {
 
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // Abort if hide_idle_overlay ran while this reveal was queued on the main thread
+        if !IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+            || IDLE_OVERLAY_GEN.load(Ordering::SeqCst) != my_gen
+        {
+            return;
+        }
         if let Some(existing) = app_clone.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
             win_wallpaper::apply_idle_overlay_win32_styles(
                 &existing,
@@ -4462,6 +4485,8 @@ async fn reveal_idle_overlay(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
+    IDLE_OVERLAY_SHOULD_SHOW.store(false, Ordering::SeqCst);
+    IDLE_OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
     #[cfg(target_os = "windows")]
     let prev_raw = win_wallpaper::IDLE_OVERLAY_HWND_RAW.load(Ordering::Relaxed);
     #[cfg(not(target_os = "windows"))]
@@ -4475,11 +4500,23 @@ fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     if prev_raw != 0 {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_HIDE};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsWindow, SetWindowPos, ShowWindow, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+        };
         let hwnd = HWND(prev_raw as *mut std::ffi::c_void);
         unsafe {
             if IsWindow(Some(hwnd)).as_bool() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                );
             }
         }
     }

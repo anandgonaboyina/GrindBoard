@@ -836,14 +836,48 @@ export const markUserMutated = () => {
 
 const DASHBOARD_BACKUP_KEY = 'dashboard-storage.bak';
 
+// Protect last-known-good local cache & .bak from being overwritten by empty/default boot snapshots.
+const isDefaultWipeOverPopulated = (prevRaw: string | null, nextRaw: string): boolean => {
+  if (!prevRaw || !nextRaw) return false;
+  try {
+    const prevState = JSON.parse(prevRaw)?.state;
+    const nextState = JSON.parse(nextRaw)?.state;
+    if (!prevState || !nextState || typeof prevState !== 'object' || typeof nextState !== 'object') {
+      return false;
+    }
+    const prevCustomWp = Array.isArray(prevState.customDesktopWallpapers) ? prevState.customDesktopWallpapers.length : 0;
+    const nextCustomWp = Array.isArray(nextState.customDesktopWallpapers) ? nextState.customDesktopWallpapers.length : 0;
+    const prevCustomQuotes = Array.isArray(prevState.customQuotes) ? prevState.customQuotes.length : 0;
+    const nextCustomQuotes = Array.isArray(nextState.customQuotes) ? nextState.customQuotes.length : 0;
+    const prevCustomSounds = Array.isArray(prevState.customAlarmSounds) ? prevState.customAlarmSounds.length : 0;
+    const nextCustomSounds = Array.isArray(nextState.customAlarmSounds) ? nextState.customAlarmSounds.length : 0;
+    const prevHistory = prevState.history && typeof prevState.history === 'object' ? Object.keys(prevState.history).length : 0;
+    const nextHistory = nextState.history && typeof nextState.history === 'object' ? Object.keys(nextState.history).length : 0;
+
+    let drops = 0;
+    if (prevCustomWp > 0 && nextCustomWp === 0) drops += 1;
+    if (prevCustomQuotes > 0 && nextCustomQuotes === 0) drops += 1;
+    if (prevCustomSounds > 0 && nextCustomSounds === 0) drops += 1;
+    if (prevHistory >= 2 && nextHistory === 0) drops += 1;
+    if (prevState.idleOverlayEnabled === true && nextState.idleOverlayEnabled === false) drops += 1;
+    if (prevState.timerCompleteQuoteEnabled === true && nextState.timerCompleteQuoteEnabled === false) drops += 1;
+    if (prevState.hasSeenOnboarding === true && nextState.hasSeenOnboarding === false) drops += 1;
+
+    return drops >= 2;
+  } catch {
+    return false;
+  }
+};
+
 const readDashboardLocalWithBackup = (): string | null => {
   if (typeof window === 'undefined') return null;
+  let primaryRaw: string | null = null;
   try {
     const raw = localStorage.getItem('dashboard-storage');
     if (raw && raw.trim()) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && parsed.state) {
-        return raw;
+        primaryRaw = raw;
       }
     }
   } catch {
@@ -854,20 +888,36 @@ const readDashboardLocalWithBackup = (): string | null => {
     if (bak && bak.trim()) {
       const parsed = JSON.parse(bak);
       if (parsed && typeof parsed === 'object' && parsed.state) {
-        console.warn('[Persistence] Restored dashboard-storage from .bak snapshot after corrupted boot read.');
-        try { localStorage.setItem('dashboard-storage', bak); } catch {}
-        return bak;
+        if (!primaryRaw) {
+          console.warn('[Persistence] Restored dashboard-storage from .bak snapshot after missing/corrupted boot read.');
+          try { localStorage.setItem('dashboard-storage', bak); } catch {}
+          return bak;
+        }
+        // Self-heal if primary was somehow wiped to defaults while .bak still holds real user data
+        if (isDefaultWipeOverPopulated(bak, primaryRaw)) {
+          console.warn('[Persistence] Restored dashboard-storage from .bak snapshot after detecting default wipe.');
+          try { localStorage.setItem('dashboard-storage', bak); } catch {}
+          return bak;
+        }
       }
     }
   } catch {
     /* ignore */
   }
-  return null;
+  return primaryRaw;
 };
 
-const writeDashboardLocalWithBackup = (value: string) => {
+const writeDashboardLocalWithBackup = (value: string, opts?: { force?: boolean }) => {
   if (typeof window === 'undefined') return;
   try {
+    const allowForce = Boolean(opts?.force);
+    const currentBak = localStorage.getItem(DASHBOARD_BACKUP_KEY);
+    const currentPrimary = localStorage.getItem('dashboard-storage');
+    const baseline = currentBak || currentPrimary;
+    if (!allowForce && baseline && isDefaultWipeOverPopulated(baseline, value)) {
+      console.warn('[Persistence] Blocked default-wipe write to dashboard-storage / .bak');
+      return;
+    }
     localStorage.setItem('dashboard-storage', value);
     try {
       const parsed = JSON.parse(value);
@@ -1423,10 +1473,24 @@ export const fileStorage = createJSONStorage(() => ({
       return;
     }
 
+    if (isSettingsSyncFrozen()) {
+      return;
+    }
+
     const nextHash = computeStablePayloadHash(value);
     if (value === lastSavedValue || (nextHash && nextHash === lastSyncedPayloadHash)) {
       writeDashboardLocalWithBackup(value);
       return;
+    }
+
+    // Never persist unhydrated pre-boot defaults over populated local cache or .bak
+    if (!hasHydratedFromCloud && !hasUserMutated) {
+      const existing = readDashboardLocalWithBackup();
+      if (existing && isDefaultWipeOverPopulated(existing, value)) {
+        console.warn('[Persistence] Blocked pre-hydration default state write.');
+        scheduleCloudReconcileRetry();
+        return;
+      }
     }
 
     writeDashboardLocalWithBackup(value);
@@ -1448,9 +1512,6 @@ export const fileStorage = createJSONStorage(() => ({
 
     if (!hasHydratedFromCloud) {
       scheduleCloudReconcileRetry();
-      return;
-    }
-    if (isSettingsSyncFrozen()) {
       return;
     }
 

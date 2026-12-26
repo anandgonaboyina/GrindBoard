@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import dynamic from 'next/dynamic';
+import Timer from './Timer';
+import Stopwatch from './Stopwatch';
 import { useDashboardStore } from '@/store/dashboardStore';
 import { getLocalDateString } from '@/utils/date';
 import {
@@ -28,9 +29,6 @@ import {
   useTopPillLayout,
   useWallpaperOccluded,
 } from '@/lib/desktopOverlay';
-
-const DynamicTimer = dynamic(() => import('./Timer'), { ssr: false });
-const DynamicStopwatch = dynamic(() => import('./Stopwatch'), { ssr: false });
 
 export interface TopFloatingPillProps {
   isOverlayMode?: boolean;
@@ -896,14 +894,14 @@ export function TopFloatingPill({
             {/* Centered Widget Stage (Guarantees Timer & Stopwatch sit centered inside dropdown) */}
             <div className="w-full min-w-0 min-h-0 overflow-y-auto overflow-x-hidden bg-[#09090b] flex flex-col items-center justify-center [&>*]:mx-auto [&>*]:max-w-full [&_.glass-panel]:!max-w-full [&_.glass-panel]:!bg-[#09090b] [&_.glass-panel]:!border-0 [&_.glass-panel]:!shadow-none [&_.glass-panel]:!rounded-none">
               {drawerTab === 'timer' ? (
-                <DynamicTimer
+                <Timer
                   isOverlayMode={isOverlayMode}
                   forceVisible={true}
                   overlayAlarmPlaying={effectiveAlarmPlaying}
                   onTimerStarted={() => setIsExpanded(false)}
                 />
               ) : (
-                <DynamicStopwatch
+                <Stopwatch
                   isOverlayMode={isOverlayMode}
                   forceVisible={true}
                   onStopwatchStarted={() => setIsExpanded(false)}
@@ -1003,6 +1001,8 @@ export default function BigClock() {
   const minutes = time.getMinutes().toString().padStart(2, '0');
   const seconds = time.getSeconds().toString().padStart(2, '0');
   const ampm = rawHours >= 12 ? 'PM' : 'AM';
+  const dayLabel = time.toLocaleDateString(undefined, { weekday: 'short' });
+  const monthDayLabel = time.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
   const clockVisible = showClock && (!isHidden || !hideConfig.clock);
 
@@ -1030,6 +1030,11 @@ export default function BigClock() {
             {!is24HourClock && (
               <span className="text-white/40 ml-1.5 md:ml-2 [-webkit-text-stroke:0px]">{ampm}</span>
             )}
+          </div>
+          <div
+            className={`${isTimetableOpen && !isMobile ? 'text-[10px] md:text-xs mt-1' : 'text-[11px] md:text-sm mt-1.5 md:mt-2'} font-semibold uppercase tracking-[0.22em] text-white/65 group-hover:text-white/85 transition-colors drop-shadow-[0_8px_16px_rgba(0,0,0,0.85)] whitespace-nowrap`}
+          >
+            {dayLabel} <span className="text-white/35 mx-1">·</span> {monthDayLabel}
           </div>
         </div>
       )}

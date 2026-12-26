@@ -34,6 +34,7 @@ import {
   formatCountdownBrief,
   getClosestCountdowns,
   getLocalDateStr,
+  getLiveTargetUnsavedMins,
   getTargetRemainingToday,
   getUpcomingCalendarDeadlines,
   isTargetCompletedOn,
@@ -131,7 +132,11 @@ export default function GrindBot({
     countdowns,
     history,
     dailyTimes,
+    activeTaskId,
+    timerInitialMins,
     timerEndAt,
+    timerPausedLeft,
+    timerLastSavedChunks,
     stopwatchStartTime,
     isDayStartModalOpen,
     isTourOpen,
@@ -252,16 +257,30 @@ export default function GrindBot({
   const todayKey = getLocalDateStr(0);
   const todayMins = history?.[todayKey] || 0;
 
-  // Classify targets due today
+  const activeTimerSnapshot = useMemo(
+    () => ({
+      activeTaskId: activeTaskId ?? null,
+      timerInitialMins: timerInitialMins ?? null,
+      timerEndAt: isOverlayMode ? (overlayTimerEndAt ?? timerEndAt ?? null) : (timerEndAt ?? null),
+      timerPausedLeft: timerPausedLeft ?? null,
+      timerLastSavedChunks: timerLastSavedChunks ?? 0,
+    }),
+    [activeTaskId, timerInitialMins, isOverlayMode, overlayTimerEndAt, timerEndAt, timerPausedLeft, timerLastSavedChunks],
+  );
+
+  // Classify targets due today (includes live unsaved minutes on active task timer so there is zero 5m lag)
   const { pendingToday, completedToday, todayFocusLeftMins } = useMemo(() => {
     const scheduled = (grindTargets || []).filter((t) => isTargetScheduledForDate(t, todayKey));
     const completed = scheduled.filter((t) => isTargetCompletedOn(t, todayKey));
     const pending = scheduled
       .filter((t) => !isTargetCompletedOn(t, todayKey))
       .sort((a, b) => (b.priority === 'high' ? 1 : 0) - (a.priority === 'high' ? 1 : 0));
-    const focusLeft = pending.reduce((sum, t) => sum + getTargetRemainingToday(t, todayKey), 0);
+    const focusLeft = pending.reduce((sum, t) => {
+      const liveExtra = getLiveTargetUnsavedMins(t.id, activeTimerSnapshot, modalNowMs);
+      return sum + getTargetRemainingToday(t, todayKey, liveExtra);
+    }, 0);
     return { pendingToday: pending, completedToday: completed, todayFocusLeftMins: focusLeft };
-  }, [grindTargets, todayKey]);
+  }, [grindTargets, todayKey, activeTimerSnapshot, modalNowMs]);
 
   const upcomingDeadlines = useMemo(
     () => getUpcomingCalendarDeadlines(deadlines || [], todayKey, 15),
@@ -1012,7 +1031,8 @@ useEffect(() => {
   };
 
   const handleStartFocus = (target: GrindTarget) => {
-    const remaining = getTargetRemainingToday(target, todayKey);
+    const liveExtra = getLiveTargetUnsavedMins(target.id, activeTimerSnapshot, Date.now());
+    const remaining = getTargetRemainingToday(target, todayKey, liveExtra);
     const launchMins = remaining > 0 ? remaining : Math.max(1, target.durationMins || 25);
     triggerEffectiveTimer(launchMins, target.id, target.title);
     setEffectiveGrindBotOpen(false);
@@ -1522,7 +1542,7 @@ useEffect(() => {
                   )}
 
                 {/* MAIN WORKSPACE */}
-                <div className="flex-1 min-h-0 flex flex-col p-3.5 sm:p-5 overflow-hidden">
+                <div className="flex-1 min-h-0 flex flex-col p-4 sm:p-5 lg:p-6 overflow-hidden">
                   {activeTab === 'today' && (
                     <TodaySystemView
                       todayKey={todayKey}
@@ -1531,6 +1551,8 @@ useEffect(() => {
                       spotlightId={spotlightId}
                       onSelectSpotlight={(id) => setSpotlightId(id)}
                       onStartFocus={handleStartFocus}
+                      activeTimerSnapshot={activeTimerSnapshot}
+                      nowMs={modalNowMs}
                       hideCountdown
                     />
                   )}
@@ -1539,8 +1561,8 @@ useEffect(() => {
                     <ManageAndStyleView
                       todayKey={todayKey}
                       onStartFocus={handleStartFocus}
-                      onOpenHeroPicker={() => setIsHeroPickerOpen(true)}
-                      onOpenSettings={() => setIsSystemSettingsOpen(true)}
+                      activeTimerSnapshot={activeTimerSnapshot}
+                      nowMs={modalNowMs}
                     />
                   )}
                 </div>
