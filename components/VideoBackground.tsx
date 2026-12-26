@@ -61,7 +61,9 @@ export default function VideoBackground() {
 
   const effectiveBgSrc = activePeekWallpaper || bgSrc;
   const { resolvedUrl, isVideo, isMissing } = useWallpaperUrl(hasMounted ? effectiveBgSrc : null);
-  const fallbackUrl = isMobile ? '/wallpapers/defaultWallpaper2.jpeg' : (wallpaper || '/wallpapers/naruto.webp');
+  const localSafeFallback = isMobile ? '/wallpapers/defaultWallpaper2.jpeg' : '/wallpapers/naruto.webp';
+  const fallbackUrl = localSafeFallback;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   // Pre-warm peek wallpaper or next custom slideshow wallpaper softly once mounted
   useEffect(() => {
@@ -126,8 +128,10 @@ export default function VideoBackground() {
   }, [isMissing, isPeekActive, peekModeWallpaper, isMobile, customMobileWallpapers, customDesktopWallpapers]);
 
   const isResolvingCustom = effectiveBgSrc.startsWith('custom-') && !resolvedUrl && !isMissing;
-  const finalUrl = isMissing || !resolvedUrl ? fallbackUrl : resolvedUrl;
-  const finalIsVideo = isMissing || !resolvedUrl ? Boolean(/\.(mp4|webm)$/i.test(fallbackUrl)) : isVideo;
+  const candidateUrl = isMissing || !resolvedUrl ? fallbackUrl : resolvedUrl;
+  const useSafeFallback = Boolean(failedSrc && failedSrc === candidateUrl && candidateUrl !== localSafeFallback);
+  const finalUrl = useSafeFallback ? localSafeFallback : candidateUrl;
+  const finalIsVideo = useSafeFallback ? false : (isMissing || !resolvedUrl ? Boolean(/\.(mp4|webm)$/i.test(finalUrl)) : isVideo);
 
   useEffect(() => {
     if (!hasMounted || isResolvingCustom) return;
@@ -152,17 +156,22 @@ export default function VideoBackground() {
   }
 
   return (
-    <>
+    <div
+      className="fixed inset-0 -z-20 bg-[#05070d] bg-cover bg-center"
+      style={{ backgroundImage: `url(${localSafeFallback})` }}
+    >
       {finalIsVideo ? (
         <video
           ref={videoRef}
           key={finalUrl}
           src={finalUrl}
+          poster={localSafeFallback}
           autoPlay={!isOccluded && !isWallpaperPaused}
           muted
           loop
           playsInline
-          className="fixed inset-0 w-full h-full object-cover -z-20 transition-opacity duration-500 opacity-100"
+          onError={() => setFailedSrc(candidateUrl)}
+          className="w-full h-full object-cover transition-opacity duration-500 opacity-100"
         />
       ) : (
         <img
@@ -171,9 +180,10 @@ export default function VideoBackground() {
           alt="Wallpaper"
           decoding="async"
           fetchPriority="high"
-          className="fixed inset-0 w-full h-full object-cover -z-20 transition-opacity duration-500 opacity-100"
+          onError={() => setFailedSrc(candidateUrl)}
+          className="w-full h-full object-cover transition-opacity duration-500 opacity-100"
         />
       )}
-    </>
+    </div>
   );
 }

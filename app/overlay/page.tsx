@@ -189,8 +189,9 @@ export default function OverlayPage() {
     broadcastOverlayMessage({ type: 'REQUEST_SNAPSHOT' });
 
     const applyRemoteModals = (remote: SharedOverlayModalsState) => {
+      const prevSettingsOpen = Boolean(lastSyncedModalsRef.current?.isSettingsOpen);
       lastSyncedModalsRef.current = remote;
-      useDashboardStore.setState({
+      const patch: Record<string, any> = {
         isNotesOpen: remote.isNotesOpen,
         isPlansOpen: remote.isPlansOpen,
         isStatsOpen: remote.isStatsOpen,
@@ -199,10 +200,14 @@ export default function OverlayPage() {
         isTimetableModalOpen: remote.isTimetableModalOpen,
         isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
         isNewsOpen: remote.isNewsOpen,
-        settingsActiveTab: remote.settingsActiveTab,
-        connectInitialTab: remote.connectInitialTab,
         viewingFriend: remote.viewingFriend,
-      });
+      };
+      // Only adopt remote settingsActiveTab when opening Settings from the other window — never yank back an active tab switch!
+      if (!prevSettingsOpen && remote.isSettingsOpen && remote.settingsActiveTab) {
+        patch.settingsActiveTab = remote.settingsActiveTab;
+        patch.connectInitialTab = remote.connectInitialTab;
+      }
+      useDashboardStore.setState(patch);
       if (remote.isNotesOpen) {
         void import('@/store/noteStore').then((m) => m.useNoteStore.persist.rehydrate());
       }

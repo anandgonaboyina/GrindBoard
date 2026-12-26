@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { Plus, AppWindow, X, FolderOpen, Search, RotateCcw, Check } from 'lucide-react';
 import Tooltip from './Tooltip';
 import { isTauriDesktop, tauriInvoke } from '@/lib/desktopOverlay';
+import { markFilePickerOpen, scheduleFilePickerClose } from '@/lib/filePickerGuard';
 
 interface DockProps {
     onOpenNotes: () => void;
@@ -101,6 +102,17 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
             setCustomApps(readCustomDockApps());
         }
     }, []);
+
+    // Share preloaded installed apps & cached icons cleanly with AppTimeModal
+    useEffect(() => {
+        if (!isTauri || typeof window === 'undefined') return;
+        const w = window as unknown as {
+            __gbPreloadedApps?: InstalledAppShortcut[];
+            __gbPreloadedIcons?: Record<string, string | null>;
+        };
+        w.__gbPreloadedApps = installedApps;
+        w.__gbPreloadedIcons = iconMap;
+    }, [isTauri, installedApps, iconMap]);
 
     // Preload installed apps + ALL cached Windows icons on Tauri startup (non-blocking batches)
     // so both the App Picker and Navbar display real icons immediately without requiring a refresh.
@@ -303,6 +315,7 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
     };
 
     const handleBrowseCustomFile = async () => {
+        markFilePickerOpen();
         try {
             const picked = await tauriInvoke<InstalledAppShortcut | null>('pick_local_app_file');
             if (picked && picked.path) {
@@ -310,6 +323,8 @@ export default function Dock({ onOpenNotes: _onOpenNotes }: DockProps) {
             }
         } catch (err) {
             console.warn('[Dock] pick_local_app_file failed:', err);
+        } finally {
+            scheduleFilePickerClose(600);
         }
     };
 

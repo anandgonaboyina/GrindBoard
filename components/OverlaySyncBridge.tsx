@@ -385,6 +385,10 @@ export default function OverlaySyncBridge({
         case 'OPEN_NEWS':
           useDashboardStore.setState({ isNewsOpen: true });
           break;
+        case 'OPEN_APP_TIME_MODAL':
+          useDashboardStore.setState({ isSettingsOpen: false });
+          window.dispatchEvent(new CustomEvent('grindboard-open-app-time-modal'));
+          break;
         case 'DASHBOARD_CLOUD_SYNC_REQUEST':
           void rehydrateDashboardFromLocalOnly().then(() => {
             void import('@/lib/settingsQueue').then((q) => {
@@ -396,8 +400,9 @@ export default function OverlaySyncBridge({
           break;
         case 'SHARED_MODALS_SYNC': {
           if (msg.sender === 'main') break;
+          const prevSettingsOpen = Boolean(lastSyncedModalsRef.current?.isSettingsOpen);
           lastSyncedModalsRef.current = msg.state;
-          useDashboardStore.setState({
+          const patch: Record<string, any> = {
             isNotesOpen: msg.state.isNotesOpen,
             isPlansOpen: msg.state.isPlansOpen,
             isStatsOpen: msg.state.isStatsOpen,
@@ -406,10 +411,13 @@ export default function OverlaySyncBridge({
             isTimetableModalOpen: msg.state.isTimetableModalOpen,
             isLeaderboardModalOpen: msg.state.isLeaderboardModalOpen,
             isNewsOpen: msg.state.isNewsOpen,
-            settingsActiveTab: msg.state.settingsActiveTab,
-            connectInitialTab: msg.state.connectInitialTab,
             viewingFriend: msg.state.viewingFriend,
-          });
+          };
+          if (!prevSettingsOpen && msg.state.isSettingsOpen && msg.state.settingsActiveTab) {
+            patch.settingsActiveTab = msg.state.settingsActiveTab;
+            patch.connectInitialTab = msg.state.connectInitialTab;
+          }
+          useDashboardStore.setState(patch);
           break;
         }
         case 'STORE_REHYDRATE':
@@ -459,8 +467,9 @@ export default function OverlaySyncBridge({
       } else if (ev.key === SHARED_MODALS_STATE_KEY) {
         const remote = readSharedOverlayModalsState();
         if (remote && !sharedModalsEqual(lastSyncedModalsRef.current, remote)) {
+          const prevSettingsOpen = Boolean(lastSyncedModalsRef.current?.isSettingsOpen);
           lastSyncedModalsRef.current = remote;
-          useDashboardStore.setState({
+          const patch: Record<string, any> = {
             isNotesOpen: remote.isNotesOpen,
             isPlansOpen: remote.isPlansOpen,
             isStatsOpen: remote.isStatsOpen,
@@ -469,10 +478,13 @@ export default function OverlaySyncBridge({
             isTimetableModalOpen: remote.isTimetableModalOpen,
             isLeaderboardModalOpen: remote.isLeaderboardModalOpen,
             isNewsOpen: remote.isNewsOpen,
-            settingsActiveTab: remote.settingsActiveTab,
-            connectInitialTab: remote.connectInitialTab,
             viewingFriend: remote.viewingFriend,
-          });
+          };
+          if (!prevSettingsOpen && remote.isSettingsOpen && remote.settingsActiveTab) {
+            patch.settingsActiveTab = remote.settingsActiveTab;
+            patch.connectInitialTab = remote.connectInitialTab;
+          }
+          useDashboardStore.setState(patch);
         }
       }
     };

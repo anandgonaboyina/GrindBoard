@@ -113,6 +113,7 @@ export type OverlayCommand =
   | { type: 'OPEN_STATS' }
   | { type: 'OPEN_LEADERBOARD' }
   | { type: 'OPEN_NEWS' }
+  | { type: 'OPEN_APP_TIME_MODAL' }
   | { type: 'ENTER_SLEEP_MODE' }
   | { type: 'DASHBOARD_CLOUD_SYNC_REQUEST' }
   | { type: 'IDLE_NUDGE_CHANGED'; active: boolean; cooldownUntil?: number; lastFocusAt?: number }

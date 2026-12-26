@@ -251,13 +251,6 @@ export default function SettingsModal() {
     }, 600);
   };
 
-  useEffect(() => {
-    if (isSettingsOpen && connectInitialTab) {
-      setSettingsActiveTab('connect');
-      setIsMobileDrawerOpen(false);
-    }
-  }, [isSettingsOpen, connectInitialTab, setSettingsActiveTab]);
-
   // Close when clicking outside modal card (unless a child modal is open)
   useEffect(() => {
     if (!isSettingsOpen) return;

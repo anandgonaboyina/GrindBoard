@@ -59,6 +59,7 @@ import { COUNTDOWN_AUTO_DELETE_MS, parseCountdownTargetMs, sortCountdownsNearest
 import { isTauriDesktop, tauriInvoke, useWallpaperOccluded } from "@/lib/desktopOverlay";
 import { dedupJsonFetch } from "@/lib/dedupFetch";
 import { setSyncingFromCloud } from "@/store/dashboardStore/sync";
+import AppTimeModal from "@/components/modals/AppTimeModal";
 
 export default function Dashboard() {
   const isMobile = useIsMobile(769);
@@ -70,6 +71,7 @@ export default function Dashboard() {
   const [isOverlayVisible, setIsOverlayVisible] = useState(true);
   const isWallpaperOccluded = useWallpaperOccluded();
   const [isDesktopApp, setIsDesktopApp] = useState(false);
+  const [appTimeModalOpen, setAppTimeModalOpen] = useState(false);
   const [showPreStartLock, setShowPreStartLock] = useState(false);
   const [hideDesktopIcons, setHideDesktopIcons] = useState(false);
   const isSharedTimetableOpen = useDashboardStore((s) => s.isTimetableModalOpen);
@@ -104,11 +106,16 @@ export default function Dashboard() {
     const onEnterSleep = () => {
       setShowPreStartLock(true);
     };
+    const onOpenAppTime = () => {
+      if (isTauriDesktop()) setAppTimeModalOpen(true);
+    };
     window.addEventListener('grindboard-desktop-icons-changed', onIconsChanged);
     window.addEventListener('grindboard-enter-sleep', onEnterSleep);
+    window.addEventListener('grindboard-open-app-time-modal', onOpenAppTime);
     return () => {
       window.removeEventListener('grindboard-desktop-icons-changed', onIconsChanged);
       window.removeEventListener('grindboard-enter-sleep', onEnterSleep);
+      window.removeEventListener('grindboard-open-app-time-modal', onOpenAppTime);
     };
   }, []);
 
@@ -176,6 +183,7 @@ export default function Dashboard() {
             '[data-tour="wallpaper-btn"]',
             '[data-tour="grindbot-toggle"]',
             '[data-tour="timetable-btn"]',
+            '[data-tour="app-time-btn"]',
             '[data-tour="calendar-drawer"]',
             '[data-desktop-interactive="true"]',
             '[role="dialog"]',
@@ -379,31 +387,6 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Tauri-only Desktop Icons toggle: fixed bottom-center just above navbar area (independent of Navbar visibility) */}
-        {isDesktopApp && (!isPanicHidden || isTourOpen) && (
-          <button
-            type="button"
-            data-tour="desktop-icons-toggle"
-            data-desktop-interactive="true"
-            onClick={() => {
-              const next = !hideDesktopIcons;
-              setHideDesktopIcons(next);
-              void tauriInvoke('set_hide_desktop_icons', { enabled: next });
-            }}
-            title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
-            aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
-            style={{ bottom: isMobile ? '152px' : '226px' }}
-            className={`fixed left-1/2 -translate-x-1/2 z-[40] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border shadow-xl transition-all cursor-pointer pointer-events-auto text-[11px] font-semibold ${
-              hideDesktopIcons
-                ? 'bg-sky-500/25 border-sky-400/50 text-sky-100 hover:bg-sky-500/35'
-                : 'bg-black/55 border-white/20 text-white/90 hover:bg-black/75'
-            } ${isTourOpen ? 'opacity-100 visible ring-2 ring-sky-400/70' : ''}`}
-          >
-            {hideDesktopIcons ? <EyeOff className="w-3.5 h-3.5 text-sky-300" /> : <Eye className="w-3.5 h-3.5 text-emerald-300" />}
-            <span>{hideDesktopIcons ? 'Icons Hidden' : 'Icons Shown'}</span>
-          </button>
-        )}
-
         <div className={isPanicHidden ? 'hidden' : 'block'}>
 
           {/* Independent UI Components */}
@@ -573,29 +556,76 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {showTimetable && (
-            <div className={(!isHidden || !hideConfig.timetable) ? 'block' : 'hidden'}>
+          {(showTimetable || isDesktopApp) && (
+            <div className={(!isHidden || !hideConfig.timetable || isDesktopApp) ? 'block' : 'hidden'}>
               <div style={{ zIndex: widgetZIndices.timetable || 50, bottom: isMobile ? `${96 + dockOffset}px` : `${160 + dockOffset}px` }} className="block absolute left-1/2 -translate-x-1/2 w-[calc(100vw)] md:w-auto flex flex-col items-center scale-[0.9] md:scale-100 origin-bottom pointer-events-none transition-all duration-300">
-                {!isDesktopApp && (
+                {!isDesktopApp && showTimetable && (
                   <div onPointerDown={() => bringToFront('timetable')} className={`flex flex-col items-center gap-2 absolute bottom-0 origin-bottom w-full md:w-auto transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${isTimetableOpen ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto' : 'opacity-0 translate-y-12 scale-90 pointer-events-none'}`}>
                     <Timetable />
                     <button onClick={() => setIsTimetableOpen(false)} className="bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/60 hover:text-white hover:bg-black/60 transition-colors flex items-center gap-2 shadow-xl"><ChevronDown size={18} /></button>
                   </div>
                 )}
-                <div data-tour="timetable-btn" onPointerDown={() => bringToFront('timetable')} className={`absolute bottom-0 origin-bottom transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${!(isDesktopApp ? isSharedTimetableOpen : isTimetableOpen) ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto delay-300' : 'opacity-0 translate-y-8 scale-50 pointer-events-none'}`}>
-                  <button
-                    onClick={() => {
-                      if (isDesktopApp) {
-                        useDashboardStore.getState().setIsTimetableModalOpen(true);
-                      } else {
-                        setIsTimetableOpen(true);
-                      }
-                    }}
-                    className="bg-black/20 backdrop-blur-md border border-white/10 rounded-full px-3 py-3 text-white/80 hover:text-white hover:bg-black/40 transition-colors flex items-center gap-2 shadow-xl hover:scale-105 group"
-                  >
-                    <CalendarDays size={20} className="text-purple-400" />
-                    <Tooltip text="Timetable" position="top" />
-                  </button>
+                <div
+                  data-tour="timetable-btn"
+                  onPointerDown={() => bringToFront('timetable')}
+                  className={`absolute bottom-0 origin-bottom flex items-center justify-center gap-2 transition-all duration-700 ease-[cubic-bezier(0.23,1,0.32,1)] ${!(isDesktopApp ? isSharedTimetableOpen : isTimetableOpen) ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto delay-300' : 'opacity-0 translate-y-8 scale-50 pointer-events-none'}`}
+                >
+                  {isDesktopApp && (!isPanicHidden || isTourOpen) && (
+                    <button
+                      type="button"
+                      data-tour="desktop-icons-toggle"
+                      data-desktop-interactive="true"
+                      onClick={() => {
+                        const next = !hideDesktopIcons;
+                        setHideDesktopIcons(next);
+                        void tauriInvoke('set_hide_desktop_icons', { enabled: next });
+                      }}
+                      title={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+                      aria-label={hideDesktopIcons ? 'Show Windows Desktop Icons' : 'Hide Windows Desktop Icons'}
+                      className={`inline-flex items-center gap-1.5 h-10 px-3 rounded-full border shadow-xl transition-all cursor-pointer pointer-events-auto text-[11px] font-semibold backdrop-blur-md whitespace-nowrap ${
+                        hideDesktopIcons
+                          ? 'bg-sky-500/25 border-sky-400/50 text-sky-100 hover:bg-sky-500/35'
+                          : 'bg-black/45 border-white/20 text-white/90 hover:bg-black/65'
+                      } ${isTourOpen ? 'opacity-100 visible ring-2 ring-sky-400/70' : ''}`}
+                    >
+                      {hideDesktopIcons ? <EyeOff className="w-3.5 h-3.5 text-sky-300" /> : <Eye className="w-3.5 h-3.5 text-emerald-300" />}
+                      <span>{hideDesktopIcons ? 'Icons Hidden' : 'Icons Shown'}</span>
+                    </button>
+                  )}
+
+                  {showTimetable && (!isHidden || !hideConfig.timetable) && (
+                    <button
+                      onClick={() => {
+                        if (isDesktopApp) {
+                          useDashboardStore.getState().setIsTimetableModalOpen(true);
+                        } else {
+                          setIsTimetableOpen(true);
+                        }
+                      }}
+                      className="bg-black/35 backdrop-blur-md border border-white/15 rounded-full w-10 h-10 flex items-center justify-center text-white/85 hover:text-white hover:bg-black/55 transition-all shadow-xl hover:scale-105 group cursor-pointer shrink-0"
+                    >
+                      <CalendarDays size={19} className="text-purple-400" />
+                      <Tooltip text="Timetable" position="top" />
+                    </button>
+                  )}
+
+                  {isDesktopApp && (
+                    <button
+                      type="button"
+                      data-tour="app-time-btn"
+                      data-desktop-interactive="true"
+                      onClick={() => setAppTimeModalOpen(true)}
+                      className="rounded-full w-10 h-10 p-0 border border-emerald-400/55 hover:border-emerald-300/90 flex items-center justify-center shadow-xl hover:scale-105 transition-all group cursor-pointer overflow-hidden shrink-0"
+                      title="App Time & Daily Limits"
+                    >
+                      <img
+                        src="/branding/app-time-icon.jpg"
+                        alt="App Time"
+                        className="w-full h-full object-cover scale-[1.32] rounded-full pointer-events-none"
+                      />
+                      <Tooltip text="App Time & Limits" position="top" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -621,6 +651,12 @@ export default function Dashboard() {
 
         <BurnoutRadar/>
         {!isDesktopApp && <SettingsModal />}
+        {isDesktopApp && (
+          <AppTimeModal
+            isOpen={appTimeModalOpen}
+            onClose={() => setAppTimeModalOpen(false)}
+          />
+        )}
         <StartupUpdateChecker />
         <GrindBot />
         <OverlaySyncBridge

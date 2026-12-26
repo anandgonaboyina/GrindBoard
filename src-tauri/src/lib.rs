@@ -26,6 +26,7 @@ const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const IDLE_OVERLAY_WINDOW_LABEL: &str = "idle-overlay";
 const ADMIN_WINDOW_LABEL: &str = "admin";
 const NOTES_WINDOW_LABEL: &str = "notes";
+const APP_LIMIT_WINDOW_LABEL: &str = "app-limit";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -524,6 +525,7 @@ mod native_alarm_audio {
             }
             let _ = player.Pause();
             let _ = player.Close();
+
             Ok(())
         })();
 
@@ -779,6 +781,15 @@ fn resolve_notes_url(app: &AppHandle) -> tauri::Url {
         format!("{}/notes", base.as_str().trim_end_matches('/'))
             .parse()
             .expect("valid notes URL")
+    })
+}
+
+fn resolve_app_limit_url(app: &AppHandle) -> tauri::Url {
+    let base = resolve_target_url_handle(app);
+    base.join("app-limit").unwrap_or_else(|_| {
+        format!("{}/app-limit", base.as_str().trim_end_matches('/'))
+            .parse()
+            .expect("valid app-limit URL")
     })
 }
 
@@ -2741,7 +2752,11 @@ mod win_wallpaper {
             let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
             unsafe {
                 if IsWindow(Some(idle_hwnd)).as_bool() && IsWindowVisible(idle_hwnd).as_bool() {
-                    ensure_hwnd_topmost(idle_hwnd, reason);
+                    if !crate::IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed) {
+                        let _ = ShowWindow(idle_hwnd, SW_HIDE);
+                    } else {
+                        ensure_hwnd_topmost(idle_hwnd, reason);
+                    }
                 }
             }
         }
@@ -4350,12 +4365,18 @@ fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), Str
     let pos_x = mon_x + ((mon_w - phys_w) / 2);
     let pos_y = mon_y + ((mon_h - phys_h) / 2);
 
+    let my_gen = IDLE_OVERLAY_GEN.load(Ordering::SeqCst);
+    let effective_show = show_now && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed);
+
     if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+        let still_want = effective_show
+            && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+            && IDLE_OVERLAY_GEN.load(Ordering::SeqCst) == my_gen;
         win_wallpaper::apply_idle_overlay_win32_styles(
             &existing,
             (pos_x, pos_y),
             (phys_w, phys_h),
-            show_now,
+            still_want,
             scale,
         );
         return Ok(());
@@ -4393,12 +4414,15 @@ fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), Str
         .build()
         .map_err(|e| format!("Failed creating idle overlay window: {e}"))?;
 
+    let still_want = effective_show
+        && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+        && IDLE_OVERLAY_GEN.load(Ordering::SeqCst) == my_gen;
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_idle_overlay_win32_styles(
         &win,
         (pos_x, pos_y),
         (phys_w, phys_h),
-        show_now,
+        still_want,
         scale,
     );
 
@@ -4535,6 +4559,29 @@ fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
             }
         }
         if let Some(win) = app_hide.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            #[cfg(target_os = "windows")]
+            if let Ok(raw) = win.hwnd() {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    IsWindow, SetWindowPos, ShowWindow, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+                    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+                };
+                let hwnd = HWND(raw.0 as *mut std::ffi::c_void);
+                unsafe {
+                    if IsWindow(Some(hwnd)).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                        );
+                    }
+                }
+            }
             let _ = win.hide();
         }
     });
@@ -4886,34 +4933,113 @@ fn list_installed_apps() -> Vec<InstalledAppShortcut> {
 }
 
 #[tauri::command]
-fn pick_local_app_file() -> Option<InstalledAppShortcut> {
+async fn pick_local_app_file(app: AppHandle) -> Option<InstalledAppShortcut> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'Apps & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk'; $f.Title = 'Select Windows App or Shortcut'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }";
-        let output = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Sta", "-Command", ps_script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
+        struct LocalPickerGuard {
+            app: AppHandle,
         }
-        let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if picked.is_empty() {
-            return None;
+        impl Drop for LocalPickerGuard {
+            fn drop(&mut self) {
+                win_wallpaper::FILE_DIALOG_ACTIVE.store(false, Ordering::SeqCst);
+                if let Some(ov_win) = self.app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                    if let Ok(raw_hwnd) = ov_win.hwnd() {
+                        use windows::Win32::Foundation::HWND;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        };
+                        unsafe {
+                            let _ = SetWindowPos(
+                                HWND(raw_hwnd.0 as *mut std::ffi::c_void),
+                                Some(HWND_TOPMOST),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                    }
+                }
+            }
         }
-        let p = PathBuf::from(&picked);
-        let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-        if !p.is_file() || (ext != "exe" && ext != "lnk") {
-            return None;
+
+        win_wallpaper::FILE_DIALOG_ACTIVE.store(true, Ordering::SeqCst);
+        let _guard = LocalPickerGuard { app: app.clone() };
+
+        if let Some(ov_win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            if let Ok(raw_hwnd) = ov_win.hwnd() {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, HWND_NOTOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                };
+                unsafe {
+                    let _ = SetWindowPos(
+                        HWND(raw_hwnd.0 as *mut std::ffi::c_void),
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
         }
-        let name = p.file_stem()?.to_str()?.to_string();
-        return Some(InstalledAppShortcut { name, path: picked });
+
+        tauri::async_runtime::spawn_blocking(move || -> Option<InstalledAppShortcut> {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let ps_script = "\
+Add-Type -AssemblyName System.Windows.Forms; \
+Add-Type -AssemblyName System.Drawing; \
+$owner = New-Object System.Windows.Forms.Form; \
+$owner.TopMost = $true; \
+$owner.ShowInTaskbar = $false; \
+$owner.FormBorderStyle = 'None'; \
+$owner.Opacity = 0; \
+$owner.StartPosition = 'Manual'; \
+$owner.Location = New-Object System.Drawing.Point(-32000, -32000); \
+$owner.Size = New-Object System.Drawing.Size(1, 1); \
+$f = New-Object System.Windows.Forms.OpenFileDialog; \
+$f.Filter = 'Apps & Shortcuts (*.exe;*.lnk)|*.exe;*.lnk'; \
+$f.Title = 'Select Windows App or Shortcut'; \
+try { \
+  $owner.Show(); \
+  $owner.Activate(); \
+  if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName } \
+} finally { \
+  $f.Dispose(); \
+  $owner.Close(); \
+  $owner.Dispose(); \
+}";
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Sta", "-Command", ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let picked = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if picked.is_empty() {
+                return None;
+            }
+            let p = PathBuf::from(&picked);
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            if !p.is_file() || (ext != "exe" && ext != "lnk") {
+                return None;
+            }
+            let name = p.file_stem()?.to_str()?.to_string();
+            Some(InstalledAppShortcut { name, path: picked })
+        })
+        .await
+        .ok()
+        .flatten()
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = app;
         None
     }
 }
@@ -5373,6 +5499,8 @@ mod native_sleep {
     const HIT_RESET_BACK: u8 = 8;
     const HIT_CLOCK: u8 = 9;
     const HIT_PASS_EYE: u8 = 10;
+    const HIT_APP_TIME: u8 = 11;
+    static SLEEP_APP_TIME_OPEN: AtomicBool = AtomicBool::new(false);
 
 
     #[repr(C)]
@@ -5408,6 +5536,7 @@ mod native_sleep {
         reset_back: FRect,
         reset_confirm: FRect,
         clock: FRect,
+        app_time: FRect,
     }
 
     const SLEEP_QUOTES: &[(&str, &str)] = &[
@@ -5753,7 +5882,7 @@ mod native_sleep {
             reset_back: FRect { x: card_x + pad, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
             reset_confirm: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
             clock: FRect { x: cx - clock_w * 0.5, y: clock_top, w: clock_w, h: clock_h },
-
+            app_time: FRect { x: cx - 54.0 * s, y: (mh as f32) - 240.0 * s, w: 108.0 * s, h: 30.0 * s },
         }
     }
 
@@ -5778,6 +5907,7 @@ mod native_sleep {
         if rects.icons.contains(lx, ly) { return HIT_ICONS; }
         if rects.start.contains(lx, ly) { return HIT_START; }
         if rects.clock.contains(lx, ly) { return HIT_CLOCK; }
+        if app_time_tracker::is_enabled() && rects.app_time.contains(lx, ly) { return HIT_APP_TIME; }
         HIT_NONE
     }
 
@@ -5815,6 +5945,7 @@ mod native_sleep {
         SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
         SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_APP_TIME_OPEN.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         if ctrl_raw != 0 {
             let hwnd = HWND(ctrl_raw as *mut c_void);
@@ -6867,6 +6998,52 @@ mod native_sleep {
                     }
                 }
 
+                // Read-only Local App Time pill & unfocused summary card (only when tracking is enabled)
+                if app_time_tracker::is_enabled() {
+                    let fmt_hm = |secs: u64| -> String {
+                        let h = secs / 3600;
+                        let m = (secs % 3600) / 60;
+                        if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") }
+                    };
+                    let open = SLEEP_APP_TIME_OPEN.load(Ordering::Relaxed);
+                    let (t_top, t_bot, t_border) = if open || press == HIT_APP_TIME {
+                        (0xB5102028, 0x9E091319, 0x7034D399)
+                    } else if hover == HIT_APP_TIME {
+                        (0xAB172030, 0x940E1420, 0x6634D399)
+                    } else {
+                        (0x900E1420, 0x7A080C14, 0x36FFFFFF)
+                    };
+                    push_rgn_spec(&mut rgn_specs, rects.app_time, 16.0 * s, 0.0);
+                    draw_glass_surface(gfx, rects.app_time, 16.0 * s, t_top, t_bot, t_border, 1.0 * s, 36, 0.50, s);
+                    draw_text_styled(gfx, "App Time", rects.app_time, 11.5 * s, true, false, if open { 0xFF6EE7B7 } else { 0xF0F8FAFC }, 1, false, s);
+
+                    if open {
+                        let st = app_time_tracker::get_stats("today");
+                        let panel_w = 248.0 * s;
+                        let panel_h = 128.0 * s;
+                        let panel = FRect {
+                            x: cx - panel_w * 0.5,
+                            y: rects.app_time.y - panel_h - 10.0 * s,
+                            w: panel_w,
+                            h: panel_h,
+                        };
+                        push_rgn_spec(&mut rgn_specs, panel, 16.0 * s, 0.0);
+                        draw_glass_surface(gfx, panel, 16.0 * s, 0xE60B101B, 0xD8070B13, 0x40FFFFFF, 1.0 * s, 32, 0.85, s);
+                        draw_text_styled(gfx, "Today (Local)", FRect { x: panel.x + 14.0 * s, y: panel.y + 10.0 * s, w: panel_w - 28.0 * s, h: 18.0 * s }, 11.0 * s, true, false, 0xFF6EE7B7, 0, false, s);
+                        let lines = [
+                            ("Focus Apps", fmt_hm(st.total_focus_seconds), 0xFF7DD3FC),
+                            ("Sleep (Unfocused)", fmt_hm(st.sleep_seconds), 0xFFA5B4FC),
+                            ("Idle", fmt_hm(st.idle_seconds), 0xFFFCD34D),
+                            ("Other Apps", fmt_hm(st.other_seconds), 0xFFCBD5E1),
+                        ];
+                        for (i, (label, val, col)) in lines.iter().enumerate() {
+                            let ry = panel.y + (34.0 + (i as f32) * 21.0) * s;
+                            draw_text_styled(gfx, label, FRect { x: panel.x + 14.0 * s, y: ry, w: 130.0 * s, h: 18.0 * s }, 11.0 * s, false, false, 0xDCE2E8F0, 0, false, s);
+                            draw_text_styled(gfx, val, FRect { x: panel.x + panel_w - 94.0 * s, y: ry, w: 80.0 * s, h: 18.0 * s }, 11.0 * s, true, false, *col, 2, false, s);
+                        }
+                    }
+                }
+
             let _ = GdipDeleteGraphics(gfx);
         }
         let _ = windows::Win32::Graphics::Gdi::GdiFlush();
@@ -6972,6 +7149,7 @@ mod native_sleep {
         SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
         SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_APP_TIME_OPEN.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
         if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
@@ -7144,8 +7322,12 @@ mod native_sleep {
         } else if pressed == HIT_RESET_BACK && hit == HIT_RESET_BACK {
             SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
         } else if pressed == HIT_RESET_CONFIRM && hit == HIT_RESET_CONFIRM {
+            SLEEP_APP_TIME_OPEN.store(false, Ordering::Relaxed);
             finish_unlock(hwnd, true);
             return;
+        } else if pressed == HIT_APP_TIME && hit == HIT_APP_TIME {
+            let prev = SLEEP_APP_TIME_OPEN.load(Ordering::Relaxed);
+            SLEEP_APP_TIME_OPEN.store(!prev, Ordering::SeqCst);
                 } else if pressed == HIT_CLOCK && hit == HIT_CLOCK {
             let cur = SLEEP_CLOCK_FORMAT_MODE.load(Ordering::Relaxed);
             let next = match cur {
@@ -7914,6 +8096,1887 @@ fn delete_app_icon_cache(path: String) {
     app_icons::delete_cached(&path);
 }
 
+// ---------------------------------------------------------------------------
+// Local App Time Tracker & Daily App Timer (Tauri Windows only, 100% local)
+// ---------------------------------------------------------------------------
+mod app_time_tracker {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    const MAX_DAYS_RETENTION: i64 = 30;
+    const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+    const DISMISS_COOLDOWN: Duration = Duration::from_secs(60);
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TrackedAppConfig {
+        pub exe: String,
+        #[serde(default)]
+        pub display_name: String,
+        #[serde(default)]
+        pub daily_limit_minutes: Option<u32>,
+        #[serde(default)]
+        pub exempt_from_idle: bool,
+        #[serde(default)]
+        pub bonus_date: Option<String>,
+        #[serde(default)]
+        pub bonus_minutes_today: u32,
+        #[serde(default)]
+        pub ignore_limit_date: Option<String>,
+    }
+
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct DayBucket {
+        #[serde(default)]
+        pub apps: BTreeMap<String, u64>,
+        #[serde(default)]
+        pub sleep_seconds: u64,
+        #[serde(default)]
+        pub idle_seconds: u64,
+        #[serde(default)]
+        pub other_seconds: u64,
+    }
+
+    fn default_idle_timeout() -> u32 {
+        15
+    }
+    fn default_true() -> bool {
+        true
+    }
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppTimeStore {
+        #[serde(default)]
+        pub enabled: bool,
+        #[serde(default)]
+        pub paused: bool,
+        #[serde(default = "default_idle_timeout")]
+        pub idle_timeout_minutes: u32,
+        #[serde(default)]
+        pub idle_timeout_customized: bool,
+        #[serde(default = "default_true")]
+        pub track_sleep_mode: bool,
+        #[serde(default = "default_true")]
+        pub track_idle: bool,
+        #[serde(default = "default_true")]
+        pub track_other: bool,
+        #[serde(default)]
+        pub track_idle_other: Option<bool>,
+        #[serde(default)]
+        pub tracked_apps: Vec<TrackedAppConfig>,
+        #[serde(default)]
+        pub days: BTreeMap<String, DayBucket>,
+    }
+
+    impl Default for AppTimeStore {
+        fn default() -> Self {
+            Self {
+                enabled: false,
+                paused: false,
+                idle_timeout_minutes: 15,
+                idle_timeout_customized: false,
+                track_sleep_mode: true,
+                track_idle: true,
+                track_other: true,
+                track_idle_other: None,
+                tracked_apps: Vec::new(),
+                days: BTreeMap::new(),
+            }
+        }
+    }
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct TrackedAppView {
+        pub exe: String,
+        pub display_name: String,
+        pub daily_limit_minutes: Option<u32>,
+        pub exempt_from_idle: bool,
+        pub bonus_date: Option<String>,
+        pub bonus_minutes_today: u32,
+        pub ignore_limit_date: Option<String>,
+        pub icon_data_uri: Option<String>,
+    }
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppTimeConfigView {
+        pub enabled: bool,
+        pub paused: bool,
+        pub idle_timeout_minutes: u32,
+        pub track_sleep_mode: bool,
+        pub track_idle: bool,
+        pub track_other: bool,
+        pub tracked_apps: Vec<TrackedAppView>,
+        pub recently_seen: Vec<TrackedAppView>,
+        pub today_date: String,
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppTimeConfigInput {
+        pub enabled: bool,
+        pub paused: bool,
+        pub idle_timeout_minutes: u32,
+        pub track_sleep_mode: bool,
+        pub track_idle: bool,
+        pub track_other: bool,
+        pub tracked_apps: Vec<TrackedAppConfig>,
+    }
+
+    #[derive(Clone, Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct RunningAppEntry {
+        pub exe: String,
+        pub display_name: String,
+        pub exe_path: String,
+        pub icon_data_uri: Option<String>,
+    }
+
+    #[derive(Clone, Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppTimeStatRow {
+        pub exe: String,
+        pub display_name: String,
+        pub seconds: u64,
+        pub daily_limit_minutes: Option<u32>,
+        pub effective_limit_minutes: Option<u32>,
+        pub icon_data_uri: Option<String>,
+        pub is_tracked: bool,
+    }
+
+    #[derive(Clone, Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppTimeStatsResponse {
+        pub range: String,
+        pub start_date: String,
+        pub end_date: String,
+        pub total_focus_seconds: u64,
+        pub sleep_seconds: u64,
+        pub idle_seconds: u64,
+        pub other_seconds: u64,
+        pub apps: Vec<AppTimeStatRow>,
+    }
+
+    #[derive(Clone, Debug, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AppLimitPrompt {
+        pub exe: String,
+        pub display_name: String,
+        pub used_seconds: u64,
+        pub limit_minutes: u32,
+        pub icon_data_uri: Option<String>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum SegmentKind {
+        None,
+        TrackedApp(String),
+        Other,
+        Idle,
+        Sleep,
+    }
+
+    struct ActiveSegment {
+        kind: SegmentKind,
+        start_instant: Instant,
+        start_date: String,
+        start_secs_of_day: u32,
+        target_hwnd: isize,
+    }
+
+    struct TrackerRuntime {
+        store: AppTimeStore,
+        active: Option<ActiveSegment>,
+        dirty: bool,
+        last_flush: Instant,
+        session_locked: bool,
+        system_suspended: bool,
+        dismissed_until: BTreeMap<String, Instant>,
+        active_prompt: Option<AppLimitPrompt>,
+        prompt_hwnd: isize,
+        hook_thread_running: bool,
+        hook_thread_id: u32,
+    }
+
+    impl TrackerRuntime {
+        fn new() -> Self {
+            let mut store = load_store_from_disk();
+            let today = local_date_info().0;
+            prune_old_days(&mut store, &today);
+            Self {
+                store,
+                active: None,
+                dirty: false,
+                last_flush: Instant::now(),
+                session_locked: false,
+                system_suspended: false,
+                dismissed_until: BTreeMap::new(),
+                active_prompt: None,
+                prompt_hwnd: 0,
+                hook_thread_running: false,
+                hook_thread_id: 0,
+            }
+        }
+    }
+
+    static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+    static RUNTIME: OnceLock<Mutex<TrackerRuntime>> = OnceLock::new();
+    static TRACKER_ENABLED: AtomicBool = AtomicBool::new(false);
+    static TRACKER_HOOK_TID: AtomicU32 = AtomicU32::new(0);
+
+    fn runtime() -> &'static Mutex<TrackerRuntime> {
+        RUNTIME.get_or_init(|| Mutex::new(TrackerRuntime::new()))
+    }
+
+    fn store_path() -> Option<PathBuf> {
+        Some(grindboard_app_dir()?.join("app-time.json"))
+    }
+
+    fn icons_dir() -> Option<PathBuf> {
+        let dir = grindboard_app_dir()?.join("app-time-icons");
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
+    }
+
+    pub fn normalize_exe_name(raw: &str) -> String {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        let file = trimmed
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(&trimmed)
+            .to_string();
+        let clean: String = file
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-' || *c == ' ')
+            .collect();
+        let c = clean.trim().to_string();
+        if c.is_empty() {
+            return String::new();
+        }
+        if c.ends_with(".exe") {
+            c
+        } else {
+            format!("{c}.exe")
+        }
+    }
+
+    fn pretty_name_from_exe(exe: &str) -> String {
+        let stem = exe.strip_suffix(".exe").unwrap_or(exe);
+        let mut out = String::new();
+        let mut cap = true;
+        for ch in stem.chars() {
+            if ch == '_' || ch == '-' || ch == '.' {
+                out.push(' ');
+                cap = true;
+            } else if cap {
+                out.push(ch.to_ascii_uppercase());
+                cap = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        let s = out.trim().to_string();
+        if s.is_empty() { exe.to_string() } else { s }
+    }
+
+    fn icon_cache_path(exe: &str) -> Option<PathBuf> {
+        let norm = normalize_exe_name(exe);
+        if norm.is_empty() {
+            return None;
+        }
+        let safe_name = norm.replace(' ', "_");
+        Some(icons_dir()?.join(format!("{safe_name}.png")))
+    }
+
+    fn read_cached_icon_uri(exe: &str) -> Option<String> {
+        let path = icon_cache_path(exe)?;
+        if !path.is_file() {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        Some(format!("data:image/png;base64,{}", app_icons::bytes_to_base64(&bytes)))
+    }
+
+    pub fn cache_icon_from_path(exe: &str, source_path: &str) -> Option<String> {
+        let norm = normalize_exe_name(exe);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Some(existing) = read_cached_icon_uri(&norm) {
+            return Some(existing);
+        }
+        let trimmed = source_path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(dest) = icon_cache_path(&norm) {
+                if let Ok(icon_img) = windows_icons::get_icon_by_path(trimmed) {
+                    if icon_img.save(&dest).is_ok() {
+                        if let Ok(bytes) = std::fs::read(&dest) {
+                            if !bytes.is_empty() {
+                                return Some(format!(
+                                    "data:image/png;base64,{}",
+                                    app_icons::bytes_to_base64(&bytes)
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    static TRAY_PAUSE_ITEM: OnceLock<Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>> = OnceLock::new();
+
+    pub fn register_tray_pause_item(item: tauri::menu::MenuItem<tauri::Wry>) {
+        let store = TRAY_PAUSE_ITEM.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = store.lock() {
+            *g = Some(item);
+        }
+        sync_tray_pause_item();
+    }
+
+    pub fn sync_tray_pause_item() {
+        let (enabled, paused) = {
+            let Ok(rt) = runtime().lock() else {
+                return;
+            };
+            (rt.store.enabled, rt.store.paused)
+        };
+        if let Some(store) = TRAY_PAUSE_ITEM.get() {
+            if let Ok(g) = store.lock() {
+                if let Some(ref item) = *g {
+                    let _ = item.set_enabled(enabled);
+                    let _ = item.set_text(if !enabled {
+                        "App Time Tracking (Off)"
+                    } else if paused {
+                        "Resume App Time Tracking"
+                    } else {
+                        "Pause App Time Tracking"
+                    });
+                }
+            }
+        }
+    }
+
+    fn load_store_from_disk() -> AppTimeStore {
+        let migrate = |mut s: AppTimeStore| -> AppTimeStore {
+            if !s.idle_timeout_customized && s.idle_timeout_minutes == 5 {
+                s.idle_timeout_minutes = 15;
+            }
+            if let Some(legacy) = s.track_idle_other.take() {
+                s.track_idle = legacy;
+                s.track_other = legacy;
+            }
+            s
+        };
+        let Some(path) = store_path() else {
+            return AppTimeStore::default();
+        };
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(parsed) = serde_json::from_str::<AppTimeStore>(&raw) {
+                return migrate(parsed);
+            }
+        }
+        let bak = path.with_file_name("app-time.json.bak");
+        if let Ok(raw) = std::fs::read_to_string(&bak) {
+            if let Ok(parsed) = serde_json::from_str::<AppTimeStore>(&raw) {
+                return migrate(parsed);
+            }
+        }
+        AppTimeStore::default()
+    }
+
+    fn save_store_to_disk(store: &AppTimeStore) {
+        let Some(path) = store_path() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_vec_pretty(store) {
+            let _ = atomic_write_bytes(&path, &json);
+        }
+    }
+
+    // Pure civil calendar helpers (zero extra crates)
+    fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let mp = m + if m > 2 { -3 } else { 9 };
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+
+    fn civil_from_days(z: i64) -> (i64, u32, u32) {
+        let z = z + 719468;
+        let era = if z >= 0 { z } else { z - 146096 } / 146097;
+        let doe = z - era * 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = mp + if mp < 10 { 3 } else { -9 };
+        let y = y + if m <= 2 { 1 } else { 0 };
+        (y, m as u32, d as u32)
+    }
+
+    fn parse_date_key_days(key: &str) -> Option<i64> {
+        let mut parts = key.split('-');
+        let y: i64 = parts.next()?.parse().ok()?;
+        let m: i64 = parts.next()?.parse().ok()?;
+        let d: i64 = parts.next()?.parse().ok()?;
+        Some(days_from_civil(y, m, d))
+    }
+
+    fn format_date_from_days(days: i64) -> String {
+        let (y, m, d) = civil_from_days(days);
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    #[cfg(target_os = "windows")]
+    #[repr(C)]
+    struct LocalSysTime {
+        w_year: u16,
+        w_month: u16,
+        w_day_of_week: u16,
+        w_day: u16,
+        w_hour: u16,
+        w_minute: u16,
+        w_second: u16,
+        w_milliseconds: u16,
+    }
+
+    #[cfg(target_os = "windows")]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(lp_system_time: *mut LocalSysTime);
+        fn GetTickCount() -> u32;
+    }
+
+    fn local_date_info() -> (String, u32) {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            let mut st = LocalSysTime {
+                w_year: 2026,
+                w_month: 1,
+                w_day_of_week: 0,
+                w_day: 1,
+                w_hour: 0,
+                w_minute: 0,
+                w_second: 0,
+                w_milliseconds: 0,
+            };
+            GetLocalTime(&mut st);
+            let key = format!("{:04}-{:02}-{:02}", st.w_year, st.w_month, st.w_day);
+            let secs = (st.w_hour as u32) * 3600 + (st.w_minute as u32) * 60 + (st.w_second as u32);
+            (key, secs)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            ("1970-01-01".to_string(), 0)
+        }
+    }
+
+    fn prune_old_days(store: &mut AppTimeStore, today_key: &str) -> bool {
+        let Some(today_days) = parse_date_key_days(today_key) else {
+            return false;
+        };
+        let min_days = today_days - (MAX_DAYS_RETENTION - 1);
+        let before = store.days.len();
+        store.days.retain(|k, _| {
+            parse_date_key_days(k)
+                .map(|d| d >= min_days && d <= today_days + 1)
+                .unwrap_or(false)
+        });
+        store.days.len() != before
+    }
+
+    fn credit_segment_elapsed(rt: &mut TrackerRuntime, kind: &SegmentKind, start_date: &str, start_secs: u32, elapsed_secs: u64) {
+        if elapsed_secs == 0 || *kind == SegmentKind::None {
+            return;
+        }
+        let Some(mut cur_day) = parse_date_key_days(start_date) else {
+            return;
+        };
+        let mut remaining = elapsed_secs;
+        let mut sec_in_day = start_secs.min(86_399) as u64;
+
+        while remaining > 0 {
+            let secs_left_today = 86_400u64.saturating_sub(sec_in_day);
+            let slice = remaining.min(secs_left_today.max(1));
+            let key = format_date_from_days(cur_day);
+            let bucket = rt.store.days.entry(key).or_default();
+            match kind {
+                SegmentKind::TrackedApp(exe) => {
+                    *bucket.apps.entry(exe.clone()).or_insert(0) += slice;
+                }
+                SegmentKind::Sleep => {
+                    if rt.store.track_sleep_mode {
+                        bucket.sleep_seconds += slice;
+                    }
+                }
+                SegmentKind::Idle => {
+                    if rt.store.track_idle {
+                        bucket.idle_seconds += slice;
+                    }
+                }
+                SegmentKind::Other => {
+                    if rt.store.track_other {
+                        bucket.other_seconds += slice;
+                    }
+                }
+                SegmentKind::None => {}
+            }
+            rt.dirty = true;
+            remaining = remaining.saturating_sub(slice);
+            cur_day += 1;
+            sec_in_day = 0;
+        }
+    }
+
+    fn commit_active_segment(rt: &mut TrackerRuntime, keep_running_new_kind: Option<(SegmentKind, isize)>) {
+        if let Some(seg) = rt.active.take() {
+            let elapsed = seg.start_instant.elapsed().as_secs();
+            if elapsed > 0 {
+                credit_segment_elapsed(rt, &seg.kind, &seg.start_date, seg.start_secs_of_day, elapsed);
+            }
+        }
+        let (today, secs_of_day) = local_date_info();
+        if prune_old_days(&mut rt.store, &today) {
+            rt.dirty = true;
+        }
+        if let Some((kind, hwnd)) = keep_running_new_kind {
+            if kind != SegmentKind::None {
+                rt.active = Some(ActiveSegment {
+                    kind,
+                    start_instant: Instant::now(),
+                    start_date: today,
+                    start_secs_of_day: secs_of_day,
+                    target_hwnd: hwnd,
+                });
+            }
+        }
+    }
+
+    fn flush_if_needed(rt: &mut TrackerRuntime, force: bool) {
+        if !rt.dirty {
+            return;
+        }
+        if force || rt.last_flush.elapsed() >= FLUSH_INTERVAL {
+            save_store_to_disk(&rt.store);
+            rt.dirty = false;
+            rt.last_flush = Instant::now();
+        }
+    }
+
+    fn effective_limit_minutes_for_app(app: &TrackedAppConfig, today: &str) -> Option<u32> {
+        let base = app.daily_limit_minutes?;
+        if base == 0 {
+            return None;
+        }
+        if app.ignore_limit_date.as_deref() == Some(today) {
+            return None;
+        }
+        let bonus = if app.bonus_date.as_deref() == Some(today) {
+            app.bonus_minutes_today
+        } else {
+            0
+        };
+        Some(base.saturating_add(bonus))
+    }
+
+    fn used_seconds_today_for(rt: &TrackerRuntime, exe: &str, today: &str) -> u64 {
+        let saved = rt
+            .store
+            .days
+            .get(today)
+            .and_then(|d| d.apps.get(exe))
+            .copied()
+            .unwrap_or(0);
+        let live = match &rt.active {
+            Some(seg) => {
+                if let SegmentKind::TrackedApp(ref active_exe) = seg.kind {
+                    if active_exe == exe {
+                        seg.start_instant.elapsed().as_secs()
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                }
+            }
+            None => 0,
+        };
+        saved.saturating_add(live)
+    }
+
+    fn close_limit_window_async() {
+        if let Some(app) = APP_HANDLE.get() {
+            let app_clone = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(win) = app_clone.get_webview_window(APP_LIMIT_WINDOW_LABEL) {
+                    let _ = win.destroy();
+                }
+            });
+        }
+    }
+
+    fn open_limit_window_async(prompt: AppLimitPrompt) {
+        if let Some(app) = APP_HANDLE.get() {
+            let app_clone = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Some(existing) = app_clone.get_webview_window(APP_LIMIT_WINDOW_LABEL) {
+                    let _ = existing.show();
+                    let _ = existing.unminimize();
+                    let _ = existing.set_focus();
+                    return;
+                }
+                let base_url = resolve_app_limit_url(&app_clone);
+                let url = format!("{}?exe={}", base_url.as_str(), prompt.exe)
+                    .parse::<tauri::Url>()
+                    .unwrap_or(base_url);
+                let data_dir = resolve_webview_data_dir_handle(&app_clone);
+                if let Ok(win) = WebviewWindowBuilder::new(
+                    &app_clone,
+                    APP_LIMIT_WINDOW_LABEL,
+                    WebviewUrl::External(url),
+                )
+                .title("App Limit Reached")
+                .decorations(false)
+                .transparent(true)
+                .background_color(Color(0, 0, 0, 0))
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .shadow(false)
+                .resizable(false)
+                .inner_size(430.0, 390.0)
+                .center()
+                .focused(true)
+                .visible(true)
+                .data_directory(data_dir)
+                .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+                .initialization_script(OVERLAY_INIT_SCRIPT)
+                .build()
+                {
+                    win_wallpaper::configure_webview_defaults(&win, true);
+                    let _ = win.set_focus();
+                }
+            });
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    mod win_hook {
+        use super::*;
+        use std::ffi::c_void;
+        use windows::core::{BOOL, PCWSTR, PWSTR};
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
+            EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+            GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, KillTimer, PeekMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+            ShowWindow, TranslateMessage, GWL_EXSTYLE, HWND_MESSAGE, MSG, PM_REMOVE,
+            SW_MINIMIZE, WM_DESTROY, WM_POWERBROADCAST, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+            WS_OVERLAPPED,
+        };
+
+        const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+        const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+        const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+        const WTS_SESSION_LOCK: usize = 7;
+        const WTS_SESSION_UNLOCK: usize = 8;
+        const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+        const PBT_APMSUSPEND: usize = 4;
+        const PBT_APMRESUMESUSPEND: usize = 7;
+        const PBT_APMRESUMEAUTOMATIC: usize = 18;
+        const TIMER_ID_MAINTENANCE: usize = 0x4742_544D;
+
+        type WinEventProc = unsafe extern "system" fn(
+            h_win_event_hook: isize,
+            event: u32,
+            hwnd: HWND,
+            id_object: i32,
+            id_child: i32,
+            id_event_thread: u32,
+            dwms_event_time: u32,
+        );
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetWinEventHook(
+                event_min: u32,
+                event_max: u32,
+                hmod_win_event_proc: *mut c_void,
+                pfn_win_event_proc: WinEventProc,
+                id_process: u32,
+                id_thread: u32,
+                dw_flags: u32,
+            ) -> isize;
+            fn UnhookWinEvent(h_win_event_hook: isize) -> i32;
+            fn GetMessageW(lp_msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
+            fn PostThreadMessageW(id_thread: u32, msg: u32, wparam: WPARAM, lparam: LPARAM) -> i32;
+        }
+
+        #[link(name = "wtsapi32")]
+        extern "system" {
+            fn WTSRegisterSessionNotification(hwnd: HWND, dw_flags: u32) -> i32;
+            fn WTSUnRegisterSessionNotification(hwnd: HWND) -> i32;
+        }
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThreadId() -> u32;
+            fn GetCurrentProcessId() -> u32;
+            fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
+            fn CloseHandle(h_object: *mut c_void) -> i32;
+        }
+
+        fn to_wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        fn get_class_name(hwnd: HWND) -> String {
+            let mut buf = [0u16; 128];
+            let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+            if len > 0 {
+                String::from_utf16_lossy(&buf[..len as usize])
+            } else {
+                String::new()
+            }
+        }
+
+        fn is_ignored_shell_class(cls: &str) -> bool {
+            matches!(
+                cls,
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "#32768"
+                    | "PopupHost"
+                    | "Xaml_WindowedPopupClass"
+                    | "tooltips_class32"
+            )
+        }
+
+        fn query_pid_exe_path(pid: u32) -> Option<String> {
+            if pid == 0 {
+                return None;
+            }
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+                let mut buf = vec![0u16; 1024];
+                let mut size = buf.len() as u32;
+                let ok = QueryFullProcessImageNameW(
+                    handle,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(buf.as_mut_ptr()),
+                    &mut size,
+                )
+                .is_ok();
+                let _ = CloseHandle(handle.0);
+                if !ok || size == 0 {
+                    return None;
+                }
+                Some(String::from_utf16_lossy(&buf[..size as usize]))
+            }
+        }
+
+        struct ChildPidLookup {
+            frame_pid: u32,
+            found_pid: u32,
+        }
+
+        unsafe extern "system" fn enum_child_uwp_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam.0 as *mut ChildPidLookup);
+            let mut child_pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut child_pid));
+            if child_pid != 0 && child_pid != state.frame_pid {
+                state.found_pid = child_pid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+
+        fn is_ignored_system_exe(exe: &str) -> bool {
+            matches!(exe, "lockapp.exe" | "shellexperiencehost.exe")
+        }
+
+        fn resolve_hwnd_exe(hwnd: HWND) -> Option<(String, String, u32)> {
+            if hwnd.is_invalid() || !unsafe { IsWindowVisible(hwnd).as_bool() } || unsafe { IsIconic(hwnd).as_bool() } {
+                return None;
+            }
+            let cls = get_class_name(hwnd);
+            if is_ignored_shell_class(&cls) {
+                return None;
+            }
+            let mut pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            }
+            if pid == 0 {
+                return None;
+            }
+            let my_pid = unsafe { GetCurrentProcessId() };
+            if pid == my_pid {
+                return None;
+            }
+            let mut path = query_pid_exe_path(pid)?;
+            let mut exe = normalize_exe_name(&path);
+            if exe == "applicationframehost.exe" {
+                let mut lookup = ChildPidLookup {
+                    frame_pid: pid,
+                    found_pid: 0,
+                };
+                unsafe {
+                    let _ = EnumChildWindows(
+                        Some(hwnd),
+                        Some(enum_child_uwp_proc),
+                        LPARAM(&mut lookup as *mut _ as isize),
+                    );
+                }
+                if lookup.found_pid != 0 && lookup.found_pid != my_pid {
+                    if let Some(child_path) = query_pid_exe_path(lookup.found_pid) {
+                        let child_exe = normalize_exe_name(&child_path);
+                        if !child_exe.is_empty() && child_exe != "applicationframehost.exe" {
+                            exe = child_exe;
+                            path = child_path;
+                            pid = lookup.found_pid;
+                        }
+                    }
+                }
+            }
+            if exe.is_empty() || is_ignored_system_exe(&exe) {
+                return None;
+            }
+            Some((exe, path, pid))
+        }
+
+        fn is_user_idle(timeout_mins: u32) -> bool {
+            let safe_mins = timeout_mins.clamp(1, 240);
+            let timeout_ms = (safe_mins as u64) * 60_000;
+            unsafe {
+                let mut info = LASTINPUTINFO {
+                    cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+                    dwTime: 0,
+                };
+                if !GetLastInputInfo(&mut info).as_bool() {
+                    return false;
+                }
+                let now_tick = GetTickCount();
+                // Guard 32-bit GetTickCount wraparound (~49.7 days) with wrapping_sub + non-monotonic jump guard
+                let elapsed_ms = now_tick.wrapping_sub(info.dwTime) as u64;
+                if elapsed_ms > 30u64 * 24 * 60 * 60 * 1000 {
+                    return false;
+                }
+                elapsed_ms >= timeout_ms
+            }
+        }
+
+        fn is_self_hwnd(hwnd: HWND) -> bool {
+            if hwnd.is_invalid() {
+                return false;
+            }
+            let mut pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                pid == GetCurrentProcessId()
+            }
+        }
+
+        fn evaluate_current_state(fg_override: Option<HWND>) {
+            let (should_open, should_close) = {
+                let Ok(mut rt) = runtime().lock() else {
+                    return;
+                };
+                if !rt.store.enabled {
+                    commit_active_segment(&mut rt, None);
+                    flush_if_needed(&mut rt, true);
+                    (None, rt.active_prompt.take().is_some())
+                } else {
+                    let sleeping = win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed);
+                    let fg = fg_override.unwrap_or_else(|| unsafe { GetForegroundWindow() });
+                    let fg_is_self = is_self_hwnd(fg);
+                    let prev_prompt_open = rt.active_prompt.is_some();
+                    let mut open_prompt: Option<AppLimitPrompt> = None;
+                    let mut close_prompt = false;
+
+                    if rt.session_locked || rt.system_suspended {
+                        commit_active_segment(&mut rt, None);
+                        flush_if_needed(&mut rt, true);
+                        if prev_prompt_open {
+                            rt.active_prompt = None;
+                            close_prompt = true;
+                        }
+                    } else if sleeping {
+                        let next_kind = if rt.store.track_sleep_mode {
+                            SegmentKind::Sleep
+                        } else {
+                            SegmentKind::None
+                        };
+                        let need_switch = rt
+                            .active
+                            .as_ref()
+                            .map(|a| a.kind != next_kind)
+                            .unwrap_or(true);
+                        if need_switch {
+                            commit_active_segment(&mut rt, Some((next_kind, 0)));
+                        }
+                        flush_if_needed(&mut rt, false);
+                        if prev_prompt_open {
+                            rt.active_prompt = None;
+                            close_prompt = true;
+                        }
+                    } else if rt.store.paused {
+                        commit_active_segment(&mut rt, None);
+                        flush_if_needed(&mut rt, true);
+                        if prev_prompt_open {
+                            rt.active_prompt = None;
+                            close_prompt = true;
+                        }
+                    } else if fg_is_self {
+                        // Never count time spent on GrindBoard's own limit modal or windows toward an app timer
+                        commit_active_segment(&mut rt, None);
+                        flush_if_needed(&mut rt, false);
+                    } else {
+                        // Resolve focused normal window (windowed, snapped, maximized, or fullscreen)
+                        let resolved = resolve_hwnd_exe(fg);
+                        let matched_tracked_cfg = resolved.as_ref().and_then(|(exe, _, _)| {
+                            rt.store
+                                .tracked_apps
+                                .iter()
+                                .find(|a| normalize_exe_name(&a.exe) == *exe)
+                                .cloned()
+                        });
+                        let exempt_idle = matched_tracked_cfg
+                            .as_ref()
+                            .map(|a| a.exempt_from_idle)
+                            .unwrap_or(false);
+
+                        // Strict precedence: Locked/Suspended > Sleep > Idle (unless exemptFromIdle) > Focus App > Other
+                        let (next_kind, next_hwnd) = if !exempt_idle && is_user_idle(rt.store.idle_timeout_minutes) {
+                            (
+                                if rt.store.track_idle {
+                                    SegmentKind::Idle
+                                } else {
+                                    SegmentKind::None
+                                },
+                                0,
+                            )
+                        } else if let Some(app_cfg) = matched_tracked_cfg {
+                            (SegmentKind::TrackedApp(normalize_exe_name(&app_cfg.exe)), fg.0 as isize)
+                        } else if resolved.is_some() {
+                            // Immediately discard non-tracked executable name for strict privacy
+                            (
+                                if rt.store.track_other {
+                                    SegmentKind::Other
+                                } else {
+                                    SegmentKind::None
+                                },
+                                0,
+                            )
+                        } else {
+                            (SegmentKind::None, 0)
+                        };
+
+                        let prev_kind_differs = rt
+                            .active
+                            .as_ref()
+                            .map(|a| a.kind != next_kind)
+                            .unwrap_or(true);
+                        if prev_kind_differs {
+                            commit_active_segment(&mut rt, Some((next_kind.clone(), next_hwnd)));
+                            flush_if_needed(&mut rt, false);
+                        } else if let Some(ref mut seg) = rt.active {
+                            seg.target_hwnd = next_hwnd;
+                            // Split active segment at local midnight
+                            let (today, _) = local_date_info();
+                            if seg.start_date != today {
+                                commit_active_segment(&mut rt, Some((next_kind.clone(), next_hwnd)));
+                                flush_if_needed(&mut rt, true);
+                            } else {
+                                flush_if_needed(&mut rt, false);
+                            }
+                        }
+
+                        // Close popup if user switched away from the limited app
+                        if let Some(ref current_prompt) = rt.active_prompt {
+                            let still_on_app = matches!(&next_kind, SegmentKind::TrackedApp(e) if e == &current_prompt.exe);
+                            if !still_on_app {
+                                rt.active_prompt = None;
+                                close_prompt = true;
+                            }
+                        }
+
+                        // Check daily limit for focused tracked app
+                        if let SegmentKind::TrackedApp(ref exe) = next_kind {
+                            let (today, _) = local_date_info();
+                            let cooled_down = rt
+                                .dismissed_until
+                                .get(exe)
+                                .map(|until| Instant::now() < *until)
+                                .unwrap_or(false);
+                            if !cooled_down {
+                                if let Some(app_cfg) = rt
+                                    .store
+                                    .tracked_apps
+                                    .iter()
+                                    .find(|a| normalize_exe_name(&a.exe) == *exe)
+                                    .cloned()
+                                {
+                                    if let Some(limit_mins) = effective_limit_minutes_for_app(&app_cfg, &today) {
+                                        let used = used_seconds_today_for(&rt, exe, &today);
+                                        if used >= (limit_mins as u64) * 60 {
+                                            if rt.active_prompt.as_ref().map(|p| &p.exe) != Some(exe) {
+                                                let prompt = AppLimitPrompt {
+                                                    exe: exe.clone(),
+                                                    display_name: if app_cfg.display_name.trim().is_empty() {
+                                                        pretty_name_from_exe(exe)
+                                                    } else {
+                                                        app_cfg.display_name.clone()
+                                                    },
+                                                    used_seconds: used,
+                                                    limit_minutes: limit_mins,
+                                                    icon_data_uri: read_cached_icon_uri(exe),
+                                                };
+                                                rt.active_prompt = Some(prompt.clone());
+                                                rt.prompt_hwnd = next_hwnd;
+                                                open_prompt = Some(prompt);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    (open_prompt, close_prompt)
+                }
+            };
+
+            if should_close {
+                close_limit_window_async();
+            }
+            if let Some(prompt) = should_open {
+                open_limit_window_async(prompt);
+            }
+        }
+
+        unsafe extern "system" fn fg_event_proc(
+            _hook: isize,
+            event: u32,
+            hwnd: HWND,
+            _id_object: i32,
+            _id_child: i32,
+            _id_event_thread: u32,
+            _time: u32,
+        ) {
+            if event == EVENT_SYSTEM_FOREGROUND && TRACKER_ENABLED.load(Ordering::Relaxed) {
+                evaluate_current_state(Some(hwnd));
+            }
+        }
+
+        unsafe extern "system" fn tracker_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            match msg {
+                WM_TIMER if wparam.0 == TIMER_ID_MAINTENANCE => {
+                    if TRACKER_ENABLED.load(Ordering::Relaxed) {
+                        evaluate_current_state(None);
+                    }
+                    LRESULT(0)
+                }
+                WM_WTSSESSION_CHANGE => {
+                    if let Ok(mut rt) = runtime().lock() {
+                        if wparam.0 == WTS_SESSION_LOCK {
+                            rt.session_locked = true;
+                            commit_active_segment(&mut rt, None);
+                            flush_if_needed(&mut rt, true);
+                        } else if wparam.0 == WTS_SESSION_UNLOCK {
+                            // Reset active segment cleanly so locked duration adds zero phantom seconds
+                            rt.active = None;
+                            rt.session_locked = false;
+                        }
+                    }
+                    if wparam.0 == WTS_SESSION_UNLOCK && TRACKER_ENABLED.load(Ordering::Relaxed) {
+                        evaluate_current_state(None);
+                    } else if wparam.0 == WTS_SESSION_LOCK {
+                        close_limit_window_async();
+                    }
+                    LRESULT(0)
+                }
+                WM_POWERBROADCAST => {
+                    if wparam.0 == PBT_APMSUSPEND {
+                        if let Ok(mut rt) = runtime().lock() {
+                            rt.system_suspended = true;
+                            commit_active_segment(&mut rt, None);
+                            flush_if_needed(&mut rt, true);
+                        }
+                        close_limit_window_async();
+                    } else if wparam.0 == PBT_APMRESUMESUSPEND || wparam.0 == PBT_APMRESUMEAUTOMATIC {
+                        if let Ok(mut rt) = runtime().lock() {
+                            // Reset monotonic segment cleanly so suspend/hibernate adds zero phantom hours
+                            rt.active = None;
+                            rt.system_suspended = false;
+                        }
+                        if TRACKER_ENABLED.load(Ordering::Relaxed) {
+                            evaluate_current_state(None);
+                        }
+                    }
+                    LRESULT(1)
+                }
+                WM_DESTROY => {
+                    let _ = KillTimer(Some(hwnd), TIMER_ID_MAINTENANCE);
+                    PostQuitMessage(0);
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+
+        pub fn start_thread_if_needed() {
+            let Ok(mut rt) = runtime().lock() else {
+                return;
+            };
+            if rt.hook_thread_running {
+                return;
+            }
+            rt.hook_thread_running = true;
+            drop(rt);
+
+            std::thread::spawn(move || unsafe {
+                let tid = GetCurrentThreadId();
+                TRACKER_HOOK_TID.store(tid, Ordering::SeqCst);
+                if let Ok(mut rt) = runtime().lock() {
+                    rt.hook_thread_id = tid;
+                }
+
+                let class_name = to_wide("GrindBoardAppTimeHookClass");
+                let hinst = GetModuleHandleW(std::ptr::null());
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(tracker_wnd_proc),
+                    hInstance: windows::Win32::Foundation::HINSTANCE(hinst),
+                    lpszClassName: PCWSTR(class_name.as_ptr()),
+                    ..Default::default()
+                };
+                let _ = RegisterClassW(&wc);
+
+                let hwnd = match CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    PCWSTR(class_name.as_ptr()),
+                    PCWSTR(class_name.as_ptr()),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                ) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        TRACKER_HOOK_TID.store(0, Ordering::SeqCst);
+                        if let Ok(mut rt) = runtime().lock() {
+                            rt.hook_thread_running = false;
+                            rt.hook_thread_id = 0;
+                        }
+                        return;
+                    }
+                };
+
+                let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+                // Low-frequency 20s maintenance check (idle threshold + daily limits + midnight split + 60s flush)
+                let _ = SetTimer(Some(hwnd), TIMER_ID_MAINTENANCE, 20_000, None);
+                let hook = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    std::ptr::null_mut(),
+                    fg_event_proc,
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                );
+
+                // Seed initial state immediately
+                if TRACKER_ENABLED.load(Ordering::Relaxed) {
+                    evaluate_current_state(None);
+                }
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, HWND(std::ptr::null_mut()), 0, 0) > 0 {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                if hook != 0 {
+                    let _ = UnhookWinEvent(hook);
+                }
+                let _ = WTSUnRegisterSessionNotification(hwnd);
+                let _ = DestroyWindow(hwnd);
+                // Drain remaining messages
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {}
+
+                TRACKER_HOOK_TID.store(0, Ordering::SeqCst);
+                if let Ok(mut rt) = runtime().lock() {
+                    rt.hook_thread_running = false;
+                    rt.hook_thread_id = 0;
+                }
+            });
+        }
+
+        pub fn stop_thread() {
+            let tid = TRACKER_HOOK_TID.load(Ordering::SeqCst);
+            if tid != 0 {
+                unsafe {
+                    let _ = PostThreadMessageW(tid, 0x0012 /* WM_QUIT */, WPARAM(0), LPARAM(0));
+                }
+            }
+            close_limit_window_async();
+        }
+
+        pub fn minimize_hwnd(raw: isize) {
+            if raw == 0 {
+                return;
+            }
+            unsafe {
+                let _ = ShowWindow(HWND(raw as *mut c_void), SW_MINIMIZE);
+            }
+        }
+
+        struct EnumRunningCtx {
+            my_pid: u32,
+            seen: std::collections::HashSet<String>,
+            out: Vec<RunningAppEntry>,
+        }
+
+        unsafe extern "system" fn enum_running_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+                return BOOL(1);
+            }
+            let text_len = GetWindowTextLengthW(hwnd);
+            if text_len <= 0 {
+                return BOOL(1);
+            }
+            let ctx = &mut *(lparam.0 as *mut EnumRunningCtx);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == ctx.my_pid {
+                return BOOL(1);
+            }
+            if let Some((exe, exe_path, _)) = resolve_hwnd_exe(hwnd) {
+                if !ctx.seen.insert(exe.clone()) {
+                    return BOOL(1);
+                }
+                let display_name = pretty_name_from_exe(&exe);
+                let icon_data_uri = cache_icon_from_path(&exe, &exe_path);
+                ctx.out.push(RunningAppEntry {
+                    exe,
+                    display_name,
+                    exe_path,
+                    icon_data_uri,
+                });
+            }
+            BOOL(1)
+        }
+
+        pub fn list_running_apps() -> Vec<RunningAppEntry> {
+            let mut ctx = EnumRunningCtx {
+                my_pid: unsafe { GetCurrentProcessId() },
+                seen: std::collections::HashSet::new(),
+                out: Vec::new(),
+            };
+            unsafe {
+                let _ = EnumWindows(Some(enum_running_proc), LPARAM(&mut ctx as *mut _ as isize));
+            }
+            ctx.out.sort_by(|a, b| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()));
+            ctx.out
+        }
+    }
+
+    pub fn init(app: &AppHandle) {
+        let _ = APP_HANDLE.set(app.clone());
+        let should_run = {
+            let Ok(rt) = runtime().lock() else {
+                return;
+            };
+            rt.store.enabled
+        };
+        TRACKER_ENABLED.store(should_run, Ordering::SeqCst);
+        #[cfg(target_os = "windows")]
+        if should_run {
+            win_hook::start_thread_if_needed();
+        }
+    }
+
+    pub fn flush_on_exit() {
+        TRACKER_ENABLED.store(false, Ordering::SeqCst);
+        if let Ok(mut rt) = runtime().lock() {
+            commit_active_segment(&mut rt, None);
+            flush_if_needed(&mut rt, true);
+        }
+        #[cfg(target_os = "windows")]
+        win_hook::stop_thread();
+    }
+
+    pub fn notify_sleep_transition(entering_sleep: bool) {
+        if !TRACKER_ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(mut rt) = runtime().lock() {
+            if entering_sleep {
+                let next_kind = if rt.store.track_sleep_mode {
+                    SegmentKind::Sleep
+                } else {
+                    SegmentKind::None
+                };
+                commit_active_segment(&mut rt, Some((next_kind, 0)));
+                flush_if_needed(&mut rt, true);
+                if rt.active_prompt.take().is_some() {
+                    close_limit_window_async();
+                }
+            } else {
+                commit_active_segment(&mut rt, None);
+                flush_if_needed(&mut rt, true);
+            }
+        }
+    }
+
+    pub fn is_enabled() -> bool {
+        TRACKER_ENABLED.load(Ordering::Relaxed)
+    }
+
+    pub fn toggle_pause_from_tray() {
+        let should_close_popup = {
+            let Ok(mut rt) = runtime().lock() else {
+                return;
+            };
+            if !rt.store.enabled {
+                return;
+            }
+            commit_active_segment(&mut rt, None);
+            rt.store.paused = !rt.store.paused;
+            rt.dirty = true;
+            flush_if_needed(&mut rt, true);
+            if rt.store.paused {
+                rt.active_prompt.take().is_some()
+            } else {
+                false
+            }
+        };
+        if should_close_popup {
+            close_limit_window_async();
+        }
+        sync_tray_pause_item();
+        if let Some(app) = APP_HANDLE.get() {
+            let _ = app.emit("grindboard-app-time-updated", ());
+        }
+    }
+
+    pub fn get_config_view() -> AppTimeConfigView {
+        let today = local_date_info().0;
+        let Ok(rt) = runtime().lock() else {
+            return AppTimeConfigView {
+                enabled: false,
+                paused: false,
+                idle_timeout_minutes: 15,
+                track_sleep_mode: true,
+                track_idle: true,
+                track_other: true,
+                tracked_apps: Vec::new(),
+                recently_seen: Vec::new(),
+                today_date: today,
+            };
+        };
+        let tracked_apps: Vec<TrackedAppView> = rt
+            .store
+            .tracked_apps
+            .iter()
+            .map(|a| TrackedAppView {
+                exe: a.exe.clone(),
+                display_name: if a.display_name.trim().is_empty() {
+                    pretty_name_from_exe(&a.exe)
+                } else {
+                    a.display_name.clone()
+                },
+                daily_limit_minutes: a.daily_limit_minutes,
+                exempt_from_idle: a.exempt_from_idle,
+                bonus_date: a.bonus_date.clone(),
+                bonus_minutes_today: if a.bonus_date.as_deref() == Some(today.as_str()) {
+                    a.bonus_minutes_today
+                } else {
+                    0
+                },
+                ignore_limit_date: a.ignore_limit_date.clone(),
+                icon_data_uri: read_cached_icon_uri(&a.exe),
+            })
+            .collect();
+
+        // Privacy-safe Recently Seen: ONLY apps that already exist in saved tracked-app history (never unselected apps)
+        let active_set: std::collections::HashSet<String> =
+            tracked_apps.iter().map(|t| t.exe.clone()).collect();
+        let mut recent_exes: BTreeMap<String, String> = BTreeMap::new();
+        for (day_key, bucket) in &rt.store.days {
+            for exe in bucket.apps.keys() {
+                if !active_set.contains(exe) {
+                    recent_exes
+                        .entry(exe.clone())
+                        .and_modify(|prev| {
+                            if day_key > prev {
+                                *prev = day_key.clone();
+                            }
+                        })
+                        .or_insert_with(|| day_key.clone());
+                }
+            }
+        }
+        let mut recent_vec: Vec<(String, String)> = recent_exes.into_iter().collect();
+        recent_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let recently_seen = recent_vec
+            .into_iter()
+            .take(12)
+            .map(|(exe, _)| TrackedAppView {
+                display_name: pretty_name_from_exe(&exe),
+                icon_data_uri: read_cached_icon_uri(&exe),
+                daily_limit_minutes: None,
+                exempt_from_idle: false,
+                bonus_date: None,
+                bonus_minutes_today: 0,
+                ignore_limit_date: None,
+                exe,
+            })
+            .collect();
+
+        AppTimeConfigView {
+            enabled: rt.store.enabled,
+            paused: rt.store.paused,
+            idle_timeout_minutes: rt.store.idle_timeout_minutes.clamp(1, 240),
+            track_sleep_mode: rt.store.track_sleep_mode,
+            track_idle: rt.store.track_idle,
+            track_other: rt.store.track_other,
+            tracked_apps,
+            recently_seen,
+            today_date: today,
+        }
+    }
+
+    pub fn set_config(input: AppTimeConfigInput) -> AppTimeConfigView {
+        let today = local_date_info().0;
+        let now_enabled = input.enabled;
+        if let Ok(mut rt) = runtime().lock() {
+            commit_active_segment(&mut rt, None);
+
+            let mut dedup = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for mut app in input.tracked_apps {
+                let norm = normalize_exe_name(&app.exe);
+                if norm.is_empty() || !seen.insert(norm.clone()) {
+                    continue;
+                }
+                app.exe = norm.clone();
+                if app.display_name.trim().is_empty() {
+                    app.display_name = pretty_name_from_exe(&norm);
+                }
+                // Preserve existing bonus/ignore date metadata if caller didn't clear it
+                if let Some(prev) = rt.store.tracked_apps.iter().find(|p| p.exe == norm) {
+                    if app.bonus_date.is_none() && prev.bonus_date.as_deref() == Some(today.as_str()) {
+                        app.bonus_date = prev.bonus_date.clone();
+                        app.bonus_minutes_today = prev.bonus_minutes_today;
+                    }
+                    if app.ignore_limit_date.is_none() && prev.ignore_limit_date.as_deref() == Some(today.as_str()) {
+                        app.ignore_limit_date = prev.ignore_limit_date.clone();
+                    }
+                }
+                dedup.push(app);
+            }
+
+            let clamped_idle = input.idle_timeout_minutes.clamp(1, 240);
+            if clamped_idle != rt.store.idle_timeout_minutes {
+                rt.store.idle_timeout_customized = true;
+            }
+            rt.store.enabled = input.enabled;
+            rt.store.paused = input.paused;
+            rt.store.idle_timeout_minutes = clamped_idle;
+            rt.store.track_sleep_mode = input.track_sleep_mode;
+            rt.store.track_idle = input.track_idle;
+            rt.store.track_other = input.track_other;
+            rt.store.track_idle_other = None;
+            rt.store.tracked_apps = dedup;
+            prune_old_days(&mut rt.store, &today);
+            rt.dirty = true;
+            flush_if_needed(&mut rt, true);
+        }
+
+        TRACKER_ENABLED.store(now_enabled, Ordering::SeqCst);
+        sync_tray_pause_item();
+        #[cfg(target_os = "windows")]
+        if now_enabled {
+            win_hook::start_thread_if_needed();
+        } else {
+            win_hook::stop_thread();
+        }
+
+        get_config_view()
+    }
+
+    pub fn get_running_apps() -> Vec<RunningAppEntry> {
+        #[cfg(target_os = "windows")]
+        {
+            win_hook::list_running_apps()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Vec::new()
+        }
+    }
+
+    pub fn get_stats(range: &str) -> AppTimeStatsResponse {
+        let today = local_date_info().0;
+        let today_days = parse_date_key_days(&today).unwrap_or(0);
+        let span_days: i64 = match range {
+            "7d" => 7,
+            "30d" => 30,
+            _ => 1,
+        };
+        let norm_range = match range {
+            "7d" => "7d",
+            "30d" => "30d",
+            _ => "today",
+        };
+        let start_days = today_days - (span_days - 1);
+        let start_date = format_date_from_days(start_days);
+
+        let Ok(mut rt) = runtime().lock() else {
+            return AppTimeStatsResponse {
+                range: norm_range.to_string(),
+                start_date,
+                end_date: today,
+                total_focus_seconds: 0,
+                sleep_seconds: 0,
+                idle_seconds: 0,
+                other_seconds: 0,
+                apps: Vec::new(),
+            };
+        };
+        if prune_old_days(&mut rt.store, &today) {
+            rt.dirty = true;
+        }
+
+        let mut app_totals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut sleep_seconds = 0u64;
+        let mut idle_seconds = 0u64;
+        let mut other_seconds = 0u64;
+
+        for (day_key, bucket) in &rt.store.days {
+            if let Some(d) = parse_date_key_days(day_key) {
+                if d >= start_days && d <= today_days {
+                    sleep_seconds += bucket.sleep_seconds;
+                    idle_seconds += bucket.idle_seconds;
+                    other_seconds += bucket.other_seconds;
+                    for (exe, secs) in &bucket.apps {
+                        *app_totals.entry(exe.clone()).or_insert(0) += *secs;
+                    }
+                }
+            }
+        }
+
+        // Fold active unsaved segment seconds in-memory (no extra disk write)
+        if let Some(ref seg) = rt.active {
+            let live = seg.start_instant.elapsed().as_secs();
+            if live > 0 {
+                match &seg.kind {
+                    SegmentKind::TrackedApp(exe) => *app_totals.entry(exe.clone()).or_insert(0) += live,
+                    SegmentKind::Sleep => {
+                        if rt.store.track_sleep_mode {
+                            sleep_seconds += live;
+                        }
+                    }
+                    SegmentKind::Idle => {
+                        if rt.store.track_idle {
+                            idle_seconds += live;
+                        }
+                    }
+                    SegmentKind::Other => {
+                        if rt.store.track_other {
+                            other_seconds += live;
+                        }
+                    }
+                    SegmentKind::None => {}
+                }
+            }
+        }
+
+        // Ensure tracked apps appear even at 0s on Today view
+        if norm_range == "today" {
+            for t in &rt.store.tracked_apps {
+                app_totals.entry(t.exe.clone()).or_insert(0);
+            }
+        }
+
+        let mut rows: Vec<AppTimeStatRow> = app_totals
+            .into_iter()
+            .map(|(exe, seconds)| {
+                let tracked_cfg = rt.store.tracked_apps.iter().find(|t| t.exe == exe);
+                AppTimeStatRow {
+                    display_name: tracked_cfg
+                        .map(|t| {
+                            if t.display_name.trim().is_empty() {
+                                pretty_name_from_exe(&exe)
+                            } else {
+                                t.display_name.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| pretty_name_from_exe(&exe)),
+                    seconds,
+                    daily_limit_minutes: tracked_cfg.and_then(|t| t.daily_limit_minutes),
+                    effective_limit_minutes: tracked_cfg.and_then(|t| effective_limit_minutes_for_app(t, &today)),
+                    icon_data_uri: read_cached_icon_uri(&exe),
+                    is_tracked: tracked_cfg.is_some(),
+                    exe,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| b.seconds.cmp(&a.seconds).then_with(|| a.display_name.cmp(&b.display_name)));
+        let total_focus_seconds: u64 = rows.iter().map(|r| r.seconds).sum();
+
+        AppTimeStatsResponse {
+            range: norm_range.to_string(),
+            start_date,
+            end_date: today,
+            total_focus_seconds,
+            sleep_seconds,
+            idle_seconds,
+            other_seconds,
+            apps: rows,
+        }
+    }
+
+    pub fn clear_history() {
+        if let Ok(mut rt) = runtime().lock() {
+            rt.active = None;
+            rt.store.days.clear();
+            rt.dismissed_until.clear();
+            for app in &mut rt.store.tracked_apps {
+                app.bonus_date = None;
+                app.bonus_minutes_today = 0;
+                app.ignore_limit_date = None;
+            }
+            rt.active_prompt = None;
+            rt.dirty = true;
+            flush_if_needed(&mut rt, true);
+        }
+        close_limit_window_async();
+    }
+
+    pub fn get_active_prompt() -> Option<AppLimitPrompt> {
+        runtime().lock().ok()?.active_prompt.clone()
+    }
+
+    pub fn grant_extension(exe: &str, action: &str, minutes: Option<u32>) -> Result<(), String> {
+        let norm = normalize_exe_name(exe);
+        if norm.is_empty() {
+            return Err("Invalid executable name".to_string());
+        }
+        let today = local_date_info().0;
+        let mut hwnd_to_minimize: isize = 0;
+
+        {
+            let mut rt = runtime().lock().map_err(|e| e.to_string())?;
+            match action {
+                "add_minutes" => {
+                    let add = minutes.unwrap_or(5).clamp(1, 1440);
+                    if let Some(app) = rt.store.tracked_apps.iter_mut().find(|a| normalize_exe_name(&a.exe) == norm) {
+                        if app.bonus_date.as_deref() == Some(today.as_str()) {
+                            app.bonus_minutes_today = app.bonus_minutes_today.saturating_add(add);
+                        } else {
+                            app.bonus_date = Some(today);
+                            app.bonus_minutes_today = add;
+                        }
+                        rt.dirty = true;
+                        flush_if_needed(&mut rt, true);
+                    }
+                    rt.dismissed_until.remove(&norm);
+                }
+                "ignore_today" => {
+                    if let Some(app) = rt.store.tracked_apps.iter_mut().find(|a| normalize_exe_name(&a.exe) == norm) {
+                        app.ignore_limit_date = Some(today);
+                        rt.dirty = true;
+                        flush_if_needed(&mut rt, true);
+                    }
+                    rt.dismissed_until.remove(&norm);
+                }
+                "dismiss" => {
+                    rt.dismissed_until.insert(norm.clone(), Instant::now() + DISMISS_COOLDOWN);
+                }
+                "minimize" => {
+                    hwnd_to_minimize = rt.prompt_hwnd;
+                    rt.dismissed_until.insert(norm.clone(), Instant::now() + DISMISS_COOLDOWN);
+                }
+                _ => return Err(format!("Unsupported action: {action}")),
+            }
+            if rt.active_prompt.as_ref().map(|p| &p.exe) == Some(&norm) {
+                rt.active_prompt = None;
+            }
+        }
+
+        if action == "minimize" {
+            #[cfg(target_os = "windows")]
+            win_hook::minimize_hwnd(hwnd_to_minimize);
+        }
+        close_limit_window_async();
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn get_app_time_config() -> app_time_tracker::AppTimeConfigView {
+    app_time_tracker::get_config_view()
+}
+
+#[tauri::command]
+fn set_app_time_config(config: app_time_tracker::AppTimeConfigInput) -> app_time_tracker::AppTimeConfigView {
+    app_time_tracker::set_config(config)
+}
+
+#[tauri::command]
+async fn get_running_apps_for_tracking() -> Vec<app_time_tracker::RunningAppEntry> {
+    tauri::async_runtime::spawn_blocking(app_time_tracker::get_running_apps)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_app_time_stats(range: String) -> app_time_tracker::AppTimeStatsResponse {
+    app_time_tracker::get_stats(&range)
+}
+
+#[tauri::command]
+fn clear_app_time_history() {
+    app_time_tracker::clear_history();
+}
+
+#[tauri::command]
+async fn cache_app_time_icon(exe: String, source_path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || app_time_tracker::cache_icon_from_path(&exe, &source_path))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+fn get_active_app_limit_prompt() -> Option<app_time_tracker::AppLimitPrompt> {
+    app_time_tracker::get_active_prompt()
+}
+
+#[tauri::command]
+async fn resolve_shortcut_exe(path: String) -> Option<String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".exe") {
+        let exe = app_time_tracker::normalize_exe_name(&trimmed);
+        return if exe.is_empty() { None } else { Some(exe) };
+    }
+    #[cfg(target_os = "windows")]
+    if lower.ends_with(".lnk") {
+        return tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let escaped = trimmed.replace('\'', "''");
+            let ps_script = format!(
+                "$ws = New-Object -ComObject WScript.Shell; $sc = $ws.CreateShortcut('{escaped}'); \
+                 $t = $sc.TargetPath; $a = $sc.Arguments; \
+                 if ($t) {{ Write-Output \"$t|||$a\" }}"
+            );
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if raw.is_empty() {
+                return None;
+            }
+            let (target, args) = raw.split_once("|||").unwrap_or((raw.as_str(), ""));
+            let mut exe = app_time_tracker::normalize_exe_name(target);
+            // Handle Squirrel / launcher shortcuts (e.g. Discord/Slack/Teams: Update.exe --processStart Discord.exe)
+            if exe == "update.exe" || exe == "cmd.exe" || exe == "powershell.exe" {
+                let lower_args = args.to_ascii_lowercase();
+                if let Some(idx) = lower_args.find("--processstart") {
+                    let rest = args[idx + "--processstart".len()..].trim();
+                    let candidate = rest
+                        .trim_start_matches(['=', ' '])
+                        .trim_matches('"')
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("");
+                    let resolved = app_time_tracker::normalize_exe_name(candidate);
+                    if !resolved.is_empty() {
+                        exe = resolved;
+                    }
+                } else if let Some(tok) = args
+                    .split_whitespace()
+                    .find(|tok| tok.to_ascii_lowercase().trim_matches('"').ends_with(".exe"))
+                {
+                    let resolved = app_time_tracker::normalize_exe_name(tok.trim_matches('"'));
+                    if !resolved.is_empty() {
+                        exe = resolved;
+                    }
+                }
+            }
+            if exe.is_empty() || exe == "explorer.exe" {
+                None
+            } else {
+                Some(exe)
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+    }
+    None
+}
+
+#[tauri::command]
+fn grant_app_time_extension(exe: String, action: String, minutes: Option<u32>) -> Result<(), String> {
+    app_time_tracker::grant_extension(&exe, &action, minutes)
+}
+
 #[tauri::command]
 fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
     let _guard = sleep_transition_mutex().lock().map_err(|e| e.to_string())?;
@@ -7923,6 +9986,7 @@ fn set_sleep_power_save(app: AppHandle, active: bool) -> Result<(), String> {
     }
     sleep_log(&format!("[sleep] enter active={active}"));
     win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(active, Ordering::SeqCst);
+    app_time_tracker::notify_sleep_transition(active);
     if let Some(wm_state) = app.try_state::<WallpaperModeState>() {
         if let Ok(guard) = wm_state.wallpaper_tray_item.lock() {
             if let Some(item) = guard.as_ref() {
@@ -8564,6 +10628,15 @@ pub fn run() {
             launch_local_app,
             get_app_icon_cached,
             delete_app_icon_cache,
+            get_app_time_config,
+            set_app_time_config,
+            get_running_apps_for_tracking,
+            get_app_time_stats,
+            clear_app_time_history,
+            cache_app_time_icon,
+            resolve_shortcut_exe,
+            get_active_app_limit_prompt,
+            grant_app_time_extension,
             open_notes_window,
             close_notes_window,
             set_overlay_notes_minimized,
@@ -8779,6 +10852,21 @@ pub fn run() {
                 restore_desktop_icons_on_exit(app.handle());
             }
 
+            let initial_app_time_cfg = app_time_tracker::get_config_view();
+            let app_time_pause_item = MenuItemBuilder::with_id(
+                "toggle_app_time_pause",
+                if !initial_app_time_cfg.enabled {
+                    "App Time Tracking (Off)"
+                } else if initial_app_time_cfg.paused {
+                    "Resume App Time Tracking"
+                } else {
+                    "Pause App Time Tracking"
+                },
+            )
+            .enabled(initial_app_time_cfg.enabled)
+            .build(app)?;
+            app_time_tracker::register_tray_pause_item(app_time_pause_item.clone());
+
             let reload_item = MenuItemBuilder::with_id("reload", "Reload Wallpaper").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
@@ -8791,6 +10879,7 @@ pub fn run() {
                 .item(&floating_widgets_item)
                 .item(&hide_icons_item)
                 .item(&interactive_item)
+                .item(&app_time_pause_item)
                 .item(&reload_item)
                 .item(&autostart_item)
                 .separator()
@@ -8846,6 +10935,9 @@ pub fn run() {
                                 "Switch to Wallpaper Mode"
                             });
                         }
+                    }
+                    "toggle_app_time_pause" => {
+                        app_time_tracker::toggle_pause_from_tray();
                     }
                     "open_settings" => {
                         if win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.load(Ordering::Relaxed)
@@ -8973,6 +11065,7 @@ pub fn run() {
                     }
                     "quit" => {
                         APP_QUITTING.store(true, Ordering::SeqCst);
+                        app_time_tracker::flush_on_exit();
                         win_wallpaper::SLEEP_POWER_SAVE_ACTIVE.store(false, Ordering::SeqCst);
                         native_sleep::close_if_open();
                         restore_desktop_icons_on_exit(app);
@@ -8987,6 +11080,8 @@ pub fn run() {
                 })
                 .build(app)?;
             }
+
+            app_time_tracker::init(app_handle);
 
             Ok(())
         })
@@ -9005,6 +11100,7 @@ pub fn run() {
                 }
             }
             RunEvent::Exit => {
+                app_time_tracker::flush_on_exit();
                 native_sleep::close_if_open();
                 restore_desktop_icons_on_exit(app_handle);
                 native_alarm_audio::stop_alarm(app_handle);
