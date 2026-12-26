@@ -74,7 +74,6 @@ export function TopFloatingPill({
   const storeIsTimerIntervalRinging = useDashboardStore((state) => state.isTimerIntervalRinging);
   const storeIsStopwatchIntervalRinging = useDashboardStore((state) => state.isStopwatchIntervalRinging);
   const storeActiveTaskId = useDashboardStore((state) => state.activeTaskId);
-  const storeTaskIntervalAlertMins = useDashboardStore((state) => state.taskIntervalAlertMins);
   const storeTimerIntervalMins = useDashboardStore((state) => state.timerIntervalMins);
   const storeStopwatchIntervalMins = useDashboardStore((state) => state.stopwatchIntervalMins);
   const isPanicHidden = useDashboardStore((state) => state.isPanicHidden);
@@ -97,6 +96,9 @@ export function TopFloatingPill({
   const [drawerTab, setDrawerTab] = useState<'timer' | 'stopwatch'>('timer');
   const [isDraggingPill, setIsDraggingPill] = useState(false);
   const [dragPreview, setDragPreview] = useState<{ dx: number; y: number } | null>(null);
+  const [dodgeDx, setDodgeDx] = useState<number | null>(null);
+  const dodgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRelockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pillContainerRef = useRef<HTMLDivElement>(null);
 
   const timerEndAt = isOverlayMode ? (overlayTimerEndAt ?? storeTimerEndAt) : storeTimerEndAt;
@@ -115,15 +117,12 @@ export function TopFloatingPill({
   const effectiveIntervalSpanMins = isOverlayMode
     ? (overlayIntervalSpanMins ??
         (storeIsTimerIntervalRinging
-          ? storeActiveTaskId
-            ? storeTaskIntervalAlertMins || 5
-            : storeTimerIntervalMins || 5
+          ? storeTimerIntervalMins || 5
           : storeStopwatchIntervalMins || 5))
     : storeIsTimerIntervalRinging
-      ? storeActiveTaskId
-        ? storeTaskIntervalAlertMins || 5
-        : storeTimerIntervalMins || 5
+      ? storeTimerIntervalMins || 5
       : storeStopwatchIntervalMins || 5;
+  void storeActiveTaskId;
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
@@ -273,11 +272,48 @@ export function TopFloatingPill({
   useEffect(() => {
     return () => {
       dragCleanupRef.current?.();
-      if (isOverlayMode && isTauriDesktop()) {
-        void tauriInvoke('set_overlay_drag_lock', { locked: false });
+      if (dodgeTimerRef.current) clearTimeout(dodgeTimerRef.current);
+      if (autoRelockTimerRef.current) clearTimeout(autoRelockTimerRef.current);
+      if (isOverlayMode) {
+        onDragPreviewChangeRef.current?.(null);
+        if (isTauriDesktop()) {
+          void tauriInvoke('set_overlay_drag_lock', { locked: false });
+        }
       }
     };
   }, [isOverlayMode]);
+
+  // Auto-relock Focus Pill after 5s of inactivity while unlocked
+  const resetAutoRelock = () => {
+    if (autoRelockTimerRef.current) {
+      clearTimeout(autoRelockTimerRef.current);
+      autoRelockTimerRef.current = null;
+    }
+    if (pillLayoutRef.current.locked) return;
+    autoRelockTimerRef.current = setTimeout(() => {
+      autoRelockTimerRef.current = null;
+      if (!dragSessionRef.current && !pillLayoutRef.current.locked) {
+        setPillLayoutRef.current({ ...pillLayoutRef.current, locked: true });
+      }
+    }, 5000);
+  };
+
+  useEffect(() => {
+    if (pillLayout.locked || isDraggingPill) {
+      if (autoRelockTimerRef.current) {
+        clearTimeout(autoRelockTimerRef.current);
+        autoRelockTimerRef.current = null;
+      }
+      return;
+    }
+    resetAutoRelock();
+    return () => {
+      if (autoRelockTimerRef.current) {
+        clearTimeout(autoRelockTimerRef.current);
+        autoRelockTimerRef.current = null;
+      }
+    };
+  }, [pillLayout.locked, pillLayout.dx, pillLayout.y, isDraggingPill]);
 
   const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -484,7 +520,7 @@ export function TopFloatingPill({
   const timerPillVisible = isOverlayMode || !isHidden || !hideConfig.timerPill;
 
   const availH = workAreaHeightCss || viewportSize.h;
-  const activeDx = dragPreview ? dragPreview.dx : pillLayout.dx;
+  const activeDx = dodgeDx !== null ? dodgeDx : dragPreview ? dragPreview.dx : pillLayout.dx;
   const activeY = dragPreview ? dragPreview.y : pillLayout.y;
   const isCompactMobile = isMobile && !isOverlayMode;
   const vw = workAreaWidthCss || viewportSize.w;
@@ -499,7 +535,41 @@ export function TopFloatingPill({
     : isExpanded
       ? Math.max(4, Math.min(activeY, Math.max(12, availH - 360)))
       : activeY;
-  const hasMoved = !isCompactMobile && (activeDx !== 0 || activeY !== 10);
+  const hasMoved = !isCompactMobile && (pillLayout.dx !== 0 || pillLayout.y !== 10);
+  const isHorizontallyOffCenter = !isCompactMobile && pillLayout.dx !== 0;
+
+  const triggerSideDodge = () => {
+    if (isCompactMobile) return;
+    if (dodgeTimerRef.current) {
+      clearTimeout(dodgeTimerRef.current);
+      dodgeTimerRef.current = null;
+    }
+    // If already dodged, immediately return home
+    if (dodgeDx !== null) {
+      setDodgeDx(null);
+      if (isOverlayMode) {
+        onDragPreviewChangeRef.current?.(null);
+      }
+      return;
+    }
+    const maxEdgeDx = Math.max(140, Math.floor(vw / 2) - 190);
+    // Near left -> dodge right; centered or near right -> dodge left
+    const goRight = pillLayout.dx < -Math.round(vw * 0.12);
+    const nextDx = goRight ? maxEdgeDx : -maxEdgeDx;
+    setDodgeDx(nextDx);
+    setIsExpanded(false);
+    // In Tauri /overlay mode, app/overlay/page.tsx positions the pill via onDragPreviewChange
+    if (isOverlayMode) {
+      onDragPreviewChangeRef.current?.({ dx: nextDx, y: pillLayoutRef.current.y });
+    }
+    dodgeTimerRef.current = setTimeout(() => {
+      dodgeTimerRef.current = null;
+      setDodgeDx(null);
+      if (isOverlayMode) {
+        onDragPreviewChangeRef.current?.(null);
+      }
+    }, 5000);
+  };
 
   const handleTogglePillDrawer = (e?: React.MouseEvent) => {
     if (wasDraggedRef.current || suppressNextClickRef.current) {
@@ -576,26 +646,47 @@ export function TopFloatingPill({
         onContextMenu={(e) => {
           e.preventDefault();
           if (isCompactMobile) return;
-          setPillLayout({ ...pillLayout, locked: !pillLayout.locked });
+          triggerSideDodge();
         }}
       >
-        {/* Unlocked Move Bar Indicator (desktop/overlay only) */}
+        {/* Unlocked Move Bar Indicator (desktop/overlay only — auto-relocks in 5s) */}
         {!isCompactMobile && !pillLayout.locked && (
-          <div className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black cursor-grab active:cursor-grabbing">
+          <div
+            onPointerDown={resetAutoRelock}
+            className="mb-1 flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[9.5px] font-black cursor-grab active:cursor-grabbing"
+          >
             <span>Drag Pill</span>
+            {isHorizontallyOffCenter && (
+              <button
+                type="button"
+                data-no-pill-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDodgeDx(null);
+                  setPillLayout({ ...pillLayout, dx: 0, locked: false });
+                  resetAutoRelock();
+                }}
+                className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
+                title="Center Horizontally (keep height)"
+              >
+                <span>H-Center</span>
+              </button>
+            )}
             {hasMoved && (
               <button
                 type="button"
                 data-no-pill-drag="true"
                 onClick={(e) => {
                   e.stopPropagation();
+                  setDodgeDx(null);
                   setPillLayout({ dx: 0, y: 10, locked: false });
+                  resetAutoRelock();
                 }}
                 className="px-1.5 py-0.5 rounded bg-black/20 hover:bg-black/30 text-slate-950 cursor-pointer flex items-center gap-0.5"
-                title="Reset to Top Center"
+                title="Reset to Top Center (Default)"
               >
                 <RotateCcw className="w-2.5 h-2.5" />
-                <span>Center</span>
+                <span>Default</span>
               </button>
             )}
             <button
@@ -623,8 +714,8 @@ export function TopFloatingPill({
               aria-expanded={isExpanded}
               title={
                 pillLayout.locked
-                  ? 'Click to toggle Timer & Stopwatch dropdown • Right-click to unlock & move'
-                  : 'Drag to reposition • Click Lock when done'
+                  ? 'Click to toggle Timer & Stopwatch dropdown • Right-click to slide aside for 5s'
+                  : 'Drag to reposition (auto-locks in 5s)'
               }
               className={`flex items-center gap-1.5 md:gap-2 text-[11px] md:text-[13px] px-3 sm:px-4 py-1.5 rounded-full bg-black text-white border pointer-events-auto shrink-0 max-w-full transition-all duration-200 active:scale-95 group ${
                 !pillLayout.locked
@@ -809,9 +900,14 @@ export function TopFloatingPill({
                   isOverlayMode={isOverlayMode}
                   forceVisible={true}
                   overlayAlarmPlaying={effectiveAlarmPlaying}
+                  onTimerStarted={() => setIsExpanded(false)}
                 />
               ) : (
-                <DynamicStopwatch isOverlayMode={isOverlayMode} forceVisible={true} />
+                <DynamicStopwatch
+                  isOverlayMode={isOverlayMode}
+                  forceVisible={true}
+                  onStopwatchStarted={() => setIsExpanded(false)}
+                />
               )}
             </div>
           </div>

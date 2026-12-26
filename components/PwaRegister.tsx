@@ -43,20 +43,24 @@ export default function PwaRegister() {
               );
             }
 
-            // Periodically check for Next.js SW/media updates so long-running desktop wallpaper sessions
-            // pull new releases automatically without reinstalling or recompiling the desktop shell.
+            // Check infrequently for SW updates so long-running desktop sessions don't churn mid-work.
             let lastUpdateCheck = Date.now();
+            const isDesktopShell = Boolean(
+              (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__,
+            );
             const checkForSwUpdate = () => {
               if (!navigator.onLine) return;
               const now = Date.now();
-              if (now - lastUpdateCheck < 5 * 60 * 1000) return;
+              if (now - lastUpdateCheck < (isDesktopShell ? 60 : 15) * 60 * 1000) return;
               lastUpdateCheck = now;
               registration.update().catch(() => {});
             };
 
-            const updateInterval = window.setInterval(checkForSwUpdate, 30 * 60 * 1000);
+            const updateInterval = window.setInterval(checkForSwUpdate, 60 * 60 * 1000);
             window.addEventListener('online', checkForSwUpdate);
-            window.addEventListener('focus', checkForSwUpdate);
+            if (!isDesktopShell) {
+              window.addEventListener('focus', checkForSwUpdate);
+            }
 
             // Cleanup listeners if component ever unmounts
             void updateInterval;

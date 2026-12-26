@@ -51,7 +51,7 @@ function buildSnapshot(): OverlayDashboardSnapshot {
   const isTimerIntervalRinging = Boolean(st.isTimerIntervalRinging);
   const isStopwatchIntervalRinging = Boolean(st.isStopwatchIntervalRinging);
   const intervalSpanMins = isTimerIntervalRinging
-    ? (st.activeTaskId ? st.taskIntervalAlertMins || 5 : st.timerIntervalMins || 5)
+    ? st.timerIntervalMins || 5
     : isStopwatchIntervalRinging
       ? st.stopwatchIntervalMins || 5
       : null;

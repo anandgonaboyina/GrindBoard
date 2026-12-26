@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   attachGlobalAudioUnlockListeners,
@@ -21,9 +21,11 @@ const STOPWATCH_LAST_TICK_KEY = 'stopwatch_last_tick';
 export default function Stopwatch({
   isOverlayMode = false,
   forceVisible = false,
+  onStopwatchStarted,
 }: {
   isOverlayMode?: boolean;
   forceVisible?: boolean;
+  onStopwatchStarted?: () => void;
 } = {}) {
   const store = useDashboardStore();
   const [isRunning, setIsRunning] = useState(false);
@@ -31,6 +33,7 @@ export default function Stopwatch({
   const [showStartPrompt, setShowStartPrompt] = useState(false);
   const isIntervalRinging = isOverlayMode ? false : store.isStopwatchIntervalRinging;
   const showStillWorkingPrompt = isOverlayMode ? false : store.stopwatchDeadmanActive;
+  const stopConfirmLockRef = useRef(false);
 
   const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; title: string; message: React.ReactNode; isDestructive?: boolean; onConfirm: () => void; }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
 
@@ -85,6 +88,7 @@ export default function Stopwatch({
     setShowStartPrompt(false);
     if (isOverlayMode) {
       broadcastOverlayMessage({ type: 'START_STOPWATCH', addToStats });
+      onStopwatchStarted?.();
       return;
     }
     store.setStopwatchAddToStats(addToStats);
@@ -106,6 +110,7 @@ export default function Stopwatch({
     }
     updateInteraction();
     forcePushTimerState();
+    onStopwatchStarted?.();
     if (!forceVisible && typeof window !== 'undefined' && window.innerWidth < 768) {
       setTimeout(() => useDashboardStore.setState({ isStopwatchOpen: false }), 3000);
     }
@@ -135,12 +140,29 @@ export default function Stopwatch({
   const handleStop = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!store.stopwatchAddToStats && elapsedSecs >= 300) {
-      setConfirmModal({ isOpen: true, title: 'Count Rest / Break Time Session?', message: 'You have chosen Count Rest / Break Time this session. The recorded time will be discarded permanently.', isDestructive: true, onConfirm: () => { finalizeStop(false); setConfirmModal(prev => ({ ...prev, isOpen: false })); } });
-    } else finalizeStop(store.stopwatchAddToStats);
+      if (stopConfirmLockRef.current || confirmModal.isOpen) return;
+      stopConfirmLockRef.current = true;
+      setConfirmModal({
+        isOpen: true,
+        title: 'Discard Break Session?',
+        message: 'This rest/break stopwatch session will be discarded without adding to focus hours.',
+        isDestructive: true,
+        onConfirm: () => {
+          stopConfirmLockRef.current = false;
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          finalizeStop(false);
+        },
+      });
+    } else {
+      finalizeStop(store.stopwatchAddToStats);
+    }
   };
 
   const finalizeStop = (saveToStats: boolean) => {
+    stopConfirmLockRef.current = false;
     if (isOverlayMode) {
+      setIsRunning(false);
+      setElapsedSecs(0);
       broadcastOverlayMessage({ type: 'STOP_STOPWATCH', saveToStats });
       return;
     }
@@ -262,22 +284,48 @@ export default function Stopwatch({
           ) : <span className="text-[10px] md:text-[9px] font-bold text-amber-300/90 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded shadow-sm uppercase tracking-wide whitespace-nowrap">Beep Off</span>}
         </div>
 
-        {/* Centered inline session selector when running inside compact pill drawer or overlay */}
+        {/* Compact single-row session picker inside pill drawer (no vertical expansion) */}
         {isInlineDrawer && showStartPrompt && (
-          <div className="w-full p-2.5 bg-[#111216] border-t border-white/15 flex flex-col items-center justify-center text-center gap-1.5 animate-in fade-in duration-150">
-            <span className="w-full text-[10px] font-bold text-white/85 text-center">Track session as:</span>
-            <button onClick={() => confirmStart(true)} className="w-full py-1.5 px-2.5 bg-blue-500/25 hover:bg-blue-500 border border-blue-400/40 text-blue-100 hover:text-white font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-              <Flame size={12} className="text-orange-400 shrink-0" /> Focus Hours
+          <div className="w-full px-2 py-1.5 bg-[#111216] border-t border-white/15 flex items-center justify-center gap-1.5 animate-in fade-in duration-150">
+            <button
+              type="button"
+              onClick={() => confirmStart(true)}
+              className="flex-1 py-1 px-2 bg-blue-500/25 hover:bg-blue-500 border border-blue-400/40 text-blue-100 hover:text-white font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Flame size={11} className="text-orange-400 shrink-0" /> Focus
             </button>
-            <button onClick={() => confirmStart(false)} className="w-full py-1.5 px-2.5 bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 font-bold rounded-lg text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-              <Coffee size={12} className="text-amber-200 shrink-0" /> Break Time
+            <button
+              type="button"
+              onClick={() => confirmStart(false)}
+              className="flex-1 py-1 px-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 font-bold rounded-lg text-[10.5px] flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Coffee size={11} className="text-amber-200 shrink-0" /> Break
             </button>
-            <button onClick={() => setShowStartPrompt(false)} className="w-full text-[9.5px] text-white/50 hover:text-white py-0.5 text-center cursor-pointer">Cancel</button>
+            <button
+              type="button"
+              onClick={() => setShowStartPrompt(false)}
+              aria-label="Cancel"
+              className="px-1.5 py-1 text-[10px] font-bold text-white/50 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         )}
       </div>
 
-      <ConfirmationModal isOpen={confirmModal.isOpen} onClose={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))} onConfirm={confirmModal.onConfirm} title={confirmModal.title} message={confirmModal.message} isDestructive={confirmModal.isDestructive} confirmText="Discard Session" />
+      <ConfirmationModal
+        isOpen={confirmModal.isOpen}
+        onClose={() => {
+          stopConfirmLockRef.current = false;
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        }}
+        onConfirm={confirmModal.onConfirm}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        isDestructive={confirmModal.isDestructive}
+        confirmText="Discard Session"
+        closeOnConfirm={false}
+      />
 
       {/* 3-Hour Deadman Switch: "Are you still working?" */}
       {showStillWorkingPrompt && typeof document !== 'undefined' && createPortal(

@@ -84,6 +84,8 @@ function DirectionalFlowDiagram({
   cloudLastModified: number;
 }) {
   const isLocalToCloud = direction === 'local';
+
+  
   const strokeColor = isLocalToCloud ? '#38bdf8' : '#34d399';
   const glowClass = isLocalToCloud
     ? 'shadow-[0_0_18px_rgba(56,189,248,0.28)] border-sky-400/50 bg-sky-500/12'

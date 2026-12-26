@@ -1049,6 +1049,19 @@ mod win_wallpaper {
             };
             if next_ex != ex {
                 let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex);
+                // When making the overlay interactive again, flush frame/hit-test state immediately
+                // so clicks don't stall until switching to desktop and back.
+                if !want_transparent {
+                    let _ = SetWindowPos(
+                        ov_hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
             }
         }
     }
@@ -1246,6 +1259,23 @@ mod win_wallpaper {
         matches!(
             cls.as_str(),
             "Progman" | "WorkerW" | "SHELLDLL_DefView" | "SysListView32"
+        )
+    }
+
+    fn is_windows_shell_flyout(hwnd: HWND) -> bool {
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let cls = get_window_class(hwnd);
+        matches!(
+            cls.as_str(),
+            "ControlCenterWindow"
+                | "Windows.UI.Core.CoreWindow"
+                | "XamlExplorerHostIslandWindow"
+                | "Xaml_WindowedPopupClass"
+                | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "Shell_InputSwitchTopLevelWindow"
         )
     }
 
@@ -1909,6 +1939,7 @@ mod win_wallpaper {
         }
 
         let fg = GetForegroundWindow();
+        let shell_flyout_open = is_windows_shell_flyout(fg);
         let dragging_from_desktop = PRESSED_ON_DESKTOP.load(Ordering::Relaxed)
             && (LBUTTON_DOWN.load(Ordering::Relaxed) || MBUTTON_DOWN.load(Ordering::Relaxed));
         let fg_is_desktop = fg == main_hwnd || is_desktop_shell_window(fg);
@@ -1946,7 +1977,10 @@ mod win_wallpaper {
         // When Windows desktop icons are visible, ONLY intercept clicks over active GrindBoard
         // widgets/toggles/companion so empty desktop areas pass straight through to Explorer icons.
         // While dashboard is still booting (!DASHBOARD_READY), keep clicks active so startup UI is never locked out.
+        // When Win+A Quick Settings, Start Menu, Notifications, or other Windows shell flyouts
+        // are foreground, let empty-desktop clicks pass through to Explorer so the flyout dismisses naturally.
         let over_desktop = !is_alt_pressed()
+            && !shell_flyout_open
             && inside_rect
             && is_desktop_shell_window(hovered)
             && hovered != main_hwnd
@@ -2419,7 +2453,8 @@ mod win_wallpaper {
                             let fg = GetForegroundWindow();
                             let sleep_hwnd = HWND(sleep_raw as *mut std::ffi::c_void);
                             let wall_match = wall_raw != 0 && fg == HWND(wall_raw as *mut std::ffi::c_void);
-                            if fg == sleep_hwnd || wall_match || is_desktop_shell_window(fg) {
+                            let pass_focused = crate::native_sleep::SLEEP_PASSWORD_FOCUSED.load(Ordering::Relaxed);
+                            if fg == sleep_hwnd || wall_match || is_desktop_shell_window(fg) || (pass_focused && fg.is_invalid()) {
                         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
                         let is_down = (kb.flags.0 & LLKHF_UP.0) == 0;
                         let injected = (kb.flags.0 & 0x12) != 0;
@@ -2661,7 +2696,7 @@ mod win_wallpaper {
         if hwnd.is_invalid() || !IsWindow(Some(hwnd)).as_bool() {
             return;
         }
-        if let Ok(parent) = GetParent(hwnd) {
+        if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
             if !parent.is_invalid() && is_desktop_shell_window(parent) {
                 let _ = SetParent(hwnd, None);
                 eprintln!("[OverlayZ] Detached overlay from desktop shell parent ({reason})");
@@ -3299,7 +3334,7 @@ mod win_wallpaper {
     }
 
     unsafe fn enforce_borderless_overlay_hwnd(hwnd: HWND) -> bool {
-        if let Ok(parent) = GetParent(hwnd) {
+        if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
             if !parent.is_invalid() && is_desktop_shell_window(parent) {
                 let _ = SetParent(hwnd, None);
             }
@@ -4435,6 +4470,20 @@ fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
     // Keep the pre-warmed WebView2 window alive (hide only) so future timer-complete / idle
     // modals open instantaneously without WebView2 create/destroy churn. Full destroy still
     // happens in close_all_overlay_windows / enter_sleep / sign-out / quit.
+    // Hide immediately (ShowWindow is thread-safe) AND again on main thread as belt-and-suspenders
+    // so the pre-warmed idle quote window can never get stuck visible.
+    #[cfg(target_os = "windows")]
+    if prev_raw != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_HIDE};
+        let hwnd = HWND(prev_raw as *mut std::ffi::c_void);
+        unsafe {
+            if IsWindow(Some(hwnd)).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
     let app_hide = app.clone();
     let _ = app.run_on_main_thread(move || {
         #[cfg(target_os = "windows")]
@@ -5247,6 +5296,7 @@ mod native_sleep {
     pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
     static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_PASSWORD_FOCUSED: AtomicBool = AtomicBool::new(false);
     static SLEEP_PASSWORD_VISIBLE: AtomicBool = AtomicBool::new(false);
     static SLEEP_VERIFYING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
@@ -6972,14 +7022,36 @@ mod native_sleep {
         }
     }
 
+    unsafe fn focus_sleep_password_box(hwnd: HWND) {
+        SLEEP_PASSWORD_FOCUSED.store(true, Ordering::SeqCst);
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+        if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
+            if !parent.is_invalid()
+                && windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != hwnd
+            {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(parent);
+            }
+        }
+        if windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != hwnd {
+            let shell = windows::Win32::UI::WindowsAndMessaging::GetShellWindow();
+            if !shell.is_invalid() {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(shell);
+            }
+        }
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+    }
+
     unsafe fn handle_down(hwnd: HWND, lx: i32, ly: i32) {
         let hit = hit_test_local(lx, ly);
         if hit == HIT_NONE {
+            SLEEP_PASSWORD_FOCUSED.store(false, Ordering::SeqCst);
             return;
         }
         eprintln!("[sleep] hit control id={hit} at ({lx},{ly})");
         SLEEP_PRESS_ID.store(hit, Ordering::SeqCst);
-        if hit == HIT_START {
+        if hit == HIT_PASS_BOX {
+            focus_sleep_password_box(hwnd);
+        } else if hit == HIT_START {
             SLEEP_DRAGGING.store(true, Ordering::SeqCst);
             SLEEP_DRAG_START_Y.store(ly, Ordering::SeqCst);
             SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
@@ -7003,6 +7075,8 @@ mod native_sleep {
         } else if pressed == HIT_PASS_EYE && hit == HIT_PASS_EYE {
             let prev = SLEEP_PASSWORD_VISIBLE.load(Ordering::Relaxed);
             SLEEP_PASSWORD_VISIBLE.store(!prev, Ordering::SeqCst);
+        } else if pressed == HIT_PASS_BOX && hit == HIT_PASS_BOX {
+            focus_sleep_password_box(hwnd);
         } else if (pressed == HIT_START && hit == HIT_START) || swiped_up {
             if fast_unlock::load_verifier().is_some() {
                 SLEEP_PASSWORD_OPEN.store(true, Ordering::SeqCst);
@@ -7010,6 +7084,7 @@ mod native_sleep {
                 SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
                 if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
                 if let Ok(mut e) = error_store().lock() { e.clear(); }
+                focus_sleep_password_box(hwnd);
             } else {
                 finish_unlock(hwnd, false);
                 return;
@@ -7019,6 +7094,7 @@ mod native_sleep {
                 return;
             }
             SLEEP_PASSWORD_OPEN.store(false, Ordering::SeqCst);
+            SLEEP_PASSWORD_FOCUSED.store(false, Ordering::SeqCst);
             SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
             SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
             if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
@@ -7567,6 +7643,7 @@ mod native_sleep {
     pub static NATIVE_CONTROLS_ULW_OK: AtomicBool = AtomicBool::new(false);
     static SLEEP_WINDOW_OPENING: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_PASSWORD_OPEN: AtomicBool = AtomicBool::new(false);
+    pub static SLEEP_PASSWORD_FOCUSED: AtomicBool = AtomicBool::new(false);
     static SLEEP_PASSWORD_VISIBLE: AtomicBool = AtomicBool::new(false);
     pub static SLEEP_DRAGGING: AtomicBool = AtomicBool::new(false);
     pub fn point_in_any_control(_sx: i32, _sy: i32) -> bool { false }

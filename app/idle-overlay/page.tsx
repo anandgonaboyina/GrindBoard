@@ -56,39 +56,40 @@ export default function IdleOverlayRoutePage() {
     return <div className="w-screen h-screen bg-transparent" />;
   }
 
+  const hideNativeWithRetry = () => {
+    if (!isTauriDesktop()) return;
+    void tauriInvoke('hide_idle_overlay').catch(() => {
+      setTimeout(() => {
+        void tauriInvoke('hide_idle_overlay').catch(() => {});
+      }, 150);
+    });
+  };
+
   const handleSqueeze = (customMins?: number) => {
     const cfg = readIdleConfigSnapshot();
     const mins = customMins ?? cfg.cooldownMins;
     squeezeIdleOverlay(mins);
     broadcastOverlayMessage({ type: 'SQUEEZE_IDLE_OVERLAY', mins, ts: Date.now() });
-    if (isTauriDesktop()) {
-      void tauriInvoke('hide_idle_overlay');
-    }
+    hideNativeWithRetry();
   };
 
   const handleStartFocus = () => {
     markIdleActivity();
     broadcastOverlayMessage({ type: 'IDLE_START_FOCUS', mins: 25 });
-    if (isTauriDesktop()) {
-      void tauriInvoke('hide_idle_overlay');
-    }
+    hideNativeWithRetry();
   };
 
   const handleStopTimerAlarm = () => {
     clearQuotePrompt('timer_complete');
     broadcastOverlayMessage({ type: 'STOP_ALARM' });
-    if (isTauriDesktop()) {
-      void tauriInvoke('hide_idle_overlay');
-    }
+    hideNativeWithRetry();
   };
 
   const handleContinueInterval = () => {
     const ch = quotePrompt?.channel;
     clearQuotePrompt('interval');
     broadcastOverlayMessage({ type: 'CONTINUE_INTERVAL_QUOTE', channel: ch });
-    if (isTauriDesktop()) {
-      void tauriInvoke('hide_idle_overlay');
-    }
+    hideNativeWithRetry();
   };
 
   return (

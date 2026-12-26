@@ -13,7 +13,6 @@ import {
   Trash2,
   Volume2,
   VolumeX,
-  Bell,
   Vibrate,
   Clock,
   Check,
@@ -74,8 +73,6 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
     setEnableAlarmSound,
     enableAlarmVibration,
     setEnableAlarmVibration,
-    taskIntervalRingSecs,
-    setTaskIntervalRingSecs,
   } = useDashboardStore();
   const effectiveEnableAlarmSound = enableAlarmSound ?? true;
   const volumePct = Math.round((alarmVolume ?? 0.8) * 100);
@@ -456,59 +453,6 @@ export default React.memo(function SoundTab({ setInfoModalKey, showAlertModal }:
               <span>60s</span>
               <span>120s</span>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* CARD 2: INTERVAL FOCUS CHIMES */}
-      <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-3 md:p-3.5 flex flex-col gap-3">
-        <div className="flex items-center justify-between border-b border-white/5 pb-2 gap-2">
-          <h4 className="text-[10.5px] md:text-[11px] font-black uppercase tracking-widest text-cyan-300 flex items-center gap-1.5">
-            <Bell className="w-3.5 h-3.5" /> Interval Focus Chimes
-          </h4>
-          <span className="text-[9.5px] text-white/40 font-medium hidden sm:inline">
-            Shown inside the Focus Pill — never interrupts
-          </span>
-        </div>
-
-        {/* Chime Duration */}
-        <div className="rounded-xl bg-black/30 border border-white/8 p-2.5 flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <label className="text-[10.5px] font-bold text-white/90 block">Auto-Stop Chime</label>
-              <span className="text-[9px] text-white/45">Duration before the interval chime stops automatically (set interval spacing inside each timer)</span>
-            </div>
-            <div className="flex items-center bg-cyan-500/15 border border-cyan-400/30 rounded-md overflow-hidden focus-within:border-cyan-400/80 shrink-0">
-              <input
-                type="number"
-                value={taskIntervalRingSecs === undefined ? 10 : taskIntervalRingSecs}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  setTaskIntervalRingSecs(isNaN(val) ? 0 : val);
-                }}
-                onBlur={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  if (isNaN(val) || val < 1) setTaskIntervalRingSecs(1);
-                  else if (val > 30) setTaskIntervalRingSecs(30);
-                }}
-                className="w-8 h-5 bg-transparent text-[10px] text-cyan-200 font-mono font-bold text-center outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              />
-              <span className="text-[9px] text-cyan-400 font-bold font-mono pr-1.5 select-none">s</span>
-            </div>
-          </div>
-          <input
-            type="range"
-            min="1"
-            max="30"
-            step="1"
-            value={taskIntervalRingSecs || 10}
-            onChange={(e) => setTaskIntervalRingSecs(parseInt(e.target.value, 10))}
-            className="w-full h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer accent-cyan-400"
-          />
-          <div className="flex justify-between text-[8.5px] font-bold text-white/30">
-            <span>1s</span>
-            <span>15s</span>
-            <span>30s</span>
           </div>
         </div>
       </section>

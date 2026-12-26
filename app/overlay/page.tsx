@@ -669,7 +669,7 @@ export default function OverlayPage() {
       }}
       className="relative w-screen h-screen bg-transparent overflow-hidden pointer-events-none"
     >
-      {config.topPill && !plainDesktop && (
+      {config.topPill && !plainDesktop && (!snapshot.isPanicHidden && (!snapshot.isHidden || snapshot.isAlarmPlaying)) && (
         <div
           style={{
             left: Math.round(workCssW / 2) + activePillDx - activeOrigin.x,
@@ -697,7 +697,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {config.companion && !plainDesktop && (
+      {config.companion && !plainDesktop && !snapshot.isPanicHidden && !snapshot.isHidden && (
         <div
           style={{
             left: compX - activeOrigin.x,
@@ -768,7 +768,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {(isScrollableDialogOpen || isNotesOpen || isPlansOpen || isStatsOpen || isSettingsOpen || isNewsOpen) && (
+      {!snapshot.isPanicHidden && !snapshot.isHidden && (isScrollableDialogOpen || isNotesOpen || isPlansOpen || isStatsOpen || isSettingsOpen || isNewsOpen) && (
         <DynamicOverlayFullModals
           isTasksOpen={isTasksModalOpen}
           onCloseTasks={() => {

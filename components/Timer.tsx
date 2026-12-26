@@ -25,10 +25,12 @@ export default function Timer({
   isOverlayMode = false,
   forceVisible = false,
   overlayAlarmPlaying,
+  onTimerStarted,
 }: {
   isOverlayMode?: boolean;
   forceVisible?: boolean;
   overlayAlarmPlaying?: boolean;
+  onTimerStarted?: () => void;
 } = {}) {
   const store = useDashboardStore();
   const effectiveAlarmPlaying = isOverlayMode
@@ -121,6 +123,7 @@ export default function Timer({
   const startTimer = (seconds: number, isTask = false) => {
     if (isOverlayMode) {
       broadcastOverlayMessage({ type: 'START_CUSTOM_TIMER', seconds });
+      onTimerStarted?.();
       return;
     }
     window.dispatchEvent(new CustomEvent('grindboard-timer-reset'));
@@ -129,6 +132,7 @@ export default function Timer({
       closeMobileDrawer: true,
       caller: forceVisible ? 'TopPillTimerUI' : 'DashboardTimerUI',
     });
+    onTimerStarted?.();
   };
 
   const togglePause = () => {
@@ -290,7 +294,7 @@ export default function Timer({
             {isIntervalRinging && (
               <div className="w-full my-2">
                 <button onClick={stopIntervalBeep} className="w-full py-2 px-3 flex flex-col items-center justify-center gap-0.5 bg-sky-500 hover:bg-sky-400 rounded-xl animate-pulse shadow-lg active:scale-95 border border-sky-300/40">
-                  <span className="text-[10px] uppercase tracking-wider font-semibold text-sky-100/90">{store.activeTaskId ? (store.taskIntervalAlertMins || 5) : (store.timerIntervalMins || 5)}m Span ({doneMins >= 60 ? Math.floor(doneMins / 60) + "h " + (doneMins % 60) + "m" : doneMins + "m"} / {(store.timerInitialMins || 0) >= 60 ? Math.floor((store.timerInitialMins || 0) / 60) + "h " + ((store.timerInitialMins || 0) % 60) + "m" : (store.timerInitialMins || 0) + "m"})</span>
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-sky-100/90">{store.timerIntervalMins || 5}m Span ({doneMins >= 60 ? Math.floor(doneMins / 60) + "h " + (doneMins % 60) + "m" : doneMins + "m"} / {(store.timerInitialMins || 0) >= 60 ? Math.floor((store.timerInitialMins || 0) / 60) + "h " + ((store.timerInitialMins || 0) % 60) + "m" : (store.timerInitialMins || 0) + "m"})</span>
                   <span className="text-base font-bold tracking-wide flex items-center gap-1 text-white"><Check size={18} strokeWidth={2.5} /> Okay</span>
                 </button>
               </div>
@@ -341,7 +345,7 @@ export default function Timer({
               </div>
             )}
 
-            {!store.activeTaskId && !isEditingTime && !effectiveAlarmPlaying && !isIntervalRinging && (
+            {!isEditingTime && !effectiveAlarmPlaying && !isIntervalRinging && (
               <div className={`flex items-center justify-between gap-1 bg-black/40 border-t border-white/10 ${forceVisible ? 'pt-1 pb-1 px-2.5 mt-0.5 -mx-2 sm:-mx-2.5 -mb-2 sm:-mb-2.5 rounded-b-2xl' : 'pt-1 pb-1 px-3 mt-1 -mx-3 -mb-3'}`}>
                 <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => {
                   if (isOverlayMode) broadcastOverlayMessage({ type: 'TOGGLE_TIMER_INTERVAL' });

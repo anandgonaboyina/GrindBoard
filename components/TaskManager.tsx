@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, CheckCircle, RotateCcw, BellRing, Info, ArrowRight, ArrowLeft, ChevronDown, X } from 'lucide-react';
+import { Plus, CheckCircle, RotateCcw, Info, ArrowRight, ArrowLeft, ChevronDown, X } from 'lucide-react';
 import { useTaskManagerLogic } from '@/hooks';
 import { useDashboardStore } from '@/store/dashboardStore';
 import ScrollableWithArrows from './ScrollableWithArrows';
@@ -160,31 +160,6 @@ export default function TaskManager({
                                         <button onClick={() => { setActiveTab('tomorrow'); dashboardStore.setSelectedGroupId(null); }} className={`px-1.5 py-0.5 md:px-2 md:py-1 text-[9px] md:text-[10px] font-bold uppercase tracking-wider transition-colors ${!dashboardStore.selectedGroupId && activeTab === 'tomorrow' ? 'bg-purple-500/20 text-purple-300' : 'text-white/40 hover:text-white/80 hover:bg-white/10'}`}>Tomorrow</button>
                                     </div>
                                 )}
-                                
-                                <div className="relative flex items-center gap-1 md:gap-1.5 px-1.5 py-0.5 md:px-2 md:py-1 rounded-md bg-white/5 border border-white/10 hover:bg-white/10 transition-colors shrink-0">
-                                    <div className="flex items-center gap-1 md:gap-1.5 cursor-pointer" onClick={() => { dashboardStore.isTaskIntervalAlertEnabled ? dashboardStore.setIsTaskIntervalAlertEnabled(false) : (dashboardStore.setIsTaskIntervalAlertEnabled(true), dashboardStore.taskIntervalAlertMins === 0 && dashboardStore.setTaskIntervalAlertMins(10)); }}>
-                                        <BellRing size={12} className={dashboardStore.isTaskIntervalAlertEnabled ? "text-sky-300" : "text-white/40"} />
-                                        <span className="text-[9px] font-medium text-white/70">Interval</span>
-                                        <button className={`relative inline-flex h-2.5 md:h-3 w-4 md:w-5 items-center rounded-full transition-colors shrink-0 ml-0.5 ${dashboardStore.isTaskIntervalAlertEnabled ? 'bg-sky-500' : 'bg-white/20'}`}>
-                                            <span className={`inline-block h-1.5 md:h-2 w-1.5 md:w-2 transform rounded-full bg-white transition-transform ${dashboardStore.isTaskIntervalAlertEnabled ? 'translate-x-1.5 md:translate-x-2.5' : 'translate-x-0.5'}`} />
-                                        </button>
-                                    </div>
-                                    {dashboardStore.isTaskIntervalAlertEnabled ? (
-                                    <div className="flex items-center gap-1 pl-1 md:pl-1.5 ml-0.5 border-l border-white/10">
-                                    <input 
-                                    type="number" 
-                                    value={dashboardStore.taskIntervalAlertMins || ''} 
-                                    onChange={(e) => dashboardStore.setTaskIntervalAlertMins(isNaN(parseInt(e.target.value)) ? 0 : parseInt(e.target.value))} 
-                                    className="w-6 md:w-7 bg-black/40 border border-white/20 rounded px-0.5 md:px-1 py-0.5 text-[9px] text-center font-bold text-sky-300 outline-none focus:border-sky-500/50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none shadow-inner" 
-                                    min="1" 
-                                    />
-
-                                    <span className="text-[8px] font-medium text-white/40 uppercase">min</span>
-                                    </div>
-                                    ) : (
-                                        <div className="flex items-center pl-1 md:pl-1.5 ml-0.5 border-l border-white/10"><span className="text-[8px] font-bold text-amber-300 bg-amber-400/15 border border-amber-400/30 px-1.5 py-0.5 rounded-md shadow-sm">Beep alert off</span></div>
-                                    )}
-                                </div>
                             </div>
                         </div>
 

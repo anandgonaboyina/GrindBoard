@@ -512,7 +512,7 @@ export default function PersistentTimerAudioManager() {
       const isOwner = !st.timerDeviceId || st.timerDeviceId === getDeviceId();
 
       if (wasSleeping) {
-        const actvMins = st.activeTaskId ? st.taskIntervalAlertMins : st.timerIntervalMins;
+        const actvMins = st.timerIntervalMins;
         if (actvMins > 0 && st.timerInitialMins) {
           timerAlertedChunksRef.current = Math.floor(
             Math.max(0, st.timerInitialMins * 60 - remaining) / (actvMins * 60),
@@ -557,10 +557,8 @@ export default function PersistentTimerAudioManager() {
 
         const elapsedSecs = st.timerInitialMins * 60 - remaining;
         if (remaining > 5 && !wasSleeping && elapsedSecs >= 0) {
-          const isIntvActive = st.activeTaskId
-            ? st.isTaskIntervalAlertEnabled && st.taskIntervalAlertMins > 0
-            : st.isTimerIntervalEnabled && st.timerIntervalMins > 0;
-          const intvMins = st.activeTaskId ? st.taskIntervalAlertMins : st.timerIntervalMins;
+          const isIntvActive = Boolean(st.isTimerIntervalEnabled && st.timerIntervalMins > 0);
+          const intvMins = st.timerIntervalMins;
 
           if (isIntvActive) {
             const curChunk = Math.floor(elapsedSecs / (intvMins * 60));
@@ -584,10 +582,13 @@ export default function PersistentTimerAudioManager() {
         }
       }
 
-      // Timer Ends
+      // Timer Ends (guard against stale interval ticks clearing a freshly started timer)
       if (remaining <= 0) {
         clearInterval(interval);
         const currentSt = useDashboardStore.getState();
+        if (!currentSt.timerEndAt || currentSt.timerEndAt > Date.now()) {
+          return;
+        }
         const shouldRing = isOwner || !currentSt.timerDeviceId || currentSt.timerInitialMins === 0;
 
         if (currentSt.timerInitialMins && currentSt.timerInitialMins > 0 && isOwner) {

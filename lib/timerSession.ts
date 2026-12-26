@@ -153,15 +153,18 @@ export function startTimerSession(
 
   const initialMins = options.isTest ? 0 : Math.max(1, Math.round(safeSeconds / 60));
 
-  st.setTimerInitialMins(initialMins);
-  st.setTimerPausedLeft(null);
-  st.setTimerEndAt(endAt);
-  st.setTimerLastSavedChunks(0);
-  st.setTimerLastAlertedChunks(0);
-  st.setTimerDeviceId(getDeviceId());
-  st.setIsAlarmPlaying(false);
-  st.setIsTimerIntervalRinging(false);
-  st.setTimerDeadmanActive(false);
+  useDashboardStore.setState({
+    timerInitialMins: initialMins,
+    timerPausedLeft: null,
+    timerEndAt: endAt,
+    timerLastSavedChunks: 0,
+    timerLastAlertedChunks: 0,
+    timerDeviceId: getDeviceId(),
+    timerLastUpdated: Date.now(),
+    isAlarmPlaying: false,
+    isTimerIntervalRinging: false,
+    timerDeadmanActive: false,
+  });
 
   stopAlarmPlayback('timer');
   stopIntervalChime('timer');

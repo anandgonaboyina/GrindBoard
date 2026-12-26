@@ -184,12 +184,18 @@ let lastSyncedNativeIdleVisible: boolean | null = null;
 
 export function syncNativeIdleOverlayWindow(shouldShow: boolean, force = false): void {
   if (typeof window === 'undefined' || !isTauriDesktop()) return;
-  if (!force && lastSyncedNativeIdleVisible === shouldShow) return;
+  // Never skip hide_idle_overlay because another WebView window may have opened it
+  // and left this window's module-local cache stale.
+  if (shouldShow && !force && lastSyncedNativeIdleVisible === true) return;
   lastSyncedNativeIdleVisible = shouldShow;
   if (shouldShow) {
     void tauriInvoke('show_idle_overlay');
   } else {
-    void tauriInvoke('hide_idle_overlay');
+    void tauriInvoke('hide_idle_overlay').catch(() => {
+      setTimeout(() => {
+        void tauriInvoke('hide_idle_overlay').catch(() => {});
+      }, 150);
+    });
   }
 }
 
