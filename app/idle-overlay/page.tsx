@@ -54,11 +54,17 @@ export default function IdleOverlayRoutePage() {
 
   const hideNativeWithRetry = () => {
     if (!isTauriDesktop()) return;
-    void tauriInvoke('hide_idle_overlay').catch(() => {
-      setTimeout(() => {
+    void tauriInvoke('hide_idle_overlay').catch(() => {});
+    setTimeout(() => {
+      if (!shouldShowNativeIdleOrQuoteWindow()) {
         void tauriInvoke('hide_idle_overlay').catch(() => {});
-      }, 150);
-    });
+      }
+    }, 150);
+    setTimeout(() => {
+      if (!shouldShowNativeIdleOrQuoteWindow()) {
+        void tauriInvoke('hide_idle_overlay').catch(() => {});
+      }
+    }, 450);
   };
 
   // Self-heal: if neither an idle alert nor a quote prompt is active, never remain visible in Tauri.
@@ -69,7 +75,7 @@ export default function IdleOverlayRoutePage() {
     }
   }, [mounted, idleState.phase, idleState.updatedAt, quotePrompt]);
 
-  if (!mounted) {
+  if (!mounted || (isTauriDesktop() && !shouldShowNativeIdleOrQuoteWindow())) {
     return <div className="w-screen h-screen bg-transparent" />;
   }
 

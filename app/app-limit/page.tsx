@@ -144,18 +144,19 @@ export default function AppLimitPage() {
 
           <div className="flex items-center gap-2 rounded-xl border border-amber-400/25 bg-white/[0.04] px-2.5 py-1.5">
             <input
-              type="number"
-              min={customUnit === 'hr' ? 0.5 : 1}
-              max={customUnit === 'hr' ? 24 : 1440}
-              step={customUnit === 'hr' ? 0.5 : 1}
+              type="text"
+              inputMode="decimal"
               value={customVal}
-              onChange={(e) => setCustomVal(e.target.value)}
+              onChange={(e) => setCustomVal(e.target.value.replace(/[^0-9.]/g, ''))}
               onKeyDown={(e) => {
+                e.stopPropagation();
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   void act('add_minutes', getCustomMinutes());
                 }
               }}
+              onKeyUp={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
               className="w-16 rounded-lg bg-black/40 border border-white/10 focus:border-amber-400/70 px-2 py-1 text-center font-mono text-xs font-bold text-white outline-none"
             />
             <div className="inline-flex rounded-lg bg-black/40 border border-white/10 overflow-hidden shrink-0">

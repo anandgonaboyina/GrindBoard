@@ -2752,7 +2752,11 @@ mod win_wallpaper {
             let idle_hwnd = HWND(idle_raw as *mut std::ffi::c_void);
             unsafe {
                 if IsWindow(Some(idle_hwnd)).as_bool() && IsWindowVisible(idle_hwnd).as_bool() {
-                    ensure_hwnd_topmost(idle_hwnd, reason);
+                    if !crate::IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed) {
+                        let _ = ShowWindow(idle_hwnd, SW_HIDE);
+                    } else {
+                        ensure_hwnd_topmost(idle_hwnd, reason);
+                    }
                 }
             }
         }
@@ -4361,12 +4365,18 @@ fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), Str
     let pos_x = mon_x + ((mon_w - phys_w) / 2);
     let pos_y = mon_y + ((mon_h - phys_h) / 2);
 
+    let my_gen = IDLE_OVERLAY_GEN.load(Ordering::SeqCst);
+    let effective_show = show_now && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed);
+
     if let Some(existing) = app.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+        let still_want = effective_show
+            && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+            && IDLE_OVERLAY_GEN.load(Ordering::SeqCst) == my_gen;
         win_wallpaper::apply_idle_overlay_win32_styles(
             &existing,
             (pos_x, pos_y),
             (phys_w, phys_h),
-            show_now,
+            still_want,
             scale,
         );
         return Ok(());
@@ -4404,12 +4414,15 @@ fn ensure_idle_overlay_window(app: &AppHandle, show_now: bool) -> Result<(), Str
         .build()
         .map_err(|e| format!("Failed creating idle overlay window: {e}"))?;
 
+    let still_want = effective_show
+        && IDLE_OVERLAY_SHOULD_SHOW.load(Ordering::Relaxed)
+        && IDLE_OVERLAY_GEN.load(Ordering::SeqCst) == my_gen;
     win_wallpaper::configure_webview_defaults(&win, true);
     win_wallpaper::apply_idle_overlay_win32_styles(
         &win,
         (pos_x, pos_y),
         (phys_w, phys_h),
-        show_now,
+        still_want,
         scale,
     );
 
@@ -4546,6 +4559,29 @@ fn hide_idle_overlay(app: AppHandle) -> Result<(), String> {
             }
         }
         if let Some(win) = app_hide.get_webview_window(IDLE_OVERLAY_WINDOW_LABEL) {
+            #[cfg(target_os = "windows")]
+            if let Ok(raw) = win.hwnd() {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    IsWindow, SetWindowPos, ShowWindow, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+                    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+                };
+                let hwnd = HWND(raw.0 as *mut std::ffi::c_void);
+                unsafe {
+                    if IsWindow(Some(hwnd)).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                        );
+                    }
+                }
+            }
             let _ = win.hide();
         }
     });
@@ -5463,6 +5499,8 @@ mod native_sleep {
     const HIT_RESET_BACK: u8 = 8;
     const HIT_CLOCK: u8 = 9;
     const HIT_PASS_EYE: u8 = 10;
+    const HIT_APP_TIME: u8 = 11;
+    static SLEEP_APP_TIME_OPEN: AtomicBool = AtomicBool::new(false);
 
 
     #[repr(C)]
@@ -5498,6 +5536,7 @@ mod native_sleep {
         reset_back: FRect,
         reset_confirm: FRect,
         clock: FRect,
+        app_time: FRect,
     }
 
     const SLEEP_QUOTES: &[(&str, &str)] = &[
@@ -5843,7 +5882,7 @@ mod native_sleep {
             reset_back: FRect { x: card_x + pad, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
             reset_confirm: FRect { x: card_x + pad + btn_w + 10.0 * s, y: card_y + 144.0 * s, w: btn_w, h: 38.0 * s },
             clock: FRect { x: cx - clock_w * 0.5, y: clock_top, w: clock_w, h: clock_h },
-
+            app_time: FRect { x: cx - 54.0 * s, y: (mh as f32) - 240.0 * s, w: 108.0 * s, h: 30.0 * s },
         }
     }
 
@@ -5868,6 +5907,7 @@ mod native_sleep {
         if rects.icons.contains(lx, ly) { return HIT_ICONS; }
         if rects.start.contains(lx, ly) { return HIT_START; }
         if rects.clock.contains(lx, ly) { return HIT_CLOCK; }
+        if app_time_tracker::is_enabled() && rects.app_time.contains(lx, ly) { return HIT_APP_TIME; }
         HIT_NONE
     }
 
@@ -5905,6 +5945,7 @@ mod native_sleep {
         SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
         SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_APP_TIME_OPEN.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         if ctrl_raw != 0 {
             let hwnd = HWND(ctrl_raw as *mut c_void);
@@ -6957,6 +6998,52 @@ mod native_sleep {
                     }
                 }
 
+                // Read-only Local App Time pill & unfocused summary card (only when tracking is enabled)
+                if app_time_tracker::is_enabled() {
+                    let fmt_hm = |secs: u64| -> String {
+                        let h = secs / 3600;
+                        let m = (secs % 3600) / 60;
+                        if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") }
+                    };
+                    let open = SLEEP_APP_TIME_OPEN.load(Ordering::Relaxed);
+                    let (t_top, t_bot, t_border) = if open || press == HIT_APP_TIME {
+                        (0xB5102028, 0x9E091319, 0x7034D399)
+                    } else if hover == HIT_APP_TIME {
+                        (0xAB172030, 0x940E1420, 0x6634D399)
+                    } else {
+                        (0x900E1420, 0x7A080C14, 0x36FFFFFF)
+                    };
+                    push_rgn_spec(&mut rgn_specs, rects.app_time, 16.0 * s, 0.0);
+                    draw_glass_surface(gfx, rects.app_time, 16.0 * s, t_top, t_bot, t_border, 1.0 * s, 36, 0.50, s);
+                    draw_text_styled(gfx, "App Time", rects.app_time, 11.5 * s, true, false, if open { 0xFF6EE7B7 } else { 0xF0F8FAFC }, 1, false, s);
+
+                    if open {
+                        let st = app_time_tracker::get_stats("today");
+                        let panel_w = 248.0 * s;
+                        let panel_h = 128.0 * s;
+                        let panel = FRect {
+                            x: cx - panel_w * 0.5,
+                            y: rects.app_time.y - panel_h - 10.0 * s,
+                            w: panel_w,
+                            h: panel_h,
+                        };
+                        push_rgn_spec(&mut rgn_specs, panel, 16.0 * s, 0.0);
+                        draw_glass_surface(gfx, panel, 16.0 * s, 0xE60B101B, 0xD8070B13, 0x40FFFFFF, 1.0 * s, 32, 0.85, s);
+                        draw_text_styled(gfx, "Today (Local)", FRect { x: panel.x + 14.0 * s, y: panel.y + 10.0 * s, w: panel_w - 28.0 * s, h: 18.0 * s }, 11.0 * s, true, false, 0xFF6EE7B7, 0, false, s);
+                        let lines = [
+                            ("Focus Apps", fmt_hm(st.total_focus_seconds), 0xFF7DD3FC),
+                            ("Sleep (Unfocused)", fmt_hm(st.sleep_seconds), 0xFFA5B4FC),
+                            ("Idle", fmt_hm(st.idle_seconds), 0xFFFCD34D),
+                            ("Other Apps", fmt_hm(st.other_seconds), 0xFFCBD5E1),
+                        ];
+                        for (i, (label, val, col)) in lines.iter().enumerate() {
+                            let ry = panel.y + (34.0 + (i as f32) * 21.0) * s;
+                            draw_text_styled(gfx, label, FRect { x: panel.x + 14.0 * s, y: ry, w: 130.0 * s, h: 18.0 * s }, 11.0 * s, false, false, 0xDCE2E8F0, 0, false, s);
+                            draw_text_styled(gfx, val, FRect { x: panel.x + panel_w - 94.0 * s, y: ry, w: 80.0 * s, h: 18.0 * s }, 11.0 * s, true, false, *col, 2, false, s);
+                        }
+                    }
+                }
+
             let _ = GdipDeleteGraphics(gfx);
         }
         let _ = windows::Win32::Graphics::Gdi::GdiFlush();
@@ -7062,6 +7149,7 @@ mod native_sleep {
         SLEEP_PASSWORD_VISIBLE.store(false, Ordering::SeqCst);
         SLEEP_VERIFYING.store(false, Ordering::SeqCst);
         SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
+        SLEEP_APP_TIME_OPEN.store(false, Ordering::SeqCst);
         SLEEP_DRAGGING.store(false, Ordering::SeqCst);
         SLEEP_DRAG_OFFSET_Y.store(0, Ordering::SeqCst);
         if let Ok(mut p) = pass_text_store().lock() { p.clear(); }
@@ -7234,8 +7322,12 @@ mod native_sleep {
         } else if pressed == HIT_RESET_BACK && hit == HIT_RESET_BACK {
             SLEEP_FORGOT_CONFIRM.store(false, Ordering::SeqCst);
         } else if pressed == HIT_RESET_CONFIRM && hit == HIT_RESET_CONFIRM {
+            SLEEP_APP_TIME_OPEN.store(false, Ordering::Relaxed);
             finish_unlock(hwnd, true);
             return;
+        } else if pressed == HIT_APP_TIME && hit == HIT_APP_TIME {
+            let prev = SLEEP_APP_TIME_OPEN.load(Ordering::Relaxed);
+            SLEEP_APP_TIME_OPEN.store(!prev, Ordering::SeqCst);
                 } else if pressed == HIT_CLOCK && hit == HIT_CLOCK {
             let cur = SLEEP_CLOCK_FORMAT_MODE.load(Ordering::Relaxed);
             let next = match cur {
@@ -9380,6 +9472,10 @@ mod app_time_tracker {
         }
     }
 
+    pub fn is_enabled() -> bool {
+        TRACKER_ENABLED.load(Ordering::Relaxed)
+    }
+
     pub fn toggle_pause_from_tray() {
         let should_close_popup = {
             let Ok(mut rt) = runtime().lock() else {
@@ -9800,6 +9896,80 @@ async fn cache_app_time_icon(exe: String, source_path: String) -> Option<String>
 #[tauri::command]
 fn get_active_app_limit_prompt() -> Option<app_time_tracker::AppLimitPrompt> {
     app_time_tracker::get_active_prompt()
+}
+
+#[tauri::command]
+async fn resolve_shortcut_exe(path: String) -> Option<String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.ends_with(".exe") {
+        let exe = app_time_tracker::normalize_exe_name(&trimmed);
+        return if exe.is_empty() { None } else { Some(exe) };
+    }
+    #[cfg(target_os = "windows")]
+    if lower.ends_with(".lnk") {
+        return tauri::async_runtime::spawn_blocking(move || {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let escaped = trimmed.replace('\'', "''");
+            let ps_script = format!(
+                "$ws = New-Object -ComObject WScript.Shell; $sc = $ws.CreateShortcut('{escaped}'); \
+                 $t = $sc.TargetPath; $a = $sc.Arguments; \
+                 if ($t) {{ Write-Output \"$t|||$a\" }}"
+            );
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ps_script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if raw.is_empty() {
+                return None;
+            }
+            let (target, args) = raw.split_once("|||").unwrap_or((raw.as_str(), ""));
+            let mut exe = app_time_tracker::normalize_exe_name(target);
+            // Handle Squirrel / launcher shortcuts (e.g. Discord/Slack/Teams: Update.exe --processStart Discord.exe)
+            if exe == "update.exe" || exe == "cmd.exe" || exe == "powershell.exe" {
+                let lower_args = args.to_ascii_lowercase();
+                if let Some(idx) = lower_args.find("--processstart") {
+                    let rest = args[idx + "--processstart".len()..].trim();
+                    let candidate = rest
+                        .trim_start_matches(['=', ' '])
+                        .trim_matches('"')
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("");
+                    let resolved = app_time_tracker::normalize_exe_name(candidate);
+                    if !resolved.is_empty() {
+                        exe = resolved;
+                    }
+                } else if let Some(tok) = args
+                    .split_whitespace()
+                    .find(|tok| tok.to_ascii_lowercase().trim_matches('"').ends_with(".exe"))
+                {
+                    let resolved = app_time_tracker::normalize_exe_name(tok.trim_matches('"'));
+                    if !resolved.is_empty() {
+                        exe = resolved;
+                    }
+                }
+            }
+            if exe.is_empty() || exe == "explorer.exe" {
+                None
+            } else {
+                Some(exe)
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+    }
+    None
 }
 
 #[tauri::command]
@@ -10464,6 +10634,7 @@ pub fn run() {
             get_app_time_stats,
             clear_app_time_history,
             cache_app_time_icon,
+            resolve_shortcut_exe,
             get_active_app_limit_prompt,
             grant_app_time_extension,
             open_notes_window,

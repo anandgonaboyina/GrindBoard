@@ -184,6 +184,9 @@ export default React.memo(function WindowsTab({
         </button>
       </div>
 
+      {/* LOCAL APP TIME TRACKER & DAILY APP TIMER (Tauri-only, 100% local — placed at top) */}
+      <AppTimeTab />
+
       {/* SLEEP / STARTUP LOCK SCREEN SECTION */}
       <div className="flex flex-col gap-2.5 p-2.5 md:p-3 rounded-xl bg-gradient-to-br from-sky-950/35 via-white/[0.03] to-indigo-950/25 border border-sky-400/25 shadow-sm">
         <div className="flex items-center justify-between px-1 pb-1 border-b border-white/10">
@@ -527,9 +530,6 @@ export default React.memo(function WindowsTab({
           </button>
         </div>
       </div>
-
-      {/* LOCAL APP TIME TRACKER & DAILY APP TIMER (Tauri-only, 100% local) */}
-      <AppTimeTab />
     </div>
   );
 });
