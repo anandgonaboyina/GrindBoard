@@ -35,6 +35,7 @@ import {
   saveFastUnlockVerifier,
 } from '@/lib/fastUnlock';
 import { ensureGlobalFilePickerListeners } from '@/lib/filePickerGuard';
+import AppTimeTab from './AppTimeTab';
 
 interface LockWallpaperStatus {
   mode: 'pc' | 'custom';
@@ -526,6 +527,9 @@ export default React.memo(function WindowsTab({
           </button>
         </div>
       </div>
+
+      {/* LOCAL APP TIME TRACKER & DAILY APP TIMER (Tauri-only, 100% local) */}
+      <AppTimeTab />
     </div>
   );
 });
